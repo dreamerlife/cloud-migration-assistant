@@ -22,9 +22,11 @@ jobs:
         run: |
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           release=$(tr -d '[:space:]' < deploy/images/minio/VERSION)
-          echo "image=ghcr.io/${owner}/minio" >> "$GITHUB_OUTPUT"
-          echo "release=${release}" >> "$GITHUB_OUTPUT"
-          echo "push=${{ github.event_name != 'pull_request' }}" >> "$GITHUB_OUTPUT"
+          {
+            echo "image=ghcr.io/${owner}/minio"
+            echo "release=${release}"
+            echo "push=${{ github.event_name != 'pull_request' }}"
+          } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - if: steps.meta.outputs.push == 'true'
@@ -43,7 +45,7 @@ jobs:
         if: steps.meta.outputs.push == 'true'
         run: |
           docker run -d --name minio -p 9000:9000 "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.release }}"
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -fsS http://localhost:9000/minio/health/live && exit 0
             sleep 2
           done
