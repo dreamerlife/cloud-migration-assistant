@@ -36,7 +36,7 @@
     <java.version>21</java.version>
     <mybatis-plus.version>3.5.9</mybatis-plus.version>
     <minio.version>8.6.0</minio.version>
-    <!-- 覆盖 Spring Boot 管理的版本，修复 Trivy 检出的漏洞（T0-02，ADR-14 第 5 节）；
+    <!-- 覆盖 Spring Boot 管理的版本，修复 Trivy 检出的漏洞（T0-02，ADR-14「漏洞扫描门禁与豁免」）；
          Boot 升级后若其默认版本已不低于这里，删除对应覆盖 -->
     <postgresql.version>42.7.12</postgresql.version>
     <tomcat.version>10.1.63</tomcat.version>
@@ -49,6 +49,9 @@
     <protobuf-java.version>3.25.5</protobuf-java.version>
     <bouncycastle.version>1.85</bouncycastle.version>
     <guava.version>33.7.2-jre</guava.version>
+    <!-- 协议代码生成（T0-03）：protoc 与 protobuf-java 同版本，grpc-java 插件与 grpc 同版本 -->
+    <os-maven-plugin.version>1.7.1</os-maven-plugin.version>
+    <protobuf-maven-plugin.version>0.6.1</protobuf-maven-plugin.version>
     <spring-ai.version>1.1.6</spring-ai.version>
     <!-- 覆盖 Boot 3.5.14 管理的 2025.0.11（spring-data-commons 3.5.11），修复 CVE-2026-41695/41716 -->
     <spring-data-bom.version>2025.0.12</spring-data-bom.version>
@@ -111,6 +114,11 @@
   <build>
     <pluginManagement>
       <plugins>
+        <plugin>
+          <groupId>org.xolstice.maven.plugins</groupId>
+          <artifactId>protobuf-maven-plugin</artifactId>
+          <version>${protobuf-maven-plugin.version}</version>
+        </plugin>
         <!-- mvn checkstyle:check（T0-02）；规则见 server/checkstyle.xml -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
@@ -125,6 +133,8 @@
             <failOnViolation>true</failOnViolation>
             <violationSeverity>error</violationSeverity>
             <includeTestSourceDirectory>true</includeTestSourceDirectory>
+            <!-- 只检查手写代码，不检查 target/generated-sources -->
+            <sourceDirectories><sourceDirectory>${project.build.sourceDirectory}</sourceDirectory></sourceDirectories>
           </configuration>
         </plugin>
       </plugins>
