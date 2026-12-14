@@ -52,3 +52,5 @@ EOF
 ```bash
 actionlint .github/workflows/ci.yml   # brew install actionlint
 ```
+
+验证于 2026-12-14
