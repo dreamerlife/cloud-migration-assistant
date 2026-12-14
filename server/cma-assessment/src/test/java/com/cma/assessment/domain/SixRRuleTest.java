@@ -2,7 +2,10 @@ package com.cma.assessment.domain;
 
 import org.junit.jupiter.api.Test;
 
-import static com.cma.assessment.domain.HostFacts.HostRole.*;
+import static com.cma.assessment.domain.HostFacts.HostRole.APP;
+import static com.cma.assessment.domain.HostFacts.HostRole.CACHE;
+import static com.cma.assessment.domain.HostFacts.HostRole.DATABASE;
+import static com.cma.assessment.domain.HostFacts.HostRole.WEB;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class SixRRuleTest {

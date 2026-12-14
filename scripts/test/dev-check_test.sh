@@ -2,6 +2,9 @@
 # scripts/dev-check.sh 的自动化测试（T0-01）：make test-scripts
 # 用桩命令模拟各工具版本，只把桩目录与少量系统工具放进 PATH，验证判定与退出码。
 
+# 桩脚本内的 ${VAR} 需原样写入文件，由桩运行时展开
+# shellcheck disable=SC2016
+
 set -u
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

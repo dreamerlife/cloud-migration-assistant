@@ -117,13 +117,13 @@
 
 <script setup lang="ts">
   // 布局来自 QDS-FE templates/layout/LayoutShellTemplate.vue
-  import { defineComponent, h, nextTick, ref, watch, type PropType } from 'vue'
+  import { defineComponent, h, nextTick, ref, watch, type PropType, type VNode } from 'vue'
   import { useRoute, useRouter, type RouteRecordRaw } from 'vue-router'
   import { useWindowSize, useFullscreen } from '@vueuse/core'
   import { ElMenuItem, ElSubMenu, ElIcon } from 'element-plus'
   import { Fold, Refresh, Search, FullScreen, Bell, Setting, Close } from '@element-plus/icons-vue'
 
-  const props = withDefaults(
+  withDefaults(
     defineProps<{
       menuList?: RouteRecordRaw[]
       menuType?: 'left' | 'top'
@@ -185,7 +185,7 @@
     props: { list: { type: Array as PropType<RouteRecordRaw[]>, default: () => [] }, base: { type: String, default: '' } },
     setup(p) {
       const full = (base: string, path: string) => (path.startsWith('/') ? path : `${base}/${path}`.replace(/\/+/g, '/'))
-      const render = (items: RouteRecordRaw[], base: string): any[] =>
+      const render = (items: RouteRecordRaw[], base: string): VNode[] =>
         items
           .filter((m) => !m.meta?.isHide)
           .map((m) => {

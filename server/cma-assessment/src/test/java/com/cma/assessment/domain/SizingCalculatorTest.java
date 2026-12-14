@@ -3,7 +3,8 @@ package com.cma.assessment.domain;
 import com.cma.cloud.api.Family;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SizingCalculatorTest {
 

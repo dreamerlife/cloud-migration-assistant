@@ -3,7 +3,10 @@ package com.cma.common;
 import java.util.EnumSet;
 import java.util.Set;
 
-import static com.cma.common.Role.*;
+import static com.cma.common.Role.ARCHITECT;
+import static com.cma.common.Role.CUSTOMER;
+import static com.cma.common.Role.ENGINEER;
+import static com.cma.common.Role.PM;
 
 /** PRD 2.1 角色权限表，前端 v-perm 与后端接口共用同一组权限码 */
 public enum Permission {
