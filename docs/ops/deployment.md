@@ -10,12 +10,16 @@
 | console | 8080（HTTP）、9090（gRPC） | 控制台服务 |
 | PostgreSQL | 5432 | |
 | Redis | 6379 | |
-| MinIO | 9000 | |
+| MinIO | 9000 | 自建镜像 `ghcr.io/dreamerlife/minio`（ADR-15），以 UID 65532 运行，数据目录须归该用户 |
 | 采集节点 | 8443（Agent 接入） | 出向连接控制台 443 |
 
 ## 2. SaaS 部署
 
 待 T9-05。
+
+## 2.1 私有化：MinIO 数据目录
+
+离线安装脚本会创建 `./data/minio` 并执行 `chown -R 65532:65532`。从旧版本（`minio/minio`，root 运行）升级时，先 `docker compose stop minio`，执行 `chown -R 65532:65532 ./data/minio` 后再启动。
 
 ## 3. 节点安装
 

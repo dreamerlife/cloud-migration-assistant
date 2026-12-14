@@ -31,4 +31,6 @@ ADR-08 选定 MinIO 作为私有化与开发环境的文件存储。T0-04 集成
 ## 影响
 
 - 升级 MinIO：修改 `deploy/images/minio/VERSION` 与 Dockerfile 默认值，并同步三处引用；合并请求中工作流先构建推送新标签。
+- 数据目录权限：镜像以非 root 用户（UID / GID 65532）运行。新部署的数据目录须归该用户：私有化 `./data/minio` 由 `deploy/offline/install.sh` 执行 `chown -R 65532:65532`；从旧的 `minio/minio`（root 运行）升级时，先停止 MinIO 并对原数据目录执行同样命令；本地开发的旧命名卷 `miniodata` 可直接删除后重建（`make infra-down && docker volume rm compose_miniodata`，卷名以 `docker volume ls` 为准）。
+- 首次引入新版本时，同一提交会同时触发 ci 与 minio-image，test-java 可能在镜像推送前拉取失败；待 minio-image 完成后重跑失败任务即可。
 - 许可：MinIO 为 AGPL-3.0，镜像标签注明；按工作约定不因许可证设限，私有化交付时在第三方组件清单中列出。
