@@ -9,6 +9,11 @@
 - 项目骨架：前端、控制台服务、节点、db-sync、协议、部署与 CI
 - 开发环境检查 `make dev-check`（JDK 21、Maven、Go、Node.js、Docker、protoc 及插件）与脚本测试 `make test-scripts`；新增 `make verify`、`make build`、`make help`；README 补充环境配置与首次构建（T0-01）
 - CI 流水线 `.github/workflows/ci.yml`（GitHub Actions，ADR-14）：lint、单元测试、Trivy 漏洞扫描与 SBOM、多架构镜像构建，`ci-ok` 汇总阻断合并；新增 ESLint、Checkstyle、golangci-lint 配置与 `make lint`；删除 `.ci/pipeline.yml`（T0-02）
+- 协议代码生成接入构建：Java 由 protobuf-maven-plugin 在 `cma-node-gateway` 构建时生成，Go 由 `make proto` 生成，生成代码不入库；CI 相应安装 protoc 与插件（T0-03）
+
+### 安全
+
+- 升级 Spring Boot 3.5.14、Spring AI 1.1.6、PostgreSQL JDBC 42.7.12、MinIO 8.6.0，并覆盖 Tomcat、Netty、Spring Framework、Spring Data、Jackson、gRPC、protobuf、BouncyCastle、Kafka、Jetty 等传递依赖版本，修复 Trivy 检出的 HIGH / CRITICAL 漏洞；须大版本升级才能修复的 6 个登记于 `.trivyignore`，2027-03-14 复查（T0-02）
 
 ### 修复
 

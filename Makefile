@@ -6,7 +6,7 @@ help:
 	@echo "make build         打包前端、控制台服务、节点、db-sync"
 	@echo "make verify        全部构建与测试（与 CI 的构建、测试阶段一致）"
 	@echo "make infra         启动依赖服务（PostgreSQL、Redis、MinIO）"
-	@echo "make proto         生成 Go 协议代码"
+	@echo "make proto         生成 Go 协议代码（node 构建、lint、verify 会自动执行；Java 由 mvn 生成）"
 	@echo "make test-scripts  运行开发脚本的测试"
 	@echo "make infra-down    停止依赖服务"
 	@echo "make web           安装依赖并打包前端"
@@ -17,7 +17,7 @@ help:
 dev-check:
 	@bash scripts/dev-check.sh
 
-lint:
+lint: proto
 	cd web && npm run lint && npm run typecheck
 	cd server && mvn -B -q checkstyle:check
 	cd node && go vet ./...
@@ -33,6 +33,7 @@ infra-down:
 	docker compose -f deploy/compose/docker-compose.infra.yml down
 
 proto:
+	@mkdir -p node/internal/pb
 	protoc -I proto --go_out=node --go_opt=module=cma/node --go-grpc_out=node --go-grpc_opt=module=cma/node proto/cma/node/v1/node.proto
 
 web:
@@ -41,7 +42,7 @@ web:
 server:
 	cd server && mvn -B package
 
-node:
+node: proto
 	cd node && CGO_ENABLED=0 go build -o bin/cma-node ./cmd/cma-node && CGO_ENABLED=0 go build -o bin/cma-agent ./cmd/cma-agent
 
 db-sync:
@@ -49,7 +50,7 @@ db-sync:
 
 build: web server node db-sync
 
-verify: dev-check test-scripts
+verify: dev-check test-scripts proto
 	cd web && npm ci && npm run build
 	cd server && mvn -B clean verify
 	cd node && go vet ./... && go test ./...

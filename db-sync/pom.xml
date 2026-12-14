@@ -8,7 +8,7 @@
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <debezium.version>2.7.3.Final</debezium.version>
-    <!-- 覆盖 Debezium 传递依赖版本，修复 Trivy 检出的漏洞（T0-02，ADR-14 第 5 节）；
+    <!-- 覆盖 Debezium 传递依赖版本，修复 Trivy 检出的漏洞（T0-02，ADR-14「漏洞扫描门禁与豁免」）；
          T0-08 评估 Debezium 升级后复核，能随 Debezium 解决的删除覆盖 -->
     <kafka.version>3.9.2</kafka.version>
   </properties>

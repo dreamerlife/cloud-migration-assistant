@@ -8,7 +8,7 @@
 |---|---|---|
 | `web/` | 管理控制台前端 | Vue 3、Vite、TypeScript、Element Plus、UnoCSS |
 | `server/` | 控制台服务（Maven 多模块，模块化单体） | Java 21、Spring Boot 3 |
-| `node/` | 采集节点、迁移执行节点、轻量 Agent | Go 1.23 |
+| `node/` | 采集节点、迁移执行节点、轻量 Agent | Go 1.26 |
 | `db-sync/` | 数据库增量同步（Debezium 嵌入式） | Java 21 |
 | `proto/` | 节点与控制台的 gRPC 协议 | Protocol Buffers |
 | `deploy/` | SaaS（Helm）、私有化（Docker Compose）、离线包 | — |
@@ -23,7 +23,7 @@
 |---|---|---|
 | JDK | 21（必须是 21，不接受 22 及以上） | `brew install --cask temurin@21` |
 | Maven | ≥ 3.9 | `brew install maven` |
-| Go | ≥ 1.23 | `brew install go` |
+| Go | ≥ 1.26 | `brew install go` |
 | Node.js | ≥ 20（含 npm） | `brew install node@20` |
 | Docker | ≥ 24，守护进程运行中 | Docker Desktop 或 `brew install colima docker` |
 | protoc | ≥ 3.21 | `brew install protobuf` |
@@ -82,8 +82,8 @@ make verify      # 全部构建与测试
 | 依赖服务 | Docker | `make infra`（PostgreSQL 15、Redis 7、MinIO） |
 | 前端 | Node.js 20+ | `cd web && npm install && npm run dev` |
 | 控制台服务 | JDK 21、Maven 3.9 | `cd server && mvn -pl cma-app -am spring-boot:run` |
-| 节点 | Go 1.23 | `cd node && go run ./cmd/cma-node --mode=collect` |
-| 协议代码 | protoc、protoc-gen-go、protoc-gen-go-grpc | `make proto` |
+| 节点 | Go 1.26 | `cd node && go run ./cmd/cma-node --mode=collect` |
+| 协议代码 | protoc、protoc-gen-go、protoc-gen-go-grpc | Go：`make proto`（`make node`、`make lint`、`make verify` 自动执行）；Java：`mvn` 构建时由 protobuf-maven-plugin 生成。生成代码不入库 |
 
 `make help` 列出全部命令。
 

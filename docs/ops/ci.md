@@ -20,6 +20,10 @@
 
 集成测试（Testcontainers）由 T0-04 并入 test-java。
 
+协议代码：lint-go、test-go 与 node-* 镜像任务先安装 protoc 与 Go 插件（版本见工作流 `env`）再执行 `make proto`；Java 协议代码由 Maven 构建时生成。
+
+漏洞豁免：只有必须跨大版本才能修复的漏洞登记在根目录 `.trivyignore`，每条写明组件、原因与 `exp:` 到期日，到期后 scan 重新阻断（ADR-14「漏洞扫描门禁与豁免」）。新增豁免须在合并请求中说明。
+
 ## 2. 镜像
 
 | 镜像 | 推送条件 | 标签 |
@@ -47,7 +51,11 @@ gh api -X PUT repos/<owner>/<repo>/branches/main/protection --input - <<'EOF'
 EOF
 ```
 
-## 4. 本地检查工作流
+## 4. 本地检查
+
+分支保护对管理员同样生效，所有改动经合并请求进入 `main`。
+
+### 工作流
 
 ```bash
 actionlint .github/workflows/ci.yml   # brew install actionlint
