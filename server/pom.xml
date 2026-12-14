@@ -62,6 +62,7 @@
     <!-- 固定 surefire 3.4.0：Boot 3.4.5 默认的 surefire 3.5.3 曾导致 ArchUnit 引擎静默发现 0 个用例。
          升级到 Boot 3.5.14 后已确认 ArchitectureTest 仍执行 2 个用例；升级 Boot 时须复核该数字。 -->
     <maven-surefire-plugin.version>3.4.0</maven-surefire-plugin.version>
+    <maven-failsafe-plugin.version>3.4.0</maven-failsafe-plugin.version>
   </properties>
 
   <dependencyManagement>

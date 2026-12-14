@@ -77,7 +77,7 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 |---|---|---|---|---|---|---|---|
 | T0-01 | 已完成 | 2026-12-14 | 三种 zsh 模式下 `make dev-check` 全部通过；`make verify` 37 秒通过（依赖已缓存）；脚本测试 21 个用例通过；`make proto` 可生成 |
 | T0-02 | 已完成 | 2026-12-14 | GitHub Actions（ADR-14）；`ci-ok` 分支保护生效，PR #2 验证测试失败时合并被阻断；PR #3 依赖漏洞修复，main 推送 4 个镜像到 ghcr；`.trivyignore` 登记 6 个须大版本升级的漏洞，2027-03-14 复查 |
-| T0-03 | 后端/节点 | protoc 代码生成接入构建：Go 用 `make proto`，Java 用 protobuf-maven-plugin；生成代码不入库 | `proto/`、`node/internal/pb/`、`server/cma-node-gateway` | — | T0-01 | `mvn verify` 与 `go build` 自动生成并编译 `cma.node.v1` | 1 |
+| T0-03 | 已完成 | 2026-12-14 | Java 由 protobuf-maven-plugin 生成、Go 由 `make proto` 生成，均不入库；Go 升至 1.26 以修复 gRPC 依赖漏洞；PR #4 |
 | T0-04 | 后端 | 后端基础：全局异常处理与错误码表、分页参数与返回结构、UUIDv7 生成、Flyway 执行 V1、Testcontainers（PostgreSQL、Redis、MinIO）集成测试基座 | `cma-common`、`cma-platform`、`cma-app` | — | T0-01 | 集成测试可在 Testcontainers 中启动应用并通过健康检查；错误码表写入 `docs/api/errors.md` | 3 |
 | T0-05 | 前端 | 前端基础：请求封装与错误提示、OpenAPI 生成类型（openapi-typescript）、路由守卫、`v-perm`、Element Plus 与 ECharts 拆包（manualChunks） | `web/src/api`、`web/vite.config.ts` | — | T0-01 | 构建无体积警告；后端 OpenAPI 变更后一条命令重新生成类型 | 2 |
 | T0-06 | 节点 | 技术验证 1：节点 ↔ 控制台 gRPC 双向流，mTLS、经负载均衡 443、经 HTTP CONNECT 代理、断线重连 | `node/internal/session`、`cma-node-gateway` | 架构 3.3 | T0-03 | 代理环境下 1000 次断线重连全部恢复；结论写入 ADR-09 | 3 |
@@ -466,7 +466,7 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 | T0-01 | 进行中 | | 代码与 21 个脚本用例已通过；构建全部通过（依赖已缓存约 1 分钟）；待本机补装 protoc ≥ 3.21 与 Go 插件后复验 `make verify` |
 | T0-02 | 进行中 | | 工作流本地通过 actionlint，lint 与测试全部通过，已提交 `27058e4`；待推送 GitHub、首个合并请求实跑并设置 `ci-ok` 分支保护 |
 | T0-03 | 进行中 | | |
-| T0-04 | 未开始 | | |
+| T0-04 | 进行中 | | |
 | T0-05 | 未开始 | | |
 | T0-06 | 未开始 | | |
 | T0-07 | 未开始 | | |

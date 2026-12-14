@@ -18,7 +18,7 @@
 | build | images | 4 个镜像：console、web、node-collect（amd64 + arm64），node-migrate（amd64） | — |
 | — | ci-ok | 汇总以上全部任务，任一失败即失败 | — |
 
-集成测试（Testcontainers）由 T0-04 并入 test-java。
+test-java 的 `mvn verify` 同时运行单元测试与集成测试（`*IT`，Testcontainers 使用执行机的 Docker），报告上传为产物 `test-reports`。
 
 协议代码：lint-go、test-go 与 node-* 镜像任务先安装 protoc 与 Go 插件（版本见工作流 `env`）再执行 `make proto`；Java 协议代码由 Maven 构建时生成。
 

@@ -80,7 +80,12 @@ jobs:
       - run: mvn -B -f server/pom.xml verify
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: surefire-reports, path: 'server/**/target/surefire-reports/', if-no-files-found: ignore }
+        with:
+          name: test-reports
+          path: |
+            server/**/target/surefire-reports/
+            server/**/target/failsafe-reports/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with: { name: console-jar, path: server/cma-app/target/cma-app-*.jar, if-no-files-found: error }
 

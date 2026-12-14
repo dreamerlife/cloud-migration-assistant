@@ -17,6 +17,7 @@ spec:
             - { name: DB_HOST, value: "{{ .Values.externalPostgres.host }}" }
             - { name: REDIS_HOST, value: "{{ .Values.externalRedis.host }}" }
             - { name: MINIO_ENDPOINT, value: "{{ .Values.objectStorage.endpoint }}" }
+            - { name: CMA_AI_PROVIDER, value: "{{ .Values.ai.provider }}" }
             - { name: CMA_AI_BASE_URL, value: "{{ .Values.ai.baseUrl }}" }
             - { name: CMA_AI_MODEL, value: "{{ .Values.ai.model }}" }
           resources: {{- toYaml .Values.console.resources | nindent 12 }}

@@ -87,6 +87,15 @@ make verify      # 全部构建与测试
 
 `make help` 列出全部命令。
 
+## 测试
+
+| 类型 | 命名 | 运行 | 说明 |
+|---|---|---|---|
+| 单元测试 | `*Test` | `mvn test`、`go test ./...` | 不依赖外部服务 |
+| 集成测试 | `*IT`（`server/cma-app/src/test/java/com/cma/it/`） | `mvn verify` | 继承 `IntegrationTestBase`，由 Testcontainers 启动 PostgreSQL 15、Redis 7、MinIO，需要 Docker 运行中；`-DskipITs` 跳过 |
+
+拉取 Docker Hub 镜像较慢时，可在 `~/.testcontainers.properties` 设置 `hub.image.name.prefix=<镜像加速地址>/`，或为 Docker 配置代理。
+
 ## 分支与提交
 
 `main` 可发布；功能分支 `feat/<任务编号>-<描述>`，如 `feat/T4-06-sixr`；提交信息遵循 Conventional Commits 并写明任务编号与需求编号，如 `feat(T4-06, E-01): 6R 接入真实数据`。

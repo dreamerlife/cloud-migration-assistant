@@ -1,0 +1,53 @@
+package com.cma.it;
+
+import com.cma.common.Ids;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Flyway 执行 V1；UUIDv7 在 PostgreSQL 中按生成顺序排序 */
+class DatabaseIT extends IntegrationTestBase {
+
+    private static final Set<String> V1_TABLES = Set.of("tenant", "app_user", "project", "member", "node", "application",
+            "collect_task", "host", "host_snapshot", "metric_1m", "metric_stat", "connection", "assessment_auto",
+            "assessment_override", "assessment_version", "risk", "survey_answer", "survey_link", "migration_task",
+            "migration_diff", "ai_call_log", "audit_log");
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @Test
+    void flywayAppliedV1() {
+        Boolean success = jdbc.queryForObject(
+                "select success from flyway_schema_history where version = '1'", Boolean.class);
+        assertEquals(Boolean.TRUE, success);
+        List<String> tables = jdbc.queryForList(
+                "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+                        + "where n.nspname = 'public' and c.relkind in ('r', 'p') and c.relispartition = false",
+                String.class);
+        assertTrue(tables.containsAll(V1_TABLES), "missing tables: " + V1_TABLES.stream().filter(t -> !tables.contains(t)).toList());
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+                "select relrowsecurity from pg_class where relname = 'project'", Boolean.class));
+    }
+
+    @Test
+    void uuidv7SortsInInsertionOrder() {
+        List<UUID> ids = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            UUID id = Ids.uuidv7();
+            ids.add(id);
+            jdbc.update("insert into tenant (id, name) values (?, ?)", id, "it-" + i);
+        }
+        List<UUID> sorted = jdbc.queryForList(
+                "select id from tenant where name like 'it-%' order by id", UUID.class);
+        assertEquals(ids, sorted);
+    }
+}

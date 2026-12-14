@@ -17,6 +17,7 @@ externalRedis: { host: "", existingSecret: cma-redis }
 objectStorage: { endpoint: "", bucket: cma, existingSecret: cma-oss }
 
 ai:
+  provider: none
   baseUrl: ""
   model: deepseek-chat
   existingSecret: cma-ai

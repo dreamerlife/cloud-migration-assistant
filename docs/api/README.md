@@ -9,10 +9,12 @@
 | 前缀 | `/api/v1` |
 | 认证 | `Authorization: Bearer <访问令牌>`；免登录问卷使用 `/api/v1/public/surveys/{token}` |
 | 项目范围 | 项目内资源路径为 `/api/v1/projects/{projectId}/...` |
-| 返回结构 | `{ "code": 0, "message": "ok", "data": ... }`；`code ≠ 0` 为业务错误，见 `errors.md` |
-| 分页 | 请求 `page`（从 1 开始）、`size`（≤ 100）；返回 `data = { items, total, page, size }` |
-| 排序 | `sort=field,asc|desc` |
+| 返回结构 | `{ "code": 0, "message": "ok", "data": ... }`；`code ≠ 0` 为错误，HTTP 状态与错误码对应，见 `errors.md` |
+| 分页 | 请求 `page`（从 1 开始，默认 1）、`size`（1 ~ 100，默认 20）；返回 `data = { items, total, page, size }`；越界返回 `40001`。后端以 `@Valid PageQuery` 接收、`PageResult` 返回 |
+| 排序 | `sort=field,asc|desc`，方向缺省为升序；字段名只允许字母、数字、下划线 |
 | 时间 | ISO 8601，带时区 |
+| 标识 | 业务主键为 UUIDv7（`Ids.uuidv7()`），按生成时间排序 |
+| 认证失败 | 未认证 `40101`、无权限 `40301`，同样使用统一返回结构 |
 | 实时推送 | SSE，`/api/v1/stream/...` |
 | 权限 | 每个接口声明所需权限码（PRD 2.1）；无权限返回 `40301` |
 | 幂等 | 创建类接口支持 `Idempotency-Key` 请求头 |

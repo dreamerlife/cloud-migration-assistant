@@ -1,0 +1,11 @@
+# 集成测试（*IT）配置；数据库、Redis、MinIO 地址由 Testcontainers 注入
+grpc:
+  server:
+    port: 0
+management:
+  endpoint:
+    health:
+      show-details: always
+logging:
+  level:
+    com.cma: debug
