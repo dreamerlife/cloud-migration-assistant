@@ -1,0 +1,195 @@
+# 接口清单
+
+> 状态：**计划** 表示尚未实现；实现后改为 **已实现**，并在"任务"列写明实际任务编号。路径均省略前缀 `/api/v1`。
+
+## 认证与账号
+
+计划任务：T1-01
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| POST | `/auth/login` | 登录 | — | 计划 |
+| POST | `/auth/refresh` | 刷新令牌 | — | 计划 |
+| POST | `/auth/logout` | 退出 | — | 计划 |
+| POST | `/auth/invitations/{token}/accept` | 接受邀请并设置密码 | — | 计划 |
+
+## 项目与成员
+
+计划任务：T1-04、T1-05
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects` | 项目列表 | VIEW | 计划 |
+| POST | `/projects` | 创建项目 | VIEW | 计划 |
+| GET | `/projects/{projectId}` | 项目详情 | VIEW | 计划 |
+| PUT | `/projects/{projectId}` | 编辑项目 | VIEW | 计划 |
+| POST | `/projects/{projectId}/archive` | 归档 | MEMBER | 计划 |
+| POST | `/projects/{projectId}/unarchive` | 取消归档 | MEMBER | 计划 |
+| GET | `/projects/{projectId}/members` | 成员列表 | MEMBER | 计划 |
+| POST | `/projects/{projectId}/members` | 邀请成员 | MEMBER | 计划 |
+| PUT | `/projects/{projectId}/members/{userId}` | 修改角色 | MEMBER | 计划 |
+| DELETE | `/projects/{projectId}/members/{userId}` | 移除成员 | MEMBER | 计划 |
+
+## 节点
+
+计划任务：T1-08、T1-12
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| POST | `/nodes/registration-tokens` | 生成注册令牌 | VIEW | 计划 |
+| GET | `/nodes` | 节点列表 | WORKBENCH | 计划 |
+| DELETE | `/nodes/{nodeId}` | 注销节点 | VIEW | 计划 |
+| GET | `/stream/nodes` | 节点状态推送（SSE） | WORKBENCH | 计划 |
+
+## 审计
+
+计划任务：T1-06
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/audit-logs` | 审计日志查询 | WORKBENCH | 计划 |
+| GET | `/projects/{projectId}/audit-logs/export` | 导出 CSV | WORKBENCH | 计划 |
+
+## 采集任务
+
+计划任务：T2-07
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/collect-tasks` | 任务列表 | WORKBENCH | 计划 |
+| POST | `/projects/{projectId}/collect-tasks` | 创建任务 | TASK | 计划 |
+| GET | `/projects/{projectId}/collect-tasks/{taskId}` | 任务详情与失败明细 | WORKBENCH | 计划 |
+| POST | `/projects/{projectId}/collect-tasks/{taskId}/retry` | 重试失败主机 | TASK | 计划 |
+| POST | `/projects/{projectId}/collect-tasks/{taskId}/cancel` | 取消 | TASK | 计划 |
+| GET | `/stream/projects/{projectId}/collect-tasks` | 进度推送（SSE） | WORKBENCH | 计划 |
+
+## 凭据
+
+计划任务：T2-01
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/credentials` | 凭据别名列表 | VIEW | 计划 |
+| POST | `/projects/{projectId}/credentials` | 录入凭据（经节点保存，控制台只存别名） | TASK | 计划 |
+| DELETE | `/projects/{projectId}/credentials/{alias}` | 删除 | TASK | 计划 |
+
+## 主机与清单
+
+计划任务：T2-08、T3-09
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/hosts` | 主机列表（筛选、分页） | VIEW | 计划 |
+| GET | `/projects/{projectId}/hosts/{hostId}` | 主机详情 | VIEW | 计划 |
+| GET | `/projects/{projectId}/hosts/{hostId}/metrics` | 性能曲线 | VIEW | 计划 |
+| GET | `/projects/{projectId}/hosts/export` | 导出清单 | VIEW | 计划 |
+| GET | `/templates/inventory` | 清单模板下载 | — | 计划 |
+| POST | `/projects/{projectId}/inventory-imports` | 上传清单并比对 | TASK | 计划 |
+| POST | `/projects/{projectId}/inventory-imports/{importId}/apply` | 确认合并 | TASK | 计划 |
+
+## Agent
+
+计划任务：T3-02
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| POST | `/projects/{projectId}/agents/install-tokens` | 生成安装命令 | TASK | 计划 |
+| POST | `/projects/{projectId}/agents/deploy` | 批量下发 | TASK | 计划 |
+
+## 应用与依赖
+
+计划任务：T4-01、T4-02
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/applications` | 应用列表 | VIEW | 计划 |
+| POST | `/projects/{projectId}/applications` | 创建应用 | VIEW | 计划 |
+| PUT | `/projects/{projectId}/applications/{appId}` | 编辑应用 | VIEW | 计划 |
+| POST | `/projects/{projectId}/applications/{appId}/hosts` | 批量归属主机 | VIEW | 计划 |
+| GET | `/projects/{projectId}/dependencies` | 应用级依赖拓扑 | VIEW | 计划 |
+| GET | `/projects/{projectId}/hosts/{hostId}/connections` | 主机出入向连接 | VIEW | 计划 |
+
+## 评估
+
+计划任务：T4-06 ~ T5-06
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/assessment/summary` | 6R 分布与规格汇总（?cloud=） | VIEW | 计划 |
+| GET | `/projects/{projectId}/assessment/hosts/{hostId}` | 单机评估与原因 | VIEW | 计划 |
+| GET | `/projects/{projectId}/assessment/cloud-compare` | 四云对比 | VIEW | 计划 |
+| GET | `/projects/{projectId}/assessment/storage` | 存储评估 | VIEW | 计划 |
+| GET | `/projects/{projectId}/assessment/network` | 网络与接入 | VIEW | 计划 |
+| GET | `/projects/{projectId}/assessment/databases` | 数据库评估 | VIEW | 计划 |
+| GET | `/projects/{projectId}/assessment/transfer` | 数据迁移估算（?bandwidth=） | VIEW | 计划 |
+| POST | `/projects/{projectId}/assessment/hosts/{hostId}/overrides` | 人工调整 | ADJUST | 计划 |
+| GET | `/projects/{projectId}/assessment/overrides` | 调整记录 | VIEW | 计划 |
+| GET | `/projects/{projectId}/risks` | 风险清单 | VIEW | 计划 |
+| PUT | `/projects/{projectId}/risks/{riskId}` | 更新风险状态 | VIEW | 计划 |
+| GET | `/projects/{projectId}/versions` | 定版列表与差异数 | VIEW | 计划 |
+| POST | `/projects/{projectId}/versions` | 定版 | FREEZE | 计划 |
+
+## 波次
+
+计划任务：T5-07
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/waves` | 波次推荐 | VIEW | 计划 |
+
+## 报告
+
+计划任务：T6-01、T6-02
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| POST | `/projects/{projectId}/versions/{versionNo}/reports` | 生成报告（Word + Excel） | FREEZE | 计划 |
+| GET | `/projects/{projectId}/reports/{reportId}/files/{type}` | 下载 docx / xlsx | FREEZE | 计划 |
+
+## 问卷
+
+计划任务：T5-08、T5-09
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/surveys` | 问卷状态列表 | VIEW | 计划 |
+| PUT | `/projects/{projectId}/surveys/{appId}` | 代填 | VIEW | 计划 |
+| POST | `/projects/{projectId}/surveys/{appId}/links` | 生成免登录链接 | VIEW | 计划 |
+| GET | `/public/surveys/{token}` | 免登录读取 | — | 计划 |
+| PUT | `/public/surveys/{token}` | 免登录提交 | — | 计划 |
+| GET | `/projects/{projectId}/confirmations` | 待确认事项 | VIEW | 计划 |
+| PUT | `/projects/{projectId}/confirmations/{id}` | 记录结论 | VIEW | 计划 |
+
+## AI 助手
+
+计划任务：T6-03 ~ T6-07
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| POST | `/projects/{projectId}/assistant/messages` | 提问（SSE 流式返回） | VIEW | 计划 |
+| GET | `/projects/{projectId}/assistant/mode` | 当前模式 | VIEW | 计划 |
+| PUT | `/projects/{projectId}/assistant/settings` | 模型配置与开关 | VIEW | 计划 |
+
+## 工作台
+
+计划任务：T6-10
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/dashboard` | 工作台指标与待办 | WORKBENCH | 计划 |
+
+## 数据迁移
+
+计划任务：T7-03、T8-07
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/projects/{projectId}/migration-tasks` | 任务列表（?type=db|obj|file） | WORKBENCH | 计划 |
+| POST | `/projects/{projectId}/migration-tasks` | 创建任务 | MIGRATION | 计划 |
+| POST | `/projects/{projectId}/migration-tasks/precheck` | 前置检查（数据库、目标写权限） | MIGRATION | 计划 |
+| GET | `/projects/{projectId}/migration-tasks/{taskId}` | 任务详情 | WORKBENCH | 计划 |
+| POST | `/projects/{projectId}/migration-tasks/{taskId}/actions/{action}` | 控制：start / pause / resume / sync / verify / cancel | MIGRATION | 计划 |
+| GET | `/projects/{projectId}/migration-tasks/{taskId}/diffs` | 校验差异（可导出） | WORKBENCH | 计划 |
+| GET | `/projects/{projectId}/migration-sources/{hostId}/tree` | 目录树或库表树（?path=） | WORKBENCH | 计划 |
+| POST | `/projects/{projectId}/migration-tasks/estimate` | 耗时与出流量估算 | MIGRATION | 计划 |
+| GET | `/stream/projects/{projectId}/migration-tasks` | 进度推送（SSE） | WORKBENCH | 计划 |

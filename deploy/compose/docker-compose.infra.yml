@@ -1,0 +1,19 @@
+# 本地开发依赖：PostgreSQL 15、Redis 7、MinIO
+services:
+  postgres:
+    image: postgres:15
+    environment: { POSTGRES_DB: cma, POSTGRES_USER: cma, POSTGRES_PASSWORD: cma }
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment: { MINIO_ROOT_USER: cma, MINIO_ROOT_PASSWORD: cma-secret }
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+volumes:
+  pgdata:
+  miniodata:

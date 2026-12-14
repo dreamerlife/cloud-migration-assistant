@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cma
+description: 云迁移助手 SaaS 部署
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

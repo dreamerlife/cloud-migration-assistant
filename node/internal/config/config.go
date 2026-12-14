@@ -1,0 +1,53 @@
+package config
+
+import (
+	"bufio"
+	"os"
+	"strings"
+)
+
+// Config 节点配置。文件格式为 key: value 每行一项。
+type Config struct {
+	ConsoleAddr  string // 控制台地址 host:443
+	CertFile     string
+	KeyFile      string
+	CAFile       string
+	DataDir      string // SQLite 缓存、凭据保险箱
+	Concurrency  int
+	HTTPSProxy   string
+	AgentListen  string // 默认 :8443
+}
+
+func Load(path string) (*Config, error) {
+	c := &Config{DataDir: "/var/lib/cma", Concurrency: 50, AgentListen: ":8443"}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		k, v, ok := strings.Cut(sc.Text(), ":")
+		if !ok || strings.HasPrefix(strings.TrimSpace(k), "#") {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		switch strings.TrimSpace(k) {
+		case "console":
+			c.ConsoleAddr = v
+		case "cert":
+			c.CertFile = v
+		case "key":
+			c.KeyFile = v
+		case "ca":
+			c.CAFile = v
+		case "data_dir":
+			c.DataDir = v
+		case "https_proxy":
+			c.HTTPSProxy = v
+		case "agent_listen":
+			c.AgentListen = v
+		}
+	}
+	return c, sc.Err()
+}

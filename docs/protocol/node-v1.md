@@ -1,0 +1,216 @@
+# 节点协议（cma.node.v1）
+
+> 以 `proto/cma/node/v1/node.proto` 为准；协议变更时同步更新本文档。字段只追加、不改编号，控制台兼容当前与上一个协议版本。
+
+## 1. 服务
+
+| 服务 | 方法 | 方向 | 传输 |
+|---|---|---|---|
+| NodeService | Connect（双向流） | 节点 → 控制台 | gRPC over mTLS，TCP 443 |
+| AgentService | Report（客户端流） | Agent → 采集节点 | gRPC over mTLS，TCP 8443 |
+
+## 2. 会话流程
+
+```
+节点 ── Hello(node_id, mode, version, protocols) ──► 控制台
+节点 ◄── Welcome(protocol, heartbeat_seconds) ─── 控制台
+节点 ── Heartbeat 每 30 秒 ──► 控制台（90 秒未收到判定离线）
+节点 ◄── CollectTask / MigrationTask / TaskControl ── 控制台
+节点 ── TaskEvent / HostBatch / MetricBatch / ... (seq) ──► 控制台
+节点 ◄── Ack(seq) ── 控制台（按 seq 幂等写入，节点收到 Ack 后从本地队列删除）
+```
+
+## 3. 消息
+
+### NodeMessage
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| hello | `Hello` | 1 | — |
+| heartbeat | `Heartbeat` | 2 | — |
+| task_event | `TaskEvent` | 3 | — |
+| host_batch | `HostBatch` | 4 | — |
+| metric_batch | `MetricBatch` | 5 | — |
+| connection_batch | `ConnectionBatch` | 6 | — |
+| audit_batch | `AuditBatch` | 7 | — |
+| migration_progress | `MigrationProgress` | 8 | — |
+
+### ConsoleMessage
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| welcome | `Welcome` | 1 | — |
+| collect_task | `CollectTask` | 2 | — |
+| migration_task | `MigrationTask` | 3 | — |
+| task_control | `TaskControl` | 4 | — |
+| ack | `Ack` | 5 | — |
+
+### Hello
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| node_id | `string` | 1 | — |
+| mode | `NodeMode` | 2 | — |
+| version | `string` | 3 | — |
+| protocols | `repeated string` | 4 | — |
+
+### Welcome
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| protocol | `string` | 1 | — |
+| heartbeat_seconds | `int32` | 2 | — |
+
+### Heartbeat
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| ts | `int64` | 1 | — |
+| running_tasks | `int32` | 2 | — |
+
+### Ack
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| seq | `uint64` | 1 | — |
+
+### CollectTask
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| task_id | `string` | 1 | — |
+| project_id | `string` | 2 | — |
+| method | `string` | 3 | ssh / winrm / agent / cloud_api / offline |
+| targets | `repeated string` | 4 | IP / CIDR / 主机名，单任务 ≤ 500 |
+| credential_alias | `string` | 5 | 凭据只保存在节点 |
+| jump_hosts | `repeated JumpHost` | 6 | — |
+| items | `repeated string` | 7 | — |
+| perf_days | `int32` | 8 | 7 / 14 / 30 |
+| concurrency | `int32` | 9 | 默认 50 |
+
+### JumpHost
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| address | `string` | 1 | — |
+| credential_alias | `string` | 2 | — |
+
+### TaskEvent
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| task_id | `string` | 1 | — |
+| status | `string` | 2 | — |
+| percent | `int32` | 3 | — |
+| failures | `repeated HostFailure` | 4 | — |
+
+### HostFailure
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| target | `string` | 1 | — |
+| reason | `string` | 2 | — |
+| detail | `string` | 3 | — |
+
+### HostBatch
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| task_id | `string` | 1 | — |
+| hosts | `repeated HostRecord` | 2 | — |
+
+### HostRecord
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| ip | `string` | 1 | — |
+| hostname | `string` | 2 | — |
+| source | `string` | 3 | — |
+| payload_json | `bytes` | 4 | — |
+| collected_at | `int64` | 5 | — |
+
+### MetricBatch
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| points | `repeated MetricPoint` | 1 | — |
+
+### MetricPoint
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| host_ip | `string` | 1 | — |
+| metric | `string` | 2 | — |
+| ts | `int64` | 3 | — |
+| avg | `double` | 4 | — |
+| max | `double` | 5 | — |
+
+### ConnectionBatch
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| items | `repeated Connection` | 1 | — |
+
+### Connection
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| src_ip | `string` | 1 | — |
+| dst_ip | `string` | 2 | — |
+| dst_port | `int32` | 3 | — |
+| process | `string` | 4 | — |
+| first_seen | `int64` | 5 | — |
+| last_seen | `int64` | 6 | — |
+| count | `int64` | 7 | — |
+
+### AuditBatch
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| items | `repeated AuditEntry` | 1 | — |
+
+### AuditEntry
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| host | `string` | 1 | — |
+| command | `string` | 2 | — |
+| operator | `string` | 3 | — |
+| ts | `int64` | 4 | — |
+| result | `string` | 5 | — |
+
+### MigrationTask
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| task_id | `string` | 1 | — |
+| type | `string` | 2 | — |
+| spec_json | `bytes` | 3 | — |
+
+### MigrationProgress
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| task_id | `string` | 1 | — |
+| stage | `string` | 2 | — |
+| done_bytes | `int64` | 3 | — |
+| total_bytes | `int64` | 4 | — |
+| rate_bps | `double` | 5 | — |
+| failures | `int64` | 6 | — |
+| lag_seconds | `int32` | 7 | — |
+
+### TaskControl
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| task_id | `string` | 1 | — |
+| host_ip | `string` | 1 | — |
+| action | `string` | 2 | — |
+| metrics | `repeated MetricPoint` | 2 | — |
+| connections | `repeated Connection` | 3 | — |
+
+### AgentAck
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| ok | `bool` | 1 | — |

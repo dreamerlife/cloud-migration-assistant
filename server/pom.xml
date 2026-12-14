@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.4.5</version>
+    <relativePath/>
+  </parent>
+  <groupId>com.cma</groupId>
+  <artifactId>cma-server</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+
+  <modules>
+    <module>cma-common</module>
+    <module>cma-platform</module>
+    <module>cma-auth</module>
+    <module>cma-project</module>
+    <module>cma-discovery</module>
+    <module>cma-perf</module>
+    <module>cma-dependency</module>
+    <module>cma-assessment</module>
+    <module>cma-planning</module>
+    <module>cma-report</module>
+    <module>cma-survey</module>
+    <module>cma-migration</module>
+    <module>cma-ai</module>
+    <module>cma-cloud</module>
+    <module>cma-node-gateway</module>
+    <module>cma-app</module>
+  </modules>
+
+  <properties>
+    <java.version>21</java.version>
+    <mybatis-plus.version>3.5.9</mybatis-plus.version>
+    <minio.version>8.5.12</minio.version>
+    <spring-ai.version>1.0.0</spring-ai.version>
+    <poi.version>5.3.0</poi.version>
+    <poi-tl.version>1.12.2</poi-tl.version>
+    <grpc-starter.version>3.1.0.RELEASE</grpc-starter.version>
+    <archunit.version>1.3.0</archunit.version>
+    <!-- Spring Boot 3.4.5 默认 surefire 3.5.3 使用 JUnit Platform 1.12.1，
+         与 Boot 管理的 JUnit 5.11.4 引擎混用会导致 ArchUnit 引擎静默发现 0 个用例；
+         固定到 3.4.0（JUnit Platform 1.11.x）与引擎版本一致。 -->
+    <maven-surefire-plugin.version>3.4.0</maven-surefire-plugin.version>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency><groupId>org.springframework.ai</groupId><artifactId>spring-ai-bom</artifactId><version>${spring-ai.version}</version><type>pom</type><scope>import</scope></dependency>
+      <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-spring-boot3-starter</artifactId><version>${mybatis-plus.version}</version></dependency>
+      <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-jsqlparser</artifactId><version>${mybatis-plus.version}</version></dependency>
+      <dependency><groupId>io.minio</groupId><artifactId>minio</artifactId><version>${minio.version}</version></dependency>
+      <dependency><groupId>org.apache.poi</groupId><artifactId>poi-ooxml</artifactId><version>${poi.version}</version></dependency>
+      <dependency><groupId>com.deepoove</groupId><artifactId>poi-tl</artifactId><version>${poi-tl.version}</version></dependency>
+      <dependency><groupId>net.devh</groupId><artifactId>grpc-server-spring-boot-starter</artifactId><version>${grpc-starter.version}</version></dependency>
+      <dependency><groupId>com.tngtech.archunit</groupId><artifactId>archunit-junit5</artifactId><version>${archunit.version}</version><scope>test</scope></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-common</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-platform</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-auth</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-project</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-discovery</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-perf</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-dependency</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-assessment</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-planning</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-report</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-survey</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-migration</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-ai</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-node-gateway</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-api</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-aliyun</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-huawei</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-tencent</artifactId><version>${project.version}</version></dependency>
+      <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-ctyun</artifactId><version>${project.version}</version></dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <dependencies>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
+  </dependencies>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <!-- mvn checkstyle:check（T0-02）；规则见 server/checkstyle.xml -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-checkstyle-plugin</artifactId>
+          <version>3.6.0</version>
+          <dependencies>
+            <dependency><groupId>com.puppycrawl.tools</groupId><artifactId>checkstyle</artifactId><version>10.21.4</version></dependency>
+          </dependencies>
+          <configuration>
+            <configLocation>${maven.multiModuleProjectDirectory}/checkstyle.xml</configLocation>
+            <consoleOutput>true</consoleOutput>
+            <failOnViolation>true</failOnViolation>
+            <violationSeverity>error</violationSeverity>
+            <includeTestSourceDirectory>true</includeTestSourceDirectory>
+          </configuration>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+  </build>
+</project>

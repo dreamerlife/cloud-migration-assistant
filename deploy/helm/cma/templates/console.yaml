@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cma-console
+spec:
+  replicas: {{ .Values.console.replicas }}
+  selector: { matchLabels: { app: cma-console } }
+  template:
+    metadata: { labels: { app: cma-console } }
+    spec:
+      containers:
+        - name: console
+          image: "{{ .Values.image.registry }}/console:{{ .Values.image.tag }}"
+          ports: [{ containerPort: 8080 }, { containerPort: 9090 }]
+          env:
+            - { name: CMA_DEPLOY_MODE, value: saas }
+            - { name: DB_HOST, value: "{{ .Values.externalPostgres.host }}" }
+            - { name: REDIS_HOST, value: "{{ .Values.externalRedis.host }}" }
+            - { name: MINIO_ENDPOINT, value: "{{ .Values.objectStorage.endpoint }}" }
+            - { name: CMA_AI_BASE_URL, value: "{{ .Values.ai.baseUrl }}" }
+            - { name: CMA_AI_MODEL, value: "{{ .Values.ai.model }}" }
+          resources: {{- toYaml .Values.console.resources | nindent 12 }}
+          readinessProbe: { httpGet: { path: /actuator/health, port: 8080 } }

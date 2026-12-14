@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package cma.node.v1;
+
+option go_package = "cma/node/internal/pb/nodev1";
+option java_package = "com.cma.node.v1";
+option java_multiple_files = true;
+
+// 节点主动向控制台建立双向流（mTLS，TCP 443），见架构 3.3
+service NodeService {
+  rpc Connect(stream NodeMessage) returns (stream ConsoleMessage);
+}
+
+// Agent 向采集节点上报（mTLS，TCP 8443）
+service AgentService {
+  rpc Report(stream AgentReport) returns (AgentAck);
+}
+
+enum NodeMode {
+  NODE_MODE_UNSPECIFIED = 0;
+  NODE_MODE_COLLECT = 1;
+  NODE_MODE_MIGRATE = 2;
+}
+
+message NodeMessage {
+  oneof body {
+    Hello hello = 1;
+    Heartbeat heartbeat = 2;
+    TaskEvent task_event = 3;
+    HostBatch host_batch = 4;
+    MetricBatch metric_batch = 5;
+    ConnectionBatch connection_batch = 6;
+    AuditBatch audit_batch = 7;
+    MigrationProgress migration_progress = 8;
+  }
+  uint64 seq = 15;            // 断连续传序号，控制台按序号幂等写入
+}
+
+message ConsoleMessage {
+  oneof body {
+    Welcome welcome = 1;
+    CollectTask collect_task = 2;
+    MigrationTask migration_task = 3;
+    TaskControl task_control = 4;
+    Ack ack = 5;
+  }
+}
+
+message Hello { string node_id = 1; NodeMode mode = 2; string version = 3; repeated string protocols = 4; }
+message Welcome { string protocol = 1; int32 heartbeat_seconds = 2; }
+message Heartbeat { int64 ts = 1; int32 running_tasks = 2; }
+message Ack { uint64 seq = 1; }
+
+message CollectTask {
+  string task_id = 1;
+  string project_id = 2;
+  string method = 3;                 // ssh | winrm | agent | cloud_api | offline
+  repeated string targets = 4;       // IP / CIDR / 主机名，单任务 ≤ 500
+  string credential_alias = 5;       // 凭据只保存在节点
+  repeated JumpHost jump_hosts = 6;
+  repeated string items = 7;
+  int32 perf_days = 8;               // 7 | 14 | 30
+  int32 concurrency = 9;             // 默认 50
+}
+message JumpHost { string address = 1; string credential_alias = 2; }
+
+message TaskEvent { string task_id = 1; string status = 2; int32 percent = 3; repeated HostFailure failures = 4; }
+message HostFailure { string target = 1; string reason = 2; string detail = 3; }
+
+message HostBatch { string task_id = 1; repeated HostRecord hosts = 2; }
+message HostRecord { string ip = 1; string hostname = 2; string source = 3; bytes payload_json = 4; int64 collected_at = 5; }
+
+message MetricBatch { repeated MetricPoint points = 1; }
+message MetricPoint { string host_ip = 1; string metric = 2; int64 ts = 3; double avg = 4; double max = 5; }
+
+message ConnectionBatch { repeated Connection items = 1; }
+message Connection { string src_ip = 1; string dst_ip = 2; int32 dst_port = 3; string process = 4; int64 first_seen = 5; int64 last_seen = 6; int64 count = 7; }
+
+message AuditBatch { repeated AuditEntry items = 1; }
+message AuditEntry { string host = 1; string command = 2; string operator = 3; int64 ts = 4; string result = 5; }
+
+message MigrationTask { string task_id = 1; string type = 2; bytes spec_json = 3; }
+message MigrationProgress { string task_id = 1; string stage = 2; int64 done_bytes = 3; int64 total_bytes = 4; double rate_bps = 5; int64 failures = 6; int32 lag_seconds = 7; }
+message TaskControl { string task_id = 1; string action = 2; } // pause | resume | cancel | sync | verify
+
+message AgentReport { string host_ip = 1; repeated MetricPoint metrics = 2; repeated Connection connections = 3; }
+message AgentAck { bool ok = 1; }

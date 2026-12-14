@@ -1,0 +1,39 @@
+# 私有化标准部署（架构 7.2）：单机 8 vCPU / 16 GB / 500 GB
+services:
+  postgres:
+    image: postgres:15
+    restart: always
+    environment: { POSTGRES_DB: cma, POSTGRES_USER: cma, POSTGRES_PASSWORD: "${DB_PASSWORD}" }
+    volumes: [./data/postgres:/var/lib/postgresql/data]
+  redis:
+    image: redis:7
+    restart: always
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
+    volumes: [./data/redis:/data]
+  minio:
+    image: minio/minio
+    restart: always
+    command: server /data
+    environment: { MINIO_ROOT_USER: cma, MINIO_ROOT_PASSWORD: "${MINIO_SECRET_KEY}" }
+    volumes: [./data/minio:/data]
+  console:
+    image: cma/console:${CMA_VERSION}
+    restart: always
+    depends_on: [postgres, redis, minio]
+    environment:
+      CMA_DEPLOY_MODE: private
+      DB_HOST: postgres
+      DB_PASSWORD: "${DB_PASSWORD}"
+      REDIS_HOST: redis
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_SECRET_KEY: "${MINIO_SECRET_KEY}"
+      CMA_AI_BASE_URL: "${CMA_AI_BASE_URL:-}"   # 客户内网 DeepSeek / 通义千问，留空为规则问答
+      CMA_AI_API_KEY: "${CMA_AI_API_KEY:-}"
+      CMA_AI_MODEL: "${CMA_AI_MODEL:-}"
+  web:
+    image: cma/web:${CMA_VERSION}
+    restart: always
+    depends_on: [console]
+    ports: ["443:443"]
+    volumes: [./certs:/etc/nginx/certs:ro]

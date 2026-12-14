@@ -1,0 +1,5 @@
+package com.cma.cloud.api;
+
+public enum ProductType {
+    FILE_STORAGE, OBJECT_STORAGE, LOAD_BALANCER, PUBLIC_IP, DNS, CERTIFICATE, DB_MYSQL, DB_POSTGRESQL, DB_REDIS
+}

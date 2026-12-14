@@ -1,0 +1,22 @@
+image:
+  registry: registry.example.com/cma
+  tag: 1.0.0
+
+web:
+  replicas: 2
+console:
+  replicas: 3
+  autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 8, targetCPU: 70 }
+  resources: { requests: { cpu: "1", memory: 2Gi }, limits: { cpu: "2", memory: 4Gi } }
+nodeGateway:
+  replicas: 2
+
+# 托管服务，由所在云提供
+externalPostgres: { host: "", database: cma, existingSecret: cma-db }
+externalRedis: { host: "", existingSecret: cma-redis }
+objectStorage: { endpoint: "", bucket: cma, existingSecret: cma-oss }
+
+ai:
+  baseUrl: ""
+  model: deepseek-chat
+  existingSecret: cma-ai

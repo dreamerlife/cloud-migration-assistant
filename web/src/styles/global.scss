@@ -1,0 +1,14 @@
+html,
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: var(--art-gray-900);
+  background: var(--default-bg-color);
+}
+
+.page-content {
+  padding: 20px;
+  background: var(--default-box-color);
+  border: 1px solid var(--art-card-border);
+  border-radius: var(--radius-page);
+}

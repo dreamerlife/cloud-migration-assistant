@@ -1,0 +1,26 @@
+# API 文档
+
+> 机器可读描述以控制台运行时生成的 OpenAPI 为准：`GET /v3/api-docs`（JSON），每次发布导出到 `docs/api/openapi.json`。本目录记录约定、错误码与接口清单。
+
+## 1. 约定
+
+| 项 | 约定 |
+|---|---|
+| 前缀 | `/api/v1` |
+| 认证 | `Authorization: Bearer <访问令牌>`；免登录问卷使用 `/api/v1/public/surveys/{token}` |
+| 项目范围 | 项目内资源路径为 `/api/v1/projects/{projectId}/...` |
+| 返回结构 | `{ "code": 0, "message": "ok", "data": ... }`；`code ≠ 0` 为业务错误，见 `errors.md` |
+| 分页 | 请求 `page`（从 1 开始）、`size`（≤ 100）；返回 `data = { items, total, page, size }` |
+| 排序 | `sort=field,asc|desc` |
+| 时间 | ISO 8601，带时区 |
+| 实时推送 | SSE，`/api/v1/stream/...` |
+| 权限 | 每个接口声明所需权限码（PRD 2.1）；无权限返回 `40301` |
+| 幂等 | 创建类接口支持 `Idempotency-Key` 请求头 |
+
+## 2. 文件
+
+| 文件 | 内容 | 维护时机 |
+|---|---|---|
+| `errors.md` | 错误码表 | 新增错误码时 |
+| `endpoints.md` | 接口清单（计划 / 已实现） | 接口实现或变更时，状态改为"已实现"并写明任务编号 |
+| `openapi.json` | OpenAPI 3 导出 | 每次迭代结束 |

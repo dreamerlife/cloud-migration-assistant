@@ -1,0 +1,395 @@
+# 数据库设计
+
+> 维护规则：每次新增 Flyway 脚本，同步更新本文档与 `changelog.md`。本文档由 `V1__init.sql` 生成初版，以脚本为准。
+
+| 项 | 内容 |
+|---|---|
+| 数据库 | PostgreSQL 15 |
+| 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
+| 当前版本 | V1 |
+| 主键 | UUIDv7 |
+| 时间类型 | `timestamptz` |
+| 多租户 | 业务表带 `tenant_id`，启用行级安全，策略 `tenant_id = current_setting('app.tenant_id')::uuid`（架构 5.4） |
+
+## 1. 表清单
+
+| 表 | 说明 | 分区 |
+|---|---|---|
+| [`tenant`](#tenant) | 租户；私有化只有一个 | — |
+| [`app_user`](#app_user) | 用户账号 | — |
+| [`project`](#project) | 项目（PJ-01、PJ-02、PJ-06） | — |
+| [`member`](#member) | 项目成员与角色（PJ-03） | — |
+| [`node`](#node) | 采集节点与迁移执行节点 | — |
+| [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
+| [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
+| [`host`](#host) | 合并后的主机记录（D-04） | — |
+| [`host_snapshot`](#host_snapshot) | 每个来源的原始采集结果 | — |
+| [`metric_1m`](#metric_1m) | 1 分钟粒度性能指标，按天分区（P-01） | range (ts) |
+| [`metric_stat`](#metric_stat) | 统计值：平均值、P95、峰值（P-02） | — |
+| [`connection`](#connection) | 去重后的网络连接（A-01） | — |
+| [`assessment_auto`](#assessment_auto) | 自动评估结果，可重算（E-01、E-02） | — |
+| [`assessment_override`](#assessment_override) | 人工调整记录，只追加（E-11） | — |
+| [`assessment_version`](#assessment_version) | 定版快照，触发器禁止修改（E-12） | — |
+| [`risk`](#risk) | 风险清单（E-10） | — |
+| [`survey_answer`](#survey_answer) | 问卷答案，每次修改一条（C-01、C-02） | — |
+| [`survey_link`](#survey_link) | 免登录问卷链接（C-02） | — |
+| [`migration_task`](#migration_task) | 数据迁移任务（DB-01、ST-01） | — |
+| [`migration_diff`](#migration_diff) | 迁移校验差异（DB-04、ST-09） | — |
+| [`ai_call_log`](#ai_call_log) | 模型调用日志（I-04） | — |
+| [`audit_log`](#audit_log) | 审计日志，按月分区（D-11） | range (created_at) |
+
+## 2. 表结构
+
+### tenant
+
+租户；私有化只有一个
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| name | `varchar(128)` | not null | — |
+| created_at | `timestamptz` | not null default now() | — |
+
+### app_user
+
+用户账号
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null references tenant(id) | — |
+| email | `varchar(255)` | not null | — |
+| name | `varchar(64)` | not null | — |
+| password_hash | `varchar(100)` | — | — |
+| locked_until | `timestamptz` | — | — |
+| created_at | `timestamptz` | not null default now() | — |
+| （约束） | `unique (tenant_id, email)` | — | — |
+
+### project
+
+项目（PJ-01、PJ-02、PJ-06）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null references tenant(id) | — |
+| name | `varchar(128)` | not null | — |
+| customer | `varchar(128)` | not null | — |
+| clouds | `varchar(16)[]` | not null | — |
+| start_date | `date` | not null | — |
+| end_date | `date` | not null | — |
+| status | `varchar(16)` | not null default 'active' | active / archived |
+| retention_days | `int` | not null default 180 | — |
+| archived_at | `timestamptz` | — | — |
+| created_at | `timestamptz` | not null default now() | — |
+| updated_at | `timestamptz` | not null default now() | — |
+
+### member
+
+项目成员与角色（PJ-03）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| project_id | `uuid` | not null references project(id) | — |
+| tenant_id | `uuid` | not null | — |
+| user_id | `uuid` | not null references app_user(id) | — |
+| role | `varchar(16)` | not null | ENGINEER / ARCHITECT / PM / CUSTOMER |
+| （约束） | `primary key (project_id, user_id)` | — | — |
+
+### node
+
+采集节点与迁移执行节点
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| mode | `varchar(16)` | not null | collect / migrate |
+| name | `varchar(64)` | not null | — |
+| version | `varchar(32)` | — | — |
+| cert_expires_at | `timestamptz` | — | — |
+| last_seen | `timestamptz` | — | — |
+
+### application
+
+应用（重要性、使用 SaaS 替代）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | — |
+| name | `varchar(128)` | not null | — |
+| criticality | `varchar(8)` | — | 核心 / 重要 / 一般 |
+| saas_replace | `boolean` | not null default false | — |
+| （约束） | `unique (project_id, name)` | — | — |
+
+### collect_task
+
+采集任务（D-01 ~ D-08）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | — |
+| node_id | `uuid` | references node(id) | — |
+| name | `varchar(128)` | not null | — |
+| method | `varchar(16)` | not null | — |
+| targets | `jsonb` | not null | — |
+| options | `jsonb` | not null default '{}' | — |
+| status | `varchar(16)` | not null | — |
+| percent | `int` | not null default 0 | — |
+| created_by | `uuid` | not null | — |
+| created_at | `timestamptz` | not null default now() | — |
+
+### host
+
+合并后的主机记录（D-04）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | — |
+| ip | `inet` | — | — |
+| hostname | `varchar(255)` | — | — |
+| os_name | `varchar(64)` | — | — |
+| os_version | `varchar(64)` | — | — |
+| vcpu | `int` | — | — |
+| mem_gb | `int` | — | — |
+| app_id | `uuid` | references application(id) | — |
+| sources | `varchar(16)[]` | not null default '{}' | — |
+| flags | `varchar(32)[]` | not null default '{}' | — |
+| strategy | `varchar(16)` | — | 冗余当前策略，加速列表 |
+| field_sources | `jsonb` | not null default '{}' | — |
+| updated_at | `timestamptz` | not null default now() | — |
+| （约束） | `unique (project_id, ip)` | — | — |
+
+### host_snapshot
+
+每个来源的原始采集结果
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| host_id | `uuid` | not null references host(id) | — |
+| source | `varchar(16)` | not null | — |
+| collected_at | `timestamptz` | not null | — |
+| payload | `jsonb` | not null | — |
+
+### metric_1m
+
+1 分钟粒度性能指标，按天分区（P-01）；partition by range (ts)
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| tenant_id | `uuid` | not null | — |
+| host_id | `uuid` | not null | — |
+| metric | `varchar(16)` | not null | cpu / mem / disk_iops_r / disk_iops_w / disk_bps_r / disk_bps_w / disk_used / net_rx / net_tx |
+| ts | `timestamptz` | not null | — |
+| avg | `double` | precision not null | — |
+| max | `double` | precision not null | — |
+
+### metric_stat
+
+统计值：平均值、P95、峰值（P-02）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| host_id | `uuid` | not null | — |
+| tenant_id | `uuid` | not null | — |
+| metric | `varchar(16)` | not null | — |
+| window_days | `int` | not null | — |
+| avg | `double` | precision | — |
+| p95 | `double` | precision | — |
+| peak | `double` | precision | — |
+| （约束） | `primary key (host_id, metric)` | — | — |
+
+### connection
+
+去重后的网络连接（A-01）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null | — |
+| src_host | `uuid` | not null | — |
+| dst_ip | `inet` | not null | — |
+| dst_port | `int` | not null | — |
+| process | `varchar(128)` | — | — |
+| first_seen | `timestamptz` | not null | — |
+| last_seen | `timestamptz` | not null | — |
+| count | `bigint` | not null | — |
+| （约束） | `unique (project_id, src_host, dst_ip, dst_port)` | — | — |
+
+### assessment_auto
+
+自动评估结果，可重算（E-01、E-02）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| host_id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| rule_version | `varchar(16)` | not null | — |
+| strategy | `varchar(16)` | not null | — |
+| sizing | `jsonb` | — | — |
+| reasons | `jsonb` | not null | — |
+| computed_at | `timestamptz` | not null default now() | — |
+
+### assessment_override
+
+人工调整记录，只追加（E-11）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| host_id | `uuid` | not null | — |
+| field | `varchar(16)` | not null | strategy / sizing / app |
+| old_value | `text` | — | — |
+| new_value | `text` | not null | — |
+| reason | `text` | not null | — |
+| created_by | `uuid` | not null | — |
+| created_at | `timestamptz` | not null default now() | — |
+
+### assessment_version
+
+定版快照，触发器禁止修改（E-12）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null | — |
+| no | `int` | not null | — |
+| frozen_by | `uuid` | not null | — |
+| frozen_at | `timestamptz` | not null default now() | — |
+| snapshot | `jsonb` | not null | — |
+| （约束） | `unique (project_id, no)` | — | — |
+
+### risk
+
+风险清单（E-10）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null | — |
+| level | `varchar(8)` | not null | high / medium / low |
+| type | `varchar(32)` | not null | — |
+| target_type | `varchar(16)` | not null | — |
+| target_id | `uuid` | — | — |
+| status | `varchar(16)` | not null default 'open' | open / resolved / accepted |
+
+### survey_answer
+
+问卷答案，每次修改一条（C-01、C-02）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| application_id | `uuid` | not null references application(id) | — |
+| fields | `jsonb` | not null | — |
+| filled_by | `varchar(128)` | not null | — |
+| filled_at | `timestamptz` | not null default now() | — |
+
+### survey_link
+
+免登录问卷链接（C-02）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| token | `varchar(64)` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| application_id | `uuid` | not null references application(id) | — |
+| expires_at | `timestamptz` | not null | — |
+
+### migration_task
+
+数据迁移任务（DB-01、ST-01）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | — |
+| node_id | `uuid` | references node(id) | — |
+| type | `varchar(8)` | not null | db / obj / file |
+| name | `varchar(128)` | not null | — |
+| source | `jsonb` | not null | — |
+| target | `jsonb` | not null | — |
+| options | `jsonb` | not null default '{}' | — |
+| stage | `varchar(16)` | not null | — |
+| status | `varchar(16)` | not null | — |
+| total_bytes | `bigint` | — | — |
+| done_bytes | `bigint` | not null default 0 | — |
+| lag_seconds | `int` | — | — |
+| created_by | `uuid` | not null | — |
+| created_at | `timestamptz` | not null default now() | — |
+
+### migration_diff
+
+迁移校验差异（DB-04、ST-09）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| task_id | `uuid` | not null references migration_task(id) | — |
+| path | `varchar(1024)` | not null | — |
+| reason | `varchar(32)` | not null | — |
+
+### ai_call_log
+
+模型调用日志（I-04）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | — | — |
+| user_id | `uuid` | not null | — |
+| model | `varchar(64)` | not null | — |
+| masked_summary | `text` | — | — |
+| tools | `jsonb` | — | — |
+| created_at | `timestamptz` | not null default now() | — |
+
+### audit_log
+
+审计日志，按月分区（D-11）；partition by range (created_at)
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | not null | — |
+| tenant_id | `uuid` | not null | — |
+| actor | `varchar(128)` | not null | — |
+| action | `varchar(64)` | not null | — |
+| target | `varchar(255)` | — | — |
+| detail | `jsonb` | — | — |
+| created_at | `timestamptz` | not null default now() | — |
+
+## 3. 特殊约束
+
+| 对象 | 说明 |
+|---|---|
+| `assessment_version_immutable` 触发器 | 禁止更新与删除定版快照；仅在会话参数 `cma.purge = on` 时允许（项目到期删除流程） |
+| 行级安全策略 `tenant_isolation` | 作用于全部业务表；`tenant`、`app_user`、`metric_1m`、`audit_log` 以外 |
+| 分区维护 | `metric_1m` 每天预建未来 3 天分区，采集周期结束 30 天后删除；`audit_log` 每月预建下月分区，保留 ≥ 180 天（T3-12、T1-06） |
+
+## 4. ER 关系
+
+```
+tenant 1─n app_user
+tenant 1─n project 1─n member n─1 app_user
+project 1─n application 1─n host
+project 1─n collect_task      node 1─n collect_task / migration_task
+host 1─n host_snapshot / metric_1m / metric_stat / connection(src)
+host 1─1 assessment_auto      host 1─n assessment_override
+project 1─n assessment_version / risk / migration_task 1─n migration_diff
+application 1─n survey_answer / survey_link
+```

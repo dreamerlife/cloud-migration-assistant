@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>com.cma</groupId>
+    <artifactId>cma-server</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>cma-app</artifactId>
+  <dependencies>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-common</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-platform</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-auth</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-project</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-discovery</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-perf</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-dependency</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-assessment</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-planning</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-report</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-survey</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-migration</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-ai</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-node-gateway</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-api</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-aliyun</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-huawei</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-tencent</artifactId></dependency>
+    <dependency><groupId>com.cma</groupId><artifactId>cma-cloud-ctyun</artifactId></dependency>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-actuator</artifactId></dependency>
+    <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-core</artifactId></dependency>
+    <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-database-postgresql</artifactId></dependency>
+    <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId></dependency>
+    <dependency><groupId>com.tngtech.archunit</groupId><artifactId>archunit-junit5</artifactId><scope>test</scope></dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin>
+    </plugins>
+  </build>
+</project>

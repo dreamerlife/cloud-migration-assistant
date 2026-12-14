@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>com.cma</groupId><artifactId>cma-server</artifactId><version>1.0.0-SNAPSHOT</version></parent>
+  <artifactId>cma-cloud</artifactId>
+  <packaging>pom</packaging>
+  <modules>
+    <module>cma-cloud-api</module>
+    <module>cma-cloud-aliyun</module>
+    <module>cma-cloud-huawei</module>
+    <module>cma-cloud-tencent</module>
+    <module>cma-cloud-ctyun</module>
+  </modules>
+</project>

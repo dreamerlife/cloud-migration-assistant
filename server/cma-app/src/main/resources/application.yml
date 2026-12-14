@@ -1,0 +1,50 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: cma-console
+  profiles:
+    active: ${CMA_PROFILE:dev}
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:5432/${DB_NAME:cma}
+    username: ${DB_USER:cma}
+    password: ${DB_PASSWORD:cma}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      password: ${REDIS_PASSWORD:}
+  flyway:
+    locations: classpath:db/migration
+  ai:
+    openai:
+      base-url: ${CMA_AI_BASE_URL:}        # 为空时 AI 助手使用规则问答
+      api-key: ${CMA_AI_API_KEY:}
+      chat:
+        options:
+          model: ${CMA_AI_MODEL:deepseek-chat}
+
+grpc:
+  server:
+    port: 9090                            # 经负载均衡对外暴露为 443
+
+cma:
+  deploy-mode: ${CMA_DEPLOY_MODE:saas}     # saas | private
+  storage:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    access-key: ${MINIO_ACCESS_KEY:cma}
+    secret-key: ${MINIO_SECRET_KEY:cma-secret}
+    bucket: ${MINIO_BUCKET:cma}
+  ai:
+    fallback-timeout: 5s                  # 模型 5 秒无响应切换规则问答（PRD 第 8 章）
+  retention:
+    archived-days: 180
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus

@@ -1,0 +1,13 @@
+# 编译阶段在构建机原生架构运行，交叉编译到目标架构，避免 QEMU 模拟编译
+FROM --platform=$BUILDPLATFORM golang:1.23 AS build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /out/cma-node ./cmd/cma-node
+
+FROM gcr.io/distroless/static-debian12
+COPY --from=build /out/cma-node /usr/local/bin/cma-node
+EXPOSE 8443
+ENTRYPOINT ["cma-node","--mode=collect"]

@@ -1,0 +1,157 @@
+// =============================================================
+// @spec  QDS-FE v1.0.0 · 青屿前端设计规范 · Qingyu Design
+// @file  Design Tokens（2026-12-09）
+// 用法：在项目全局样式入口 @use 本文件；UnoCSS 侧把变量映射成原子类
+//       （primary / g-100 … g-900 / box 等）。
+// =============================================================
+
+/* ==================== 浅色模式（默认） ==================== */
+:root {
+  // ---------- 主题色 ----------
+  // 运行时链路：systemMainColor[0] → --el-color-primary → --main-color → --theme-color
+  // 系统设置里切换主色时由 JS 改写 --el-color-primary 及其 light-x 派生色
+  --el-color-primary: #165dff;
+  --main-color: var(--el-color-primary);
+  --theme-color: var(--main-color);
+  // 预设主色：#165DFF #B48DF3 #5D87FF #60C041 #38C0FC #F9901F #FF80C8
+
+  // ---------- 语义色（两套，用途不同） ----------
+  // ① UnoCSS 原子类用（text-success / bg-danger …），OKLCH 格式
+  --art-primary: oklch(0.7 0.23 260);
+  --art-secondary: oklch(0.72 0.19 231.6);
+  --art-success: oklch(0.78 0.17 166.1);
+  --art-warning: oklch(0.78 0.14 75.5);
+  --art-error: oklch(0.73 0.15 25.3);
+  --art-danger: oklch(0.68 0.22 25.3);
+  --art-info: oklch(0.58 0.03 254.1);
+  // ② Element Plus 组件用（el-button / el-tag / el-message …），HEX，编译期注入
+  --el-color-success: #13deb9;
+  --el-color-warning: #ffae1f;
+  --el-color-danger: #ff4d4f;
+  --el-color-error: #fa896b;
+
+  // ---------- 灰阶（文字 / 图标 / 分割 / 弱底色） ----------
+  --art-gray-100: #f9fafb;
+  --art-gray-200: #f2f4f5; // 菜单 hover、日期范围底色、滚动条轨道
+  --art-gray-300: #e6eaeb;
+  --art-gray-400: #dbdfe1; // 搜索框边框
+  --art-gray-500: #949eb7; // 次要说明文字、占位
+  --art-gray-600: #7987a1; // 常规辅助文字、未激活标签
+  --art-gray-700: #4d5875; // 图标
+  --art-gray-800: #383853; // 系统名
+  --art-gray-900: #323251; // 标题 / 正文强调
+
+  // ---------- 背景 ----------
+  --art-color: #ffffff;
+  --default-bg-color: #fafbfc;  // 页面底色（布局外壳、顶栏）
+  --default-box-color: #ffffff; // 卡片 / 面板 / 侧栏底色（同时注入 --el-card-bg-color）
+
+  // ---------- 边框 ----------
+  --art-card-border: rgba(0, 0, 0, 0.08); // 卡片、侧栏右边框、标签页
+  --default-border: #e2e8ee;              // 通用分割线（border-*-d 系列 shortcut）
+  --default-border-dashed: #dbdfe9;
+
+  // ---------- 交互态 ----------
+  --art-hover-color: #edeff0;
+  --art-active-color: #f2f4f5;
+  --art-el-active-color: #f2f4f5; // 下拉选中项等 Element 组件激活底色
+
+  // ---------- 圆角：唯一可调变量，其余全部派生 ----------
+  --custom-radius: 0.75rem; // 系统设置 customRadius 默认值（= 12px）
+
+  --radius-card: calc(var(--custom-radius) + 4px);       // .art-card
+  --radius-card-sm: calc(var(--custom-radius) + 2px);    // .art-card-sm（shadow 模式；border 模式为 +0）
+  --radius-card-xs: calc(var(--custom-radius) - 4px);    // .art-card-xs
+  --radius-page: calc(var(--custom-radius) / 2 + 2px);   // .page-content / .art-table-card
+  --radius-xs: calc(var(--custom-radius) / 2);           // rounded-custom-xs
+  --radius-sm: calc(var(--custom-radius) / 2 + 2px);     // rounded-custom-sm
+  --radius-tab: calc(var(--custom-radius) / 2.5 + 2px);  // 标签页
+
+  // ---------- Element Plus 组件级（运行时覆盖） ----------
+  --el-component-custom-height: 36px;                          // 输入框 / 按钮 / 选择器统一高度
+  --el-component-size: var(--el-component-custom-height);
+  --el-border-radius-base: calc(var(--custom-radius) / 3 + 2px);  // = 6px
+  --el-border-radius-small: calc(var(--custom-radius) / 3 + 4px); // = 8px
+  --el-messagebox-border-radius: calc(var(--custom-radius) / 3 + 4px);
+  --el-popover-border-radius: calc(var(--custom-radius) / 3 + 4px);
+  --el-font-weight-primary: 400;
+  --el-datepicker-inrange-bg-color: var(--art-gray-200);
+  --el-card-bg-color: var(--default-box-color);
+  --el-pagination-button-width: 32px; // 小屏为 28px
+
+  // ---------- 布局（Layout Shell） ----------
+  --layout-sidebar-width: 230px;    // menuOpenWidth
+  --layout-sidebar-collapsed: 64px; // MenuWidth.CLOSE
+  --layout-dual-left-width: 64px;   // 双栏菜单左窄栏（显示文字时 80px）
+  --layout-header-height: 60px;     // 顶栏 / 侧栏 Logo 区
+  --layout-content-gutter: 20px;    // 内容区左右留白（width: calc(100% - 40px)）
+  --layout-boxed-width: 1200px;     // ContainerWidthEnum.BOXED
+
+  // ---------- 菜单项（design 主题） ----------
+  --menu-item-height: 42px;
+  --menu-item-gap: 4px;
+  --menu-item-inset: 8px;
+  --menu-item-radius: 6px;
+  --menu-icon-size: 20px;
+  --menu-font-size: 14px;
+  --menu-hover-bg: var(--art-gray-200);
+  --menu-active-color: var(--theme-color);
+  --menu-active-bg: var(--el-color-primary-light-9);
+
+  // ---------- 标签页（WorkTab） ----------
+  --worktab-height: 32px;
+  --worktab-font-size: 12px;
+  --worktab-radius: var(--radius-tab);
+}
+
+/* ==================== 深色模式（预留，默认未启用） ==================== */
+.dark {
+  --art-color: #000000;
+
+  --art-gray-100: #110f0f;
+  --art-gray-200: #17171c;
+  --art-gray-300: #393946;
+  --art-gray-400: #505062;
+  --art-gray-500: #73738c;
+  --art-gray-600: #8f8fa3;
+  --art-gray-700: #ababba;
+  --art-gray-800: #c7c7d1;
+  --art-gray-900: #e3e3e8;
+
+  --art-card-border: rgba(255, 255, 255, 0.08);
+  --default-border: rgba(255, 255, 255, 0.1);
+  --default-border-dashed: #363843;
+
+  --default-bg-color: #070707;
+  --default-box-color: #161618;
+
+  --art-hover-color: #252530;
+  --art-active-color: #202226;
+  --art-el-active-color: #2e2e38;
+
+  // Element Plus 背景跟随卡片色，正文 85% 白
+  --el-bg-color: var(--default-box-color);
+  --el-text-color-regular: rgba(255, 255, 255, 0.85);
+}
+
+// ---------- 阴影（data-box-mode="shadow-mode" 时生效，默认是 border-mode） ----------
+$shadow-page: 0 0 4px 0 rgba(0, 0, 0, 0.04);
+$shadow-card: 0 1px 3px 0 rgba(0, 0, 0, 0.03), 0 1px 2px -1px rgba(0, 0, 0, 0.08);
+$shadow-card-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.03), 0 1px 1px -1px rgba(0, 0, 0, 0.08);
+
+// ---------- 其他硬编码色（固定值，未走变量） ----------
+// 徽章红点 #ff3860；文字徽章 #fd4e4e；滚动条滑块 #cccccc（hover #b0abab）
+// 菜单主题：design / light → bg #FFFFFF, text #29343D, icon #6B6B6B
+//           dark           → bg #191A23, text #BABBBD, active-bg #27282d, hover-bg #0f1015
+
+// ---------- 常用 Shortcut（写入 uno.config.ts 的 shortcuts） ----------
+// 'flex-c':  'flex items-center'            'flex-b':  'flex justify-between'
+// 'flex-cc': 'flex items-center justify-center'
+// 'flex-cb': 'flex items-center justify-between'
+// 'tad-200': 'transition-all duration-200'  'c-p': 'cursor-pointer'
+// 'border-full-d' / 'border-b-d' / …: 'border border-[var(--default-border)]'
+// 'art-card-header':   'flex justify-between pr-6 pb-1'
+// 'art-card-title-h4': 'text-lg font-medium text-g-900'
+// 'art-card-title-p':  'mt-1 text-sm text-g-600'
+
+// 断点：1180px（主区 100dvh）/ 800px（侧栏变抽屉 + 遮罩）/ 640px（内容边距收窄）

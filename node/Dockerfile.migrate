@@ -1,0 +1,21 @@
+# 迁移执行节点：独立镜像，内置迁移工具与运行环境（PRD 5.3）
+# 编译阶段在构建机原生架构运行，交叉编译到目标架构，避免 QEMU 模拟编译
+FROM --platform=$BUILDPLATFORM golang:1.23 AS build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /out/cma-node ./cmd/cma-node
+
+FROM eclipse-temurin:21-jre
+ARG DATAX_URL=https://datax-opensource.oss-cn-hangzhou.aliyuncs.com/202309/datax.tar.gz
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3 rclone default-mysql-client postgresql-client nfs-common cifs-utils curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL "$DATAX_URL" | tar -xz -C /opt
+# RedisShake、redis-full-check 以发布包形式放入 /opt/tools（构建流水线下载）
+COPY tools/ /opt/tools/
+COPY --from=build /out/cma-node /usr/local/bin/cma-node
+COPY db-sync.jar /opt/cma/db-sync.jar
+ENTRYPOINT ["cma-node","--mode=migrate"]

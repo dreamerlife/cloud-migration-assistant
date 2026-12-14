@@ -1,0 +1,18 @@
+node_modules/
+dist/
+target/
+*.iml
+.idea/
+.vscode/
+.DS_Store
+/node/bin/
+*.log
+.env.local
+
+# 生成代码不入库（T0-03）
+/node/internal/pb/
+
+# CI 产物
+sbom.json
+/node/db-sync.jar
+/tmp-db-sync/
