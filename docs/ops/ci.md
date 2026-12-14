@@ -22,6 +22,8 @@ test-java 的 `mvn verify` 同时运行单元测试与集成测试（`*IT`，Tes
 
 协议代码：lint-go、test-go 与 node-* 镜像任务先安装 protoc 与 Go 插件（版本见工作流 `env`）再执行 `make proto`；Java 协议代码由 Maven 构建时生成。
 
+MinIO 镜像：工作流 `minio-image.yml` 在 `deploy/images/minio/` 变化或手动触发时构建并推送 `ghcr.io/<owner>/minio:<VERSION>`（ADR-15），推送后包需为公开。
+
 漏洞豁免：只有必须跨大版本才能修复的漏洞登记在根目录 `.trivyignore`，每条写明组件、原因与 `exp:` 到期日，到期后 scan 重新阻断（ADR-14「漏洞扫描门禁与豁免」）。新增豁免须在合并请求中说明。
 
 ## 2. 镜像

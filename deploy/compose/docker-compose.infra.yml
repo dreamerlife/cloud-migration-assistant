@@ -9,7 +9,7 @@ services:
     image: redis:7
     ports: ["6379:6379"]
   minio:
-    image: minio/minio
+    image: ghcr.io/dreamerlife/minio:RELEASE.2025-10-15T17-29-55Z   # 自建镜像（ADR-15），版本见 deploy/images/minio/VERSION
     command: server /data --console-address ":9001"
     environment: { MINIO_ROOT_USER: cma, MINIO_ROOT_PASSWORD: cma-secret }
     ports: ["9000:9000", "9001:9001"]

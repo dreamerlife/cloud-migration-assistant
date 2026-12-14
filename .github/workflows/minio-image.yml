@@ -1,0 +1,59 @@
+# MinIO 镜像构建（ADR-15）：只在镜像定义变化或手动触发时运行，平时 CI 直接拉取。
+# 推送事件（含功能分支）才推送镜像，便于在合并前让依赖该镜像的合并请求通过；合并请求事件只构建。
+name: minio-image
+
+on:
+  push:
+    paths: ['deploy/images/minio/**', '.github/workflows/minio-image.yml']
+  pull_request:
+    paths: ['deploy/images/minio/**', '.github/workflows/minio-image.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v7
+      - id: meta
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          release=$(tr -d '[:space:]' < deploy/images/minio/VERSION)
+          echo "image=ghcr.io/${owner}/minio" >> "$GITHUB_OUTPUT"
+          echo "release=${release}" >> "$GITHUB_OUTPUT"
+          echo "push=${{ github.event_name != 'pull_request' }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - if: steps.meta.outputs.push == 'true'
+        uses: docker/login-action@v4
+        with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
+      - uses: docker/build-push-action@v7
+        with:
+          context: deploy/images/minio
+          platforms: linux/amd64,linux/arm64
+          build-args: MINIO_RELEASE=${{ steps.meta.outputs.release }}
+          push: ${{ steps.meta.outputs.push == 'true' }}
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.release }}
+          cache-from: type=gha,scope=minio
+          cache-to: type=gha,mode=max,scope=minio
+      - name: 冒烟：启动并检查存活接口
+        if: steps.meta.outputs.push == 'true'
+        run: |
+          docker run -d --name minio -p 9000:9000 "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.release }}"
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:9000/minio/health/live && exit 0
+            sleep 2
+          done
+          docker logs minio; exit 1
+      # 上游源码的依赖漏洞只报告不阻断：镜像仅用于开发与测试，生产 SaaS 使用云厂商对象存储
+      - name: 镜像漏洞报告
+        if: steps.meta.outputs.push == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.release }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '0'
