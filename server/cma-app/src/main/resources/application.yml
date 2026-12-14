@@ -9,17 +9,27 @@ spring:
   profiles:
     active: ${CMA_PROFILE:dev}
   datasource:
-    url: jdbc:postgresql://${DB_HOST:localhost}:5432/${DB_NAME:cma}
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:cma}
     username: ${DB_USER:cma}
     password: ${DB_PASSWORD:cma}
   data:
     redis:
       host: ${REDIS_HOST:localhost}
-      port: 6379
+      port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
   flyway:
     locations: classpath:db/migration
   ai:
+    # 模型接入方式：none 为不接模型（AI 助手使用规则问答）；openai 为 OpenAI 兼容接口（如 DeepSeek）
+    # 其余模型能力一期不使用，关闭以免缺少密钥时启动失败
+    model:
+      chat: ${CMA_AI_PROVIDER:none}
+      embedding: none
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
     openai:
       base-url: ${CMA_AI_BASE_URL:}        # 为空时 AI 助手使用规则问答
       api-key: ${CMA_AI_API_KEY:}
@@ -38,6 +48,7 @@ cma:
     access-key: ${MINIO_ACCESS_KEY:cma}
     secret-key: ${MINIO_SECRET_KEY:cma-secret}
     bucket: ${MINIO_BUCKET:cma}
+    auto-create-bucket: ${MINIO_AUTO_CREATE_BUCKET:true}
   ai:
     fallback-timeout: 5s                  # 模型 5 秒无响应切换规则问答（PRD 第 8 章）
   retention:
