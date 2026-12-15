@@ -62,3 +62,11 @@ EOF
 ```bash
 actionlint .github/workflows/ci.yml   # brew install actionlint
 ```
+
+## 5. 合并节奏（按迭代批次）
+
+为减少远程 CI 触发次数，开发协作按迭代批次提 PR（详见 `docs/IMPLEMENTATION.md` 第 9 章）：
+
+- 迭代内全部任务共用一个迭代分支 `feat/iter-N`，任务按小步本地提交，本地执行 lint、相关模块测试与 Trivy 扫描；迭代内不推送、不开 PR。
+- 迭代全部任务完成后统一提 **1 个任务批次汇总 PR**，CI 通过后 squash 合并；随后迭代收尾报告（`docs/iterations/iteration-N.md` 等）提 **第 2 个 PR**。每个迭代共触发 2 次 PR CI。
+- 工作流触发条件与分支保护保持不变：每个 PR 触发 1 次 PR CI；PR 合并到 main 后仍分别触发 1 次 main 推送 CI（推送 `edge` 与提交号镜像、保障 main 健康检查），该次数不在上述 2 次 PR CI 内。
