@@ -75,9 +75,9 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 
 | 编号 | 方向 | 任务 | 代码位置 | 需求 | 依赖 | 完成标准 | 人天 |
 |---|---|---|---|---|---|---|---|
-| T0-01 | 已完成 | 2026-12-14 | 三种 zsh 模式下 `make dev-check` 全部通过；`make verify` 37 秒通过（依赖已缓存）；脚本测试 21 个用例通过；`make proto` 可生成 |
-| T0-02 | 已完成 | 2026-12-14 | GitHub Actions（ADR-14）；`ci-ok` 分支保护生效，PR #2 验证测试失败时合并被阻断；PR #3 依赖漏洞修复，main 推送 4 个镜像到 ghcr；`.trivyignore` 登记 6 个须大版本升级的漏洞，2027-03-14 复查 |
-| T0-03 | 已完成 | 2026-12-14 | Java 由 protobuf-maven-plugin 生成、Go 由 `make proto` 生成，均不入库；Go 升至 1.26 以修复 gRPC 依赖漏洞；PR #4 |
+| T0-01 | 运维 | 开发环境脚本：`make dev-check` 检查 JDK 21、Maven、Go、Node、Docker、protoc 版本；README 写明 JAVA_HOME 与 PATH 配置 | Makefile、README.md | — | — | 新同事按 README 在 30 分钟内跑通全部构建 | 1 |
+| T0-02 | 运维 | CI 流水线落地：lint、单元测试、漏洞扫描、SBOM、多架构镜像构建 | `.github/workflows/ci.yml`（ADR-14，原 `.ci/pipeline.yml`） | — | T0-01 | 合并请求触发流水线，全部阶段通过；任一测试失败即阻断合并 | 2 |
+| T0-03 | 后端/节点 | protoc 代码生成接入构建：Go 用 `make proto`，Java 用 protobuf-maven-plugin；生成代码不入库 | `proto/`、`node/internal/pb/`、`server/cma-node-gateway` | — | T0-01 | `mvn verify` 与 `go build` 自动生成并编译 `cma.node.v1` | 1 |
 | T0-04 | 后端 | 后端基础：全局异常处理与错误码表、分页参数与返回结构、UUIDv7 生成、Flyway 执行 V1、Testcontainers（PostgreSQL、Redis、MinIO）集成测试基座 | `cma-common`、`cma-platform`、`cma-app` | — | T0-01 | 集成测试可在 Testcontainers 中启动应用并通过健康检查；错误码表写入 `docs/api/errors.md` | 3 |
 | T0-05 | 前端 | 前端基础：请求封装与错误提示、OpenAPI 生成类型（openapi-typescript）、路由守卫、`v-perm`、Element Plus 与 ECharts 拆包（manualChunks） | `web/src/api`、`web/vite.config.ts` | — | T0-01 | 构建无体积警告；后端 OpenAPI 变更后一条命令重新生成类型 | 2 |
 | T0-06 | 节点 | 技术验证 1：节点 ↔ 控制台 gRPC 双向流，mTLS、经负载均衡 443、经 HTTP CONNECT 代理、断线重连 | `node/internal/session`、`cma-node-gateway` | 架构 3.3 | T0-03 | 代理环境下 1000 次断线重连全部恢复；结论写入 ADR-09 | 3 |
@@ -463,9 +463,9 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 
 | 编号 | 状态 | 完成日期 | 备注 |
 |---|---|---|---|
-| T0-01 | 进行中 | | 代码与 21 个脚本用例已通过；构建全部通过（依赖已缓存约 1 分钟）；待本机补装 protoc ≥ 3.21 与 Go 插件后复验 `make verify` |
-| T0-02 | 进行中 | | 工作流本地通过 actionlint，lint 与测试全部通过，已提交 `27058e4`；待推送 GitHub、首个合并请求实跑并设置 `ci-ok` 分支保护 |
-| T0-03 | 进行中 | | |
+| T0-01 | 已完成 | 2026-12-14 | 三种 zsh 模式下 `make dev-check` 全部通过；`make verify` 37 秒通过（依赖已缓存）；脚本测试 21 个用例；`make proto` 可生成 |
+| T0-02 | 已完成 | 2026-12-14 | GitHub Actions（ADR-14）；`ci-ok` 分支保护生效，PR #2 验证测试失败时合并被阻断；PR #3 依赖漏洞修复，main 推送 4 个镜像到 ghcr；`.trivyignore` 登记 6 个须大版本升级的漏洞，2027-03-14 复查 |
+| T0-03 | 已完成 | 2026-12-14 | Java 由 protobuf-maven-plugin 生成、Go 由 `make proto` 生成，均不入库；Go 升至 1.26 以修复 gRPC 依赖漏洞；PR #4 |
 | T0-04 | 已完成 | 2026-12-14 | 错误码定稿（21 个）、全局异常处理、分页、UUIDv7、安全基线、Testcontainers 基座（单元 34、集成 11）；MinIO 改为官方源码自建镜像（ADR-15）；PR #5 |
 | T0-05 | 已完成 | 2026-12-15 | 请求封装、路由守卫、v-perm、令牌存储；springdoc + `make openapi` 生成 OpenAPI 与前端类型（ADR-16）；Element Plus 按需导入 + manualChunks 消除体积警告；Vitest 29 用例，覆盖率 96.4%；PR #8 |
 | T0-06 | 未开始 | | |
