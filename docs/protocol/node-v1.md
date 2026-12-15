@@ -14,11 +14,21 @@
 ```
 节点 ── Hello(node_id, mode, version, protocols) ──► 控制台
 节点 ◄── Welcome(protocol, heartbeat_seconds) ─── 控制台
-节点 ── Heartbeat 每 30 秒 ──► 控制台（90 秒未收到判定离线）
-节点 ◄── CollectTask / MigrationTask / TaskControl ── 控制台
-节点 ── TaskEvent / HostBatch / MetricBatch / ... (seq) ──► 控制台
+节点 ── Heartbeat 立即发送一次，此后每 heartbeat_seconds（默认 30 秒） ──► 控制台
+节点 ── TaskEvent / HostBatch / MetricBatch / ... (seq) ──► 控制台（90 秒未收到任何上行消息判定离线）
 节点 ◄── Ack(seq) ── 控制台（按 seq 幂等写入，节点收到 Ack 后从本地队列删除）
+节点 ◄── CollectTask / MigrationTask / TaskControl ── 控制台
 ```
+
+握手与流控制（T0-06，ADR-09）：
+
+- 首条消息必须是 `Hello`，`node_id` 必填，否则关闭流并返回 `INVALID_ARGUMENT`；同一流上重复发送 `Hello` 同样返回 `INVALID_ARGUMENT`。
+- 控制台按服务端优先级在 `Hello.protocols` 中选择共同支持的协议，返回 `Welcome`；无共同版本返回 `FAILED_PRECONDITION`。当前版本 `cma.node.v1`。
+- `Welcome.heartbeat_seconds` 为心跳间隔；控制台 90 秒未收到心跳或任何上行消息判定节点离线。
+- 节点对所有 `seq > 0` 的上行消息（含带递增序号的心跳）等待 `Ack(seq)`；控制台对重复序号仍回复 Ack，但不会重复推进已确认序号（幂等）。`seq = 0` 的消息（如 `Hello`）不要求确认；节点握手后立即发送一次心跳以确认链路可用。
+- 同一 `node_id` 建立新流时，控制台以 `ABORTED` 关闭旧流并替换会话（单节点单活跃流）。
+- 节点与控制台之间的 gRPC 连接必须使用 mTLS（TLS 1.2+）；无客户端证书的连接被拒绝（`UNAUTHENTICATED` 或 TLS 握手失败）。
+- 节点断线后指数退避重连：初始 1 秒、上限 30 秒，完成一次握手后重置。节点配置 `https_proxy` 时经 HTTP CONNECT 隧道建立 TLS 连接（`http://[user:pass@]host:port`，支持 Basic 认证）。
 
 ## 3. 消息
 
@@ -34,6 +44,7 @@
 | connection_batch | `ConnectionBatch` | 6 | — |
 | audit_batch | `AuditBatch` | 7 | — |
 | migration_progress | `MigrationProgress` | 8 | — |
+| seq | `uint64` | 15 | 断连续传序号，控制台按序号幂等写入；`seq = 0` 不要求确认 |
 
 ### ConsoleMessage
 
@@ -204,8 +215,13 @@
 | 字段 | 类型 | 编号 | 说明 |
 |---|---|---|---|
 | task_id | `string` | 1 | — |
+| action | `string` | 2 | pause / resume / cancel / sync / verify |
+
+### AgentReport
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
 | host_ip | `string` | 1 | — |
-| action | `string` | 2 | — |
 | metrics | `repeated MetricPoint` | 2 | — |
 | connections | `repeated Connection` | 3 | — |
 

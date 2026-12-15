@@ -8,6 +8,7 @@ import (
 
 // Config 节点配置。文件格式为 key: value 每行一项。
 type Config struct {
+	NodeID      string // 节点标识，与控制台会话握手时上报
 	ConsoleAddr string // 控制台地址 host:443
 	CertFile    string
 	KeyFile     string
@@ -33,6 +34,8 @@ func Load(path string) (*Config, error) {
 		}
 		v = strings.TrimSpace(v)
 		switch strings.TrimSpace(k) {
+		case "node_id":
+			c.NodeID = v
 		case "console":
 			c.ConsoleAddr = v
 		case "cert":

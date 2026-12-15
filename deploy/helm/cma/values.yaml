@@ -10,6 +10,9 @@ console:
   resources: { requests: { cpu: "1", memory: 2Gi }, limits: { cpu: "2", memory: 4Gi } }
 nodeGateway:
   replicas: 2
+  tls:
+    enabled: false
+    existingSecret: cma-node-tls   # 密钥含 tls.crt、tls.key、ca.crt（节点 mTLS，ADR-09）
 
 # 托管服务，由所在云提供
 externalPostgres: { host: "", database: cma, existingSecret: cma-db }

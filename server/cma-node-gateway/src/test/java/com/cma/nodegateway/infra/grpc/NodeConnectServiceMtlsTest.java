@@ -1,0 +1,281 @@
+package com.cma.nodegateway.infra.grpc;
+
+import com.cma.node.v1.Ack;
+import com.cma.node.v1.ConsoleMessage;
+import com.cma.node.v1.Heartbeat;
+import com.cma.node.v1.Hello;
+import com.cma.node.v1.NodeMessage;
+import com.cma.node.v1.NodeMode;
+import com.cma.node.v1.NodeServiceGrpc;
+import com.cma.node.v1.Welcome;
+import com.cma.nodegateway.TestTls;
+import com.cma.nodegateway.app.NodeSessionRegistry;
+import com.cma.nodegateway.domain.NodeSession;
+import com.cma.nodegateway.domain.ProtocolNegotiator;
+import com.cma.nodegateway.infra.NodeGatewayConfiguration;
+import io.grpc.ManagedChannel;
+import io.grpc.Server;
+import io.grpc.Status;
+import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext;
+import io.grpc.stub.StreamObserver;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+/** T0-06：gRPC 双向流经 mTLS 的端到端验证（协议协商、心跳、Ack、重连替换）。 */
+class NodeConnectServiceMtlsTest {
+
+    private static final long TIMEOUT_SECONDS = 5;
+
+    private final List<ManagedChannel> channels = new ArrayList<>();
+    private NodeSessionRegistry registry;
+    private Server server;
+
+    @BeforeEach
+    void startServer() throws Exception {
+        registry = new NodeSessionRegistry();
+        NodeGatewayProperties properties = new NodeGatewayProperties();
+        properties.setHeartbeatSeconds(30);
+        NodeConnectService service = new NodeConnectService(registry,
+                new ProtocolNegotiator(List.of(ProtocolNegotiator.V1)), properties);
+        NettyServerBuilder builder = NettyServerBuilder.forPort(0);
+        NodeGatewayConfiguration.applyTls(builder, TestTls.serverCert(), TestTls.serverKey(), TestTls.ca());
+        server = builder.addService(service)
+                .intercept(new ClientCertificateInterceptor())
+                .build()
+                .start();
+    }
+
+    @AfterEach
+    void stopServer() throws Exception {
+        for (ManagedChannel channel : channels) {
+            channel.shutdownNow();
+        }
+        channels.clear();
+        server.shutdownNow();
+        server.awaitTermination(5, TimeUnit.SECONDS);
+    }
+
+    private ManagedChannel newChannel(boolean withClientCert) throws Exception {
+        var sslBuilder = GrpcSslContexts.forClient().trustManager(TestTls.ca().toFile());
+        if (withClientCert) {
+            sslBuilder.keyManager(TestTls.clientCert().toFile(), TestTls.clientKey().toFile());
+        }
+        SslContext sslContext = sslBuilder.build();
+        ManagedChannel channel = NettyChannelBuilder.forAddress("localhost", server.getPort())
+                .sslContext(sslContext)
+                .build();
+        channels.add(channel);
+        return channel;
+    }
+
+    private ClientStream open(ManagedChannel channel) {
+        ClientStream stream = new ClientStream();
+        stream.request = NodeServiceGrpc.newStub(channel).connect(new StreamObserver<>() {
+            @Override
+            public void onNext(ConsoleMessage value) {
+                stream.inbound.add(value);
+            }
+
+            @Override
+            public void onError(Throwable t) {
+                stream.error.set(t);
+                stream.done.countDown();
+            }
+
+            @Override
+            public void onCompleted() {
+                stream.done.countDown();
+            }
+        });
+        return stream;
+    }
+
+    private static NodeMessage hello(String nodeId, String... protocols) {
+        Hello.Builder hello = Hello.newBuilder()
+                .setNodeId(nodeId)
+                .setMode(NodeMode.NODE_MODE_COLLECT)
+                .setVersion("1.0.0");
+        for (String protocol : protocols) {
+            hello.addProtocols(protocol);
+        }
+        return NodeMessage.newBuilder().setHello(hello).build();
+    }
+
+    private static NodeMessage heartbeat(long seq, int runningTasks) {
+        return NodeMessage.newBuilder()
+                .setSeq(seq)
+                .setHeartbeat(Heartbeat.newBuilder().setTs(1765756800L).setRunningTasks(runningTasks))
+                .build();
+    }
+
+    private static ConsoleMessage next(ClientStream stream) throws InterruptedException {
+        ConsoleMessage message = stream.inbound.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        if (message == null) {
+            fail("timed out waiting for console message; error=" + stream.error.get());
+        }
+        return message;
+    }
+
+    private static void awaitTrue(BooleanSupplier condition, String description) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        while (System.nanoTime() < deadline) {
+            if (condition.getAsBoolean()) {
+                return;
+            }
+            Thread.sleep(10);
+        }
+        fail("timed out waiting for " + description);
+    }
+
+    @Test
+    void handshakeHeartbeatAckAndCleanup() throws Exception {
+        ManagedChannel channel = newChannel(true);
+        ClientStream stream = open(channel);
+        stream.request.onNext(hello("node-1", ProtocolNegotiator.V1));
+
+        ConsoleMessage first = next(stream);
+        Welcome welcome = first.getWelcome();
+        assertEquals(ProtocolNegotiator.V1, welcome.getProtocol());
+        assertEquals(30, welcome.getHeartbeatSeconds());
+
+        NodeSession session = registry.find("node-1").orElseThrow();
+        assertEquals("NODE_MODE_COLLECT", session.getMode());
+        assertEquals("1.0.0", session.getVersion());
+        assertEquals(ProtocolNegotiator.V1, session.getProtocol());
+
+        stream.request.onNext(heartbeat(1, 2));
+        Ack ack1 = next(stream).getAck();
+        assertEquals(1, ack1.getSeq());
+        assertEquals(2, session.getRunningTasks());
+
+        // 重复序号仍回复 Ack，但不会重复推进已确认序号
+        stream.request.onNext(heartbeat(1, 2));
+        assertEquals(1, next(stream).getAck().getSeq());
+        assertEquals(1, session.getLastAckedSeq());
+
+        stream.request.onNext(heartbeat(2, 0));
+        assertEquals(2, next(stream).getAck().getSeq());
+        assertEquals(2, session.getLastAckedSeq());
+
+        stream.request.onCompleted();
+        assertTrue(stream.done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        assertNull(stream.error.get());
+        awaitTrue(() -> registry.size() == 0, "session unregistered after completion");
+    }
+
+    @Test
+    void rejectsUnsupportedProtocol() throws Exception {
+        ManagedChannel channel = newChannel(true);
+        ClientStream stream = open(channel);
+        stream.request.onNext(hello("node-1", "cma.node.v0"));
+        awaitError(stream, Status.Code.FAILED_PRECONDITION);
+        assertEquals(0, registry.size());
+    }
+
+    @Test
+    void rejectsMessageBeforeHello() throws Exception {
+        ManagedChannel channel = newChannel(true);
+        ClientStream stream = open(channel);
+        stream.request.onNext(heartbeat(1, 0));
+        awaitError(stream, Status.Code.INVALID_ARGUMENT);
+        assertEquals(0, registry.size());
+    }
+
+    @Test
+    void rejectsHelloWithoutNodeId() throws Exception {
+        ManagedChannel channel = newChannel(true);
+        ClientStream stream = open(channel);
+        stream.request.onNext(hello("", ProtocolNegotiator.V1));
+        awaitError(stream, Status.Code.INVALID_ARGUMENT);
+        assertEquals(0, registry.size());
+    }
+
+    @Test
+    void rejectsSecondHello() throws Exception {
+        ManagedChannel channel = newChannel(true);
+        ClientStream stream = open(channel);
+        stream.request.onNext(hello("node-1", ProtocolNegotiator.V1));
+        assertEquals(ProtocolNegotiator.V1, next(stream).getWelcome().getProtocol());
+        stream.request.onNext(hello("node-1", ProtocolNegotiator.V1));
+        awaitError(stream, Status.Code.INVALID_ARGUMENT);
+        awaitTrue(() -> registry.size() == 0, "session removed after protocol violation");
+    }
+
+    @Test
+    void reconnectReplacesOldStream() throws Exception {
+        ManagedChannel channel = newChannel(true);
+        ClientStream first = open(channel);
+        first.request.onNext(hello("node-1", ProtocolNegotiator.V1));
+        assertEquals(ProtocolNegotiator.V1, next(first).getWelcome().getProtocol());
+
+        ClientStream second = open(channel);
+        second.request.onNext(hello("node-1", ProtocolNegotiator.V1));
+        assertEquals(ProtocolNegotiator.V1, next(second).getWelcome().getProtocol());
+
+        assertTrue(first.done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        assertNotNull(first.error.get());
+        assertEquals(Status.Code.ABORTED, Status.fromThrowable(first.error.get()).getCode());
+        assertEquals(1, registry.size());
+
+        second.request.onNext(heartbeat(1, 1));
+        assertEquals(1, next(second).getAck().getSeq());
+
+        second.request.onCompleted();
+        assertTrue(second.done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        awaitTrue(() -> registry.size() == 0, "session unregistered after reconnect stream closed");
+    }
+
+    @Test
+    void clientCancelWithoutCompletionUnregistersSession() throws Exception {
+        ManagedChannel channel = newChannel(true);
+        ClientStream stream = open(channel);
+        stream.request.onNext(hello("node-1", ProtocolNegotiator.V1));
+        assertEquals(ProtocolNegotiator.V1, next(stream).getWelcome().getProtocol());
+        stream.request.onError(Status.CANCELLED.asRuntimeException());
+        awaitTrue(() -> registry.size() == 0, "session removed after client cancel");
+    }
+
+    @Test
+    void rejectsClientWithoutCertificate() throws Exception {
+        ManagedChannel channel = newChannel(false);
+        ClientStream stream = open(channel);
+        stream.request.onNext(hello("node-1", ProtocolNegotiator.V1));
+        assertTrue(stream.done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                "call should fail when client certificate is missing");
+        assertNotNull(stream.error.get());
+        assertEquals(0, registry.size());
+    }
+
+    private static void awaitError(ClientStream stream, Status.Code expected) throws Exception {
+        assertTrue(stream.done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "stream should be closed with error");
+        assertNotNull(stream.error.get());
+        assertEquals(expected, Status.fromThrowable(stream.error.get()).getCode(),
+                "error: " + stream.error.get());
+    }
+
+    private static final class ClientStream {
+        private StreamObserver<NodeMessage> request;
+        private final BlockingQueue<ConsoleMessage> inbound = new LinkedBlockingQueue<>();
+        private final CountDownLatch done = new CountDownLatch(1);
+        private final AtomicReference<Throwable> error = new AtomicReference<>();
+    }
+}
