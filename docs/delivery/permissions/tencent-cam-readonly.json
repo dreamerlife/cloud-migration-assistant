@@ -1,0 +1,24 @@
+{
+  "version": "2.0",
+  "statement": [
+    {
+      "effect": "allow",
+      "action": [
+        "cvm:DescribeInstances",
+        "cbs:DescribeDisks",
+        "vpc:DescribeVpcs",
+        "vpc:DescribeSubnets",
+        "vpc:DescribeSecurityGroups",
+        "vpc:DescribeAddresses",
+        "clb:DescribeLoadBalancers",
+        "monitor:GetMonitorData",
+        "monitor:DescribeBaseMetrics",
+        "cos:GetService",
+        "cos:GetBucket"
+      ],
+      "resource": [
+        "*"
+      ]
+    }
+  ]
+}

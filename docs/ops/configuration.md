@@ -44,3 +44,25 @@
 | `agent_listen` | `:8443` | Agent 接入监听地址 |
 
 节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。
+
+## 云 API 采集环境变量（T0-10，ADR-13）
+
+四云只读 API 采集（`node/internal/collectors/cloud`）的凭据只从环境变量读取，不写入任何文件与日志；请使用最小只读权限（策略样例见 `docs/delivery/permissions/`）。未设置值的变量不会出现在错误日志中，仅报告变量名。
+
+| 环境变量 | 说明 |
+|---|---|
+| `ALIYUN_ACCESS_KEY_ID` | 阿里云只读 AccessKey ID；兼容别名 `ALIBABA_CLOUD_ACCESS_KEY_ID`、`ALICLOUD_ACCESS_KEY_ID`、`ALICLOUD_ACCESS_KEY` |
+| `ALIYUN_ACCESS_KEY_SECRET` | 阿里云只读 AccessKey Secret；兼容别名 `ALIBABA_CLOUD_ACCESS_KEY_SECRET`、`ALICLOUD_ACCESS_KEY_SECRET`、`ALICLOUD_SECRET_KEY` |
+| `ALIYUN_REGION_ID` | 阿里云地域，如 `cn-hangzhou`；兼容别名 `ALIBABA_CLOUD_REGION_ID`、`ALICLOUD_REGION_ID`、`ALICLOUD_REGION` |
+| `HUAWEI_ACCESS_KEY` | 华为云只读 AK；兼容别名 `HUAWEICLOUD_SDK_AK`、`HUAWEI_AK`、`HW_ACCESS_KEY` |
+| `HUAWEI_SECRET_KEY` | 华为云只读 SK；兼容别名 `HUAWEICLOUD_SDK_SK`、`HUAWEI_SK`、`HW_SECRET_KEY` |
+| `HUAWEI_REGION` | 华为云地域，如 `cn-north-1`；兼容别名 `HUAWEICLOUD_SDK_REGION`、`HUAWEI_REGION_ID`、`HW_REGION` |
+| `HUAWEI_PROJECT_ID` | 可选，华为云 IAM 项目 ID；未设置时通过 IAM 项目查询接口自动解析（兼容别名 `HUAWEICLOUD_SDK_PROJECT_ID`、`HUAWEICLOUD_PROJECT_ID`、`HW_PROJECT_ID`） |
+| `TENCENT_SECRET_ID` | 腾讯云只读 SecretId；兼容别名 `TENCENTCLOUD_SECRET_ID`、`TENCENT_ACCESS_KEY_ID`、`TENCENTCLOUD_SECRETID` |
+| `TENCENT_SECRET_KEY` | 腾讯云只读 SecretKey；兼容别名 `TENCENTCLOUD_SECRET_KEY`、`TENCENT_ACCESS_KEY_SECRET`、`TENCENTCLOUD_SECRETKEY` |
+| `TENCENT_REGION` | 腾讯云地域，如 `ap-guangzhou`；兼容别名 `TENCENTCLOUD_REGION`、`TENCENT_REGION_ID`、`TENCENTCLOUD_REGION_ID` |
+| `CTYUN_ACCESS_KEY` | 天翼云只读 AccessKey（官方 SDK 要求 32 位）；兼容别名 `CTYUN_AK`、`CTYUN_ACCESS_KEY_ID` |
+| `CTYUN_SECRET_KEY` | 天翼云只读 SecretKey（官方 SDK 要求 32 位）；兼容别名 `CTYUN_SK`、`CTYUN_ACCESS_KEY_SECRET` |
+| `CTYUN_REGION` | 天翼云资源池 RegionID，如长沙42 `200000002401`；兼容别名 `CTYUN_REGION_ID` |
+
+限流、失败重试（3 次指数退避）与 API 版本锁定已内置，无需额外配置；实测冒烟测试通过 `CMA_CLOUD_REAL_TEST=1` 启用，另可用 `CMA_CLOUD_REAL_PROVIDER=aliyun|huawei|tencent|ctyun` 只测单家云。
