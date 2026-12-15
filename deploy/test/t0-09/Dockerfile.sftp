@@ -1,0 +1,9 @@
+# T0-09 SFTP 验证服务：模拟 Linux 主机目录经 SSH/SFTP 访问。
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-server \
+    && rm -rf /var/lib/apt/lists/*
+COPY sftp-entrypoint.sh /usr/local/bin/sftp-entrypoint.sh
+RUN chmod +x /usr/local/bin/sftp-entrypoint.sh
+EXPOSE 22
+ENTRYPOINT ["/usr/local/bin/sftp-entrypoint.sh"]

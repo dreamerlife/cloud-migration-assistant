@@ -1,0 +1,103 @@
+# T0-09 rclone 属性保留验证环境（仅用于 ADR-12 验证，不属于生产部署）。
+# 拓扑：
+#   runner（Ubuntu + rclone，privileged 用于挂载 NFS）
+#     ├─ local 源/目标（容器内命名卷，模拟 Linux 本地文件系统）
+#     ├─ sftp（OpenSSH，模拟 Linux 主机目录 SSH/SFTP 源）
+#     ├─ smb（Samba，模拟 SMB 2.1+ 源）
+#     ├─ nfs-src / nfs-dst（内核 NFSv4，模拟 NFS 源与云文件存储目标）
+#     ├─ minio-src（S3 兼容源，代表 MinIO/OSS/OBS/COS/ZOS S3 兼容模式）
+#     └─ minio-dst（S3 兼容目标，代表四家云对象存储的 S3 兼容端点）
+name: cma-t009
+
+services:
+  minio-src:
+    image: ghcr.io/dreamerlife/minio:RELEASE.2025-10-15T17-29-55Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: cma
+      MINIO_ROOT_PASSWORD: cma-secret
+    volumes:
+      - minio-src-data:/data
+
+  minio-dst:
+    image: ghcr.io/dreamerlife/minio:RELEASE.2025-10-15T17-29-55Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: cma
+      MINIO_ROOT_PASSWORD: cma-secret
+    volumes:
+      - minio-dst-data:/data
+
+  nfs-src:
+    build:
+      context: .
+      dockerfile: Dockerfile.nfs
+    privileged: true
+    environment:
+      EXPORT_DIR: /export
+      NFS_ROOT_SQUASH: no_root_squash
+    volumes:
+      - nfs-src-data:/export
+
+  nfs-dst:
+    build:
+      context: .
+      dockerfile: Dockerfile.nfs
+    privileged: true
+    environment:
+      EXPORT_DIR: /export
+      NFS_ROOT_SQUASH: no_root_squash
+    volumes:
+      - nfs-dst-data:/export
+
+  smb:
+    image: dperson/samba:latest
+    command: >
+      -u "test;testpass"
+      -s "share;/share;yes;no;no;test;none"
+      -p
+    volumes:
+      - smb-data:/share
+
+  sftp:
+    build:
+      context: .
+      dockerfile: Dockerfile.sftp
+    volumes:
+      - sftp-data:/data
+      - ./keys:/keys:ro
+
+  runner:
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+    privileged: true
+    depends_on:
+      - minio-src
+      - minio-dst
+      - nfs-src
+      - nfs-dst
+      - smb
+      - sftp
+    environment:
+      RCLONE_BIN: /tools/rclone-v1.76.1-linux-amd64/rclone
+    volumes:
+      - .:/harness:ro
+      - ../../../node/test/results:/results
+      - /tmp/t0-09-tools:/tools:ro
+      - ./keys:/keys:ro
+      - local-src-data:/data/local-src
+      - local-dst-data:/data/local-dst
+      - smb-data:/data/smb-data
+      - sftp-data:/data/sftp-data
+    command: ["sleep", "infinity"]
+
+volumes:
+  minio-src-data:
+  minio-dst-data:
+  nfs-src-data:
+  nfs-dst-data:
+  smb-data:
+  sftp-data:
+  local-src-data:
+  local-dst-data:
