@@ -1,0 +1,22 @@
+{
+  "Version": "1.1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ecs:cloudServers:listServersDetails",
+        "ecs:cloudServers:list",
+        "evs:volumes:list",
+        "vpc:vpcs:list",
+        "vpc:subnets:list",
+        "vpc:securityGroups:list",
+        "vpc:publicIps:list",
+        "elb:loadbalancers:list",
+        "obs:bucket:ListAllMyBuckets",
+        "obs:bucket:GetBucketStorage",
+        "obs:bucket:ListBucket",
+        "ces:metricData:list"
+      ]
+    }
+  ]
+}

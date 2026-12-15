@@ -15,8 +15,8 @@
 | ADR-09 | [节点长连接传输方案](ADR-09-节点长连接传输方案.md) | 已采纳 | T0-06 |
 | ADR-10 | Agent 短连接采集方式 | 待验证 | T0-07 |
 | ADR-11 | [数据库增量同步采用 Debezium 嵌入式引擎 + 目标库按主键幂等写入](ADR-11-数据库增量同步方案.md) | 已采纳 | T0-08 |
-| ADR-12 | rclone 属性保留补齐方案 | 待验证 | T0-09 |
-| ADR-13 | 四云 API 数据可得性 | 待验证 | T0-10 |
+| ADR-12 | [rclone 属性保留补齐方案](ADR-12-rclone属性保留补齐方案.md) | 已采纳 | T0-09 |
+| ADR-13 | [四云 API 数据可得性](ADR-13-四云API数据可得性.md) | 已实测 | T0-10 |
 | ADR-14 | [CI 平台采用 GitHub Actions](ADR-14-CI平台.md) | 已采纳 | T0-02 |
 | ADR-15 | [MinIO 镜像由官方源码自建，发布到项目 GHCR](ADR-15-MinIO镜像.md) | 已采纳 | T0-04 |
 | ADR-16 | [OpenAPI 文档由 springdoc 生成，前端类型随 OpenAPI 重新生成](ADR-16-OpenAPI文档与前端类型生成.md) | 已采纳 | T0-05 |
