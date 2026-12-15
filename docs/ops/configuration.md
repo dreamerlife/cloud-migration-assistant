@@ -66,3 +66,23 @@
 | `CTYUN_REGION` | 天翼云资源池 RegionID，如长沙42 `200000002401`；兼容别名 `CTYUN_REGION_ID` |
 
 限流、失败重试（3 次指数退避）与 API 版本锁定已内置，无需额外配置；实测冒烟测试通过 `CMA_CLOUD_REAL_TEST=1` 启用，另可用 `CMA_CLOUD_REAL_PROVIDER=aliyun|huawei|tencent|ctyun` 只测单家云。
+## Agent 配置（`cma-agent` 启动参数，T0-07，ADR-10）
+
+Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443（mTLS 与上报协议在 T3-01/T3-03 接入）。T0-07 新增短连接采集相关启动参数如下（布尔参数用 `--flag=false` 关闭）：
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `--collector` | （空，必填） | 采集节点地址 `host:8443`；仅验证/自测模式（提供 `--events-out`/`--summary-out`/`--capabilities`）可省略 |
+| `--interval` | `10s` | 性能采样间隔（T3-01 使用） |
+| `--poll-interval` | `1s` | `/proc/net/tcp{,6}` + netlink `sock_diag` 连接轮询间隔；CPU 自限触发时自动放大（最大 4 倍） |
+| `--enable-ebpf` | `true` | 内核 ≥ 4.18 且具备 BTF/权限时启用 eBPF（`raw_tracepoint/inet_sock_set_state`）补充捕获短连接；加载或运行失败自动回退轮询并在能力结构上报原因 |
+| `--disable-sock-diag` | `false` | 禁用 netlink `sock_diag`，仅使用 `/proc/net` |
+| `--cpu-limit` | `2` | CPU 自限百分比（100 = 1 核）；基于进程 CPU 时间自适应放大轮询间隔 |
+| `--memory-limit-mb` | `100` | 进程内存上限 MB；通过 `runtime/debug.SetMemoryLimit` 按 85% 设置 GOMEMLIMIT 软限制并保留二进制与运行时余量 |
+| `--short-conn-threshold` | `5s` | 短连接判定阈值（观测时长 ≤ 该值计为短连接） |
+| `--dedupe-window` | `5s` | 轮询与 eBPF 事件去重窗口 |
+| `--retention` | `60s` | 已关闭连接记录在内存中的保留时长（限制长期运行内存增长） |
+| `--capabilities` | `false` | 打印能力上报 JSON（`mode`、`ebpf.*`、`fallback_reason` 等）后退出，用于安装前探测/自测 |
+| `--duration` / `--events-out` / `--summary-out` / `--proc-net-dir` / `--cpuprofile` | — | 验证与自测参数：最长运行时长、事件 JSONL、汇总 JSON、`/proc/net` 目录、CPU profile |
+
+Agent 运行条件（能力上报字段）：内核 ≥ 4.18 且内核提供 BTF（`/sys/kernel/btf/vmlinux`）并具备 `CAP_BPF`/`CAP_SYS_ADMIN`（或 root）时 `ebpf.active=true`、`mode="ebpf+poll"`；否则 `mode="poll"`、`fallback=true` 并给出 `fallback_reason`。eBPF 挂载点为 `raw_tracepoint/inet_sock_set_state`，加载器自动兼容 3 参数（sk, oldstate, newstate）与 4 参数（sk, other, oldstate, newstate）两种 tracepoint 签名。最小内核（4.18 但无 BTF）与 < 4.18 内核（如 CentOS 7 3.10）自动仅用轮询，短连接捕获率会低于 eBPF 模式（见 ADR-10）。
