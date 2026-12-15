@@ -23,6 +23,7 @@
 - 节点 rclone 属性保留技术验证（T0-09，ADR-12）：固定 rclone v1.76.1（SHA256 校验，不提交二进制）；`node/internal/migration/rclone` 封装参数构造（`--metadata`/`--links`/`--create-empty-src-dirs`/`--s3-upload-cutoff 100M` 等）、remote 配置（local/s3/sftp/smb/NFS 挂载，口令按 rclone obscure 混淆）、rclone rc 客户端、JSON 日志进度解析与 rclone 后属性同步补齐入口（`chown`/`chmod`/`touch`/重建符号链接、S3 CopyObject 元数据 REPLACE）；32 个 Go 测试，覆盖率 95.3%；新增验证环境 `deploy/test/t0-09/`（MinIO 两实例、NFSv4、Samba、OpenSSH SFTP），实跑 11 个代表性组合（本地/NFS/SMB/SFTP 文件组合与 MinIO S3→S3），输出 64 条 PRD 3.10.1 组合清单与组合 × 属性支持矩阵 `docs/adr/attachments/ADR-12-支持矩阵.md`：本地/NFS 文件属性与 MinIO 对象元数据全部保留，SMB/SFTP 源的 POSIX 权限位/属主/符号链接及对象存储类需在 rclone 后补属性同步步骤（门禁通过）；真实四家云对象/文件存储与 NFSv3/Windows SMB 待环境复核；新增 `docs/ops/rclone.md`
 
 - 迭代 0 交付报告（`docs/iterations/iteration-0.md`）：汇总 10 个任务完成情况、文档更新、测试结果（后端单元 70 / 集成 12、前端 29、Go 156 个测试函数、db-sync 54）、五项技术验证门禁结论、按第 8 章需要调整的后续任务与人天估算（约 +7.5 人天）以及需修订 PRD/架构文档的内容清单（未修改 PRD/架构）；迭代末执行 `make openapi` 重新导出 OpenAPI 与前端类型
+- 协作流程调整：按迭代批次提 PR 与触发 CI（每迭代 2 个 PR：任务批次汇总 PR + 迭代收尾报告 PR），迭代内任务在 `feat/iter-N` 分支本地提交与验证；同步更新 `docs/IMPLEMENTATION.md` 第 9 章与 `docs/ops/ci.md` 第 5 节
 - 迭代 0 收尾：更新 `docs/iterations/iteration-0.md`、本变更记录；仅新增报告与索引记录，未改动 `docs/REQUIREMENTS.md`、`docs/ARCHITECTURE.md` 与业务代码
 
 ### 安全
