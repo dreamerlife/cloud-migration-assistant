@@ -22,6 +22,9 @@
 - 数据库增量同步技术验证（T0-08，ADR-11）：`db-sync` 基于 Debezium 3.7.1.Final 嵌入式引擎实现 MySQL→MySQL、PostgreSQL→PostgreSQL 同构增量同步，按主键幂等 upsert/delete（复合主键、目标列类型映射、HikariCP 连接池、批量大小/提交间隔可配、文件偏移量持久化、`/health` 与 `/status` 延迟接口、`ddlPolicy=ignore|fail` 策略）；新增数据生成/持续写入工具与按主键分桶的行数+哈希校验器 `ChecksumVerifier`、1 小时长跑脚本 `db-sync/scripts/t0-08-longrun.sh`（docker compose：MySQL 8.0 / PostgreSQL 14）及缩短版 Testcontainers 集成测试；1000 万行源表持续写入 1 小时中途重启，校验差异 0，延迟 P50/P95/P99 = 187/985/1150 ms（MySQL）、230/383/471 ms（PostgreSQL），结论与推荐参数见 ADR-11 及附件，运维说明见 `docs/ops/db-sync.md`
 - 节点 rclone 属性保留技术验证（T0-09，ADR-12）：固定 rclone v1.76.1（SHA256 校验，不提交二进制）；`node/internal/migration/rclone` 封装参数构造（`--metadata`/`--links`/`--create-empty-src-dirs`/`--s3-upload-cutoff 100M` 等）、remote 配置（local/s3/sftp/smb/NFS 挂载，口令按 rclone obscure 混淆）、rclone rc 客户端、JSON 日志进度解析与 rclone 后属性同步补齐入口（`chown`/`chmod`/`touch`/重建符号链接、S3 CopyObject 元数据 REPLACE）；32 个 Go 测试，覆盖率 95.3%；新增验证环境 `deploy/test/t0-09/`（MinIO 两实例、NFSv4、Samba、OpenSSH SFTP），实跑 11 个代表性组合（本地/NFS/SMB/SFTP 文件组合与 MinIO S3→S3），输出 64 条 PRD 3.10.1 组合清单与组合 × 属性支持矩阵 `docs/adr/attachments/ADR-12-支持矩阵.md`：本地/NFS 文件属性与 MinIO 对象元数据全部保留，SMB/SFTP 源的 POSIX 权限位/属主/符号链接及对象存储类需在 rclone 后补属性同步步骤（门禁通过）；真实四家云对象/文件存储与 NFSv3/Windows SMB 待环境复核；新增 `docs/ops/rclone.md`
 
+- 迭代 0 交付报告（`docs/iterations/iteration-0.md`）：汇总 10 个任务完成情况、文档更新、测试结果（后端单元 70 / 集成 12、前端 29、Go 156 个测试函数、db-sync 54）、五项技术验证门禁结论、按第 8 章需要调整的后续任务与人天估算（约 +7.5 人天）以及需修订 PRD/架构文档的内容清单（未修改 PRD/架构）；迭代末执行 `make openapi` 重新导出 OpenAPI 与前端类型
+- 迭代 0 收尾：更新 `docs/iterations/iteration-0.md`、本变更记录；仅新增报告与索引记录，未改动 `docs/REQUIREMENTS.md`、`docs/ARCHITECTURE.md` 与业务代码
+
 ### 安全
 
 - 升级 Spring Boot 3.5.14、Spring AI 1.1.6、PostgreSQL JDBC 42.7.12、MinIO 8.6.0，并覆盖 Tomcat、Netty、Spring Framework、Spring Data、Jackson、gRPC、protobuf、BouncyCastle、Kafka、Jetty 等传递依赖版本，修复 Trivy 检出的 HIGH / CRITICAL 漏洞；须大版本升级才能修复的 6 个登记于 `.trivyignore`，2027-03-14 复查（T0-02）
