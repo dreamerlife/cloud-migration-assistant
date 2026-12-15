@@ -1,0 +1,24 @@
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ecs:DescribeInstances",
+        "ecs:DescribeDisks",
+        "ecs:DescribeSecurityGroups",
+        "ecs:DescribeSecurityGroupAttribute",
+        "vpc:DescribeVpcs",
+        "vpc:DescribeVSwitches",
+        "vpc:DescribeEipAddresses",
+        "slb:DescribeLoadBalancers",
+        "cms:DescribeMetricList",
+        "cms:DescribeMetricMetaList",
+        "oss:ListBuckets",
+        "oss:GetBucketStat",
+        "oss:GetBucketInfo"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

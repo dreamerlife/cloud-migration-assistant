@@ -1,0 +1,42 @@
+{
+  "Version": "1.1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ecs:*:list",
+        "ecs:*:get",
+        "ecs:cloudServers:list",
+        "ecs:cloudServers:get",
+        "evs:*:list",
+        "evs:*:get",
+        "evs:volumes:list",
+        "evs:volumes:get",
+        "vpc:*:list",
+        "vpc:*:get",
+        "vpc:*:get*",
+        "vpc:*:check",
+        "vpc:vpcs:list",
+        "vpc:subnets:list",
+        "vpc:securityGroups:list",
+        "vpc:publicIps:list",
+        "vpc:publicIps:get",
+        "elb:*:list",
+        "elb:*:get",
+        "cm:monitor:query",
+        "cm:*:list",
+        "cm:*:get"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "zos:*:Get",
+        "zos:*:List"
+      ],
+      "Resource": [
+        "ctrn:zos:::*"
+      ]
+    }
+  ]
+}
