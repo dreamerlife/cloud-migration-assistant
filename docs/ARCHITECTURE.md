@@ -5,8 +5,8 @@
 | 项 | 内容 |
 |---|---|
 | 产品名称 | 云迁移助手 |
-| 文档版本 | V1.2 |
-| 发布日期 | 2026-12-11 |
+| 文档版本 | V1.3 |
+| 发布日期 | 2026-12-15 |
 | 负责人 | 郑鑫 |
 | 需求依据 | 《云迁移助手 产品需求文档》V1.4（`REQUIREMENTS.md`） |
 | 界面规范 | QDS-FE v1.1.0 |
@@ -18,6 +18,7 @@
 | V1.0 | 2026-12-11 | 郑鑫 | 初版 |
 | V1.1 | 2026-12-11 | 郑鑫 | 技术选型改为成熟通用技术：Redis、MinIO、mysqldump |
 | V1.2 | 2026-12-11 | 郑鑫 | 与 PRD V1.4 对齐：迁移执行节点独立镜像、数据库前置检查；定稿 |
+| V1.3 | 2026-12-15 | 郑鑫 | 写回迭代 0 实施决定：实施补充设计决定 5 处、Go 1.26、GitHub Actions CI、MinIO 自建镜像、OpenAPI 生成方式；补登记 ADR-09、ADR-14 ~ ADR-16 |
 
 ---
 
@@ -45,6 +46,18 @@
 | 安全 | 凭据 AES-256 加密；TLS 1.2+；全量审计 | 见第 8 章 |
 | 可扩展 | 新增一家云只需新增一个适配插件 | 云厂商适配层 SPI（6.2） |
 | 可部署 | 私有化可在无公网环境运行 | 离线安装包；规格目录离线更新；模型可选 |
+
+### 1.3 实施中补充的设计决定
+
+实施计划 1.1 中 PRD 与本文档未写明、实施时统一的做法（随 V1.3 写回）：
+
+| 问题 | 设计决定 | 对应任务 |
+|---|---|---|
+| 凭据如何录入（控制台不保存凭据） | 用户在控制台录入，控制台只在内存中经节点长连接转发给节点，节点加密保存；控制台只保存凭据别名 | T2-01 |
+| 数据库评估（E-09）的数据从哪来 | 客户提供数据库只读账号，由采集节点连接数据库采集；凭据流转方式同主机凭据 | T5-04 |
+| Web 配置与证书如何读取（E-07、3.2.1） | 白名单增加 `nginx -T`、`httpd -S`，由 Linux 采集器解析 | T2-03 |
+| 节点在控制台的入口 | 采集任务页增加“采集节点”页签：注册命令、节点列表与在线状态 | T1-12 |
+| 应用如何维护 | 资源清单与评估页支持创建应用、设置重要性与“使用 SaaS 替代”、批量归属主机 | T4-01 |
 
 ---
 
@@ -104,10 +117,10 @@
 | 持久层 | MyBatis-Plus、Flyway | 自带多租户插件；数据库版本化迁移 |
 | 主数据库 | PostgreSQL 15 | 支持 JSONB、分区表、行级安全；私有化部署简单 |
 | 缓存与队列 | Redis 7 | 缓存、分布式锁、Stream 队列一个组件解决 |
-| 文件存储 | MinIO（S3 协议）；SaaS 可直接使用所在云的对象存储 | 两种部署形态使用同一套 S3 接口 |
+| 文件存储 | MinIO（S3 协议，私有化与集成测试使用项目自建镜像，ADR-15）；SaaS 可直接使用所在云的对象存储 | 两种部署形态使用同一套 S3 接口 |
 | 模型接入 | Spring AI（OpenAI 兼容客户端，支持工具调用） | 统一对接 DeepSeek、通义千问 |
 | Word / Excel | poi-tl（Word 模板）、Apache POI（Excel，SXSSF 流式写） | 模板可替换（S-07） |
-| 采集节点 / Agent | Go 1.23，无 CGO，交叉编译 | 单文件、内存占用低，支持 x86_64 / ARM64 / Windows |
+| 采集节点 / Agent | Go 1.26，无 CGO，交叉编译 | 单文件、内存占用低，支持 x86_64 / ARM64 / Windows |
 | SSH / WinRM | golang.org/x/crypto/ssh、masterzen/winrm | 原生支持 ProxyJump 多级跳转 |
 | 节点本地存储 | SQLite | 嵌入式，满足 7 天缓存 |
 | 节点通信 | gRPC + Protocol Buffers | 双向流、强类型、mTLS |
@@ -143,7 +156,7 @@
 | 控制台 → 模型服务 | HTTPS（OpenAI Chat Completions） | 443 | API Key | 经模型网关脱敏 |
 | 控制台 → 云 API（规格目录同步） | HTTPS | 443 | 服务方只读账号 | 仅 SaaS；私有化走离线包 |
 
-控制台 REST 接口统一前缀 `/api/v1`，以 OpenAPI 3 描述并由代码生成前端请求类型。节点协议定义在 `proto/` 目录，版本号写入 package（如 `cma.node.v1`），节点与控制台在握手时协商版本，控制台同时兼容当前与上一个协议版本。
+控制台 REST 接口统一前缀 `/api/v1`，以 OpenAPI 3 描述并由代码生成前端请求类型：`cma-app` 使用 springdoc-openapi 提供 `GET /v3/api-docs`（仅 `dev`/`test`/`it` 环境免认证），根目录 `make openapi` 导出 `docs/api/openapi.json` 并由 `openapi-typescript` 生成 `web/src/api/generated/schema.d.ts`，两个生成文件均入库（ADR-16）。节点协议定义在 `proto/` 目录，版本号写入 package（如 `cma.node.v1`），节点与控制台在握手时协商版本，控制台同时兼容当前与上一个协议版本；节点长连接采用 gRPC 双向流 over mTLS，经负载均衡 443 做四层 TLS 直通，节点可经 HTTP CONNECT 代理出网并按指数退避重连（ADR-09）。
 
 ---
 
@@ -371,6 +384,9 @@ public interface CloudProvider {
 客户内网：采集节点 / 迁移执行节点（出向 443 连接负载均衡）
 ```
 
+- 负载均衡对外 443：Web 走 HTTPS；节点 gRPC 长连接采用四层 TLS 直通到 node-gateway，不在负载均衡终止 mTLS（ADR-09）。
+- 负载均衡空闲超时须大于节点心跳间隔 30 秒（建议 ≥ 60 秒），并开启 TCP keepalive；节点经 HTTP CONNECT 代理出网时同样适用。
+
 ### 7.2 私有化
 
 | 规模 | 部署方式 | 服务器 |
@@ -380,7 +396,7 @@ public interface CloudProvider {
 
 - 交付物：离线镜像包、安装脚本、升级脚本、规格目录离线更新包。
 - 模型：在配置中填写客户内网 DeepSeek 或通义千问服务的地址与密钥；未填写时助手为规则问答。
-- 文件存储默认使用随包部署的 MinIO，可改为客户已有的 S3 兼容存储。
+- 文件存储默认使用随包部署的 MinIO（使用项目基于官方源码自建的镜像 `ghcr.io/<owner>/minio`，ADR-15），可改为客户已有的 S3 兼容存储。
 
 性能测试结果低于 PRD 第 4 章指标时，按测试结果调整服务器配置并更新本表。
 
@@ -478,9 +494,11 @@ cloud-migration-assistant/
 ├── deploy/
 │   ├── helm/                    # SaaS
 │   ├── compose/                 # 私有化
-│   └── offline/                 # 离线包构建脚本
+│   ├── images/                  # 自建镜像构建（MinIO，ADR-15）
+│   ├── offline/                 # 离线包构建脚本
+│   └── test/                    # 技术验证环境（不进入生产部署）
 ├── docs/                        # PRD、架构、接口文档、使用说明
-└── .ci/                         # 流水线定义
+└── .github/workflows/           # GitHub Actions 流水线（ADR-14）
 ```
 
 ### 10.2 模块依赖规则
@@ -508,13 +526,18 @@ cma-cloud-* ──► cma-cloud-api
 
 ### 10.4 持续集成与交付
 
+CI 平台采用 GitHub Actions（ADR-14），工作流定义在 `.github/workflows/ci.yml`；自建 MinIO 镜像由 `.github/workflows/minio-image.yml` 在镜像定义变化或手动触发时构建并推送到 GHCR（ADR-15）。
+
 ```
-提交 → 代码检查（ESLint / Checkstyle / golangci-lint）
-     → 单元测试与架构测试（覆盖率：领域层 ≥ 80%，其余 ≥ 60%）
-     → 依赖漏洞扫描、SBOM 生成
-     → 构建镜像与安装包（多架构：x86_64、ARM64；Windows Agent）
-     → 集成测试（docker compose 启动全套环境 + 模拟主机）
-     → 发布：SaaS 先预发后生产；私有化生成离线包
+提交 / 合并请求 / 推送 main / v* 标签 / 手动触发
+  → lint（ESLint + vue-tsc / Checkstyle / golangci-lint / shellcheck 与脚本测试）
+  → test（前端构建与 Vitest；控制台 Maven 单元与 Testcontainers 集成测试；
+          节点 go vet 与 go test -race；db-sync 打包）
+  → scan（Trivy 文件系统扫描，HIGH/CRITICAL 且已有修复版本即阻断，豁免登记 .trivyignore；输出 CycloneDX SBOM）
+  → build（多架构镜像构建：console、web、node-collect 支持 amd64/arm64，node-migrate 支持 amd64；
+           合并请求不推送，main 推送 edge 与提交号，v* 标签推送同名版本）
+  → ci-ok 汇总（分支保护必需检查，任一阶段失败即阻断合并）
+  → 发布：SaaS 先预发后生产；私有化生成离线包（T9-05、T9-06）
 ```
 
 ### 10.5 环境
@@ -541,6 +564,10 @@ cma-cloud-* ──► cma-cloud-api
 | ADR-06 | 数据库增量使用 Debezium 嵌入式引擎 | Debezium + Kafka Connect；Canal | 无需部署 Kafka；同时覆盖 MySQL 与 PostgreSQL |
 | ADR-07 | 规则问答与模型问答共用查询工具 | 两套独立实现 | 回答口径一致；模型只能通过工具取数，便于权限控制与追溯 |
 | ADR-08 | 文件存储使用 MinIO（S3 协议） | 本地磁盘、NAS | 两种部署形态使用同一套 S3 接口；SaaS 可不改代码切换到云对象存储 |
+| ADR-09 | 节点长连接采用 gRPC 双向流 over mTLS，负载均衡 TLS 直通，支持 HTTP CONNECT 代理与指数退避重连 | WebSocket over HTTPS；负载均衡终止 TLS 后重连后端 | 端到端 mTLS 保留节点身份；HTTP/2 经 CONNECT 隧道透明通过；空闲超时须大于 30 秒心跳（≥ 60 秒）；代理环境 1000 次断线重连全部恢复，门禁通过（T0-06） |
+| ADR-14 | CI 平台采用 GitHub Actions | GitLab CI | 代码托管在 GitHub，托管执行机即开即用；使用 GHCR 镜像仓库；`ci-ok` 必需检查阻断合并；Trivy 扫描、SBOM 与多架构镜像在同一条流水线 |
+| ADR-15 | 私有化与测试用 MinIO 镜像由官方源码自建，发布到项目 GHCR | Docker Hub 官方镜像（已下架）、第三方转存镜像、换用其他 S3 兼容存储 | 官方源码固定发布标签构建，来源可追溯；构建一次各处复用；SaaS 使用所在云对象存储 |
+| ADR-16 | OpenAPI 文档由 springdoc 生成，前端类型随 OpenAPI 重新生成 | 手写 OpenAPI 描述；构建时生成类型不入库 | 接口描述随代码自动生成；`make openapi` 一条命令导出 `docs/api/openapi.json` 并生成前端类型，两者入库便于审阅与离线构建 |
 
 ---
 
@@ -551,7 +578,7 @@ cma-cloud-* ──► cma-cloud-api
 | 选型在开发中难以满足需求 | 进度延误 | 一期第一个迭代对 db-sync、rclone 属性保留、Agent 连接采集做技术验证；不满足时按第 11 章流程更换 |
 | db-sync 增量写入目标库的一致性 | 数据差异 | 按主键幂等写入；按事务顺序应用；以 DB-04 校验作为发布门禁 |
 | Agent 在不同内核版本上采集短连接的能力不同 | 依赖不完整 | 统一采用 `/proc/net` 与 sock_diag 1 秒轮询；内核 ≥ 4.18 时启用 eBPF 补充；能力差异在主机上标记 |
-| 节点长连接在客户代理环境下被中断 | 任务下发延迟 | 支持 HTTP CONNECT 代理；30 秒心跳；断线指数退避重连 |
+| 节点长连接在客户代理环境下被中断 | 任务下发延迟 | 支持 HTTP CONNECT 代理；30 秒心跳；断线指数退避重连（1 s → 30 s）；负载均衡 TLS 直通且空闲超时 ≥ 60 秒（ADR-09） |
 | 规格目录与产品映射不准确 | 评估结果错误 | 发布前逐项与各云官方目录核对；每月更新 |
 | 私有化环境硬件与操作系统差异 | 安装失败 | 安装前环境检查脚本；private-lab 覆盖支持的操作系统 |
 

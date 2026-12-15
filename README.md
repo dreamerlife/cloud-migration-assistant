@@ -1,6 +1,6 @@
 # 云迁移助手（Cloud Migration Assistant）
 
-需求：[`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)（PRD V1.4）　架构：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（V1.2）　实施计划：[`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md)　界面规范：QDS-FE v1.1.0
+需求：[`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)（PRD V1.4）　架构：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（V1.3）　实施计划：[`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md)　界面规范：QDS-FE v1.1.0
 
 ## 目录
 
@@ -13,7 +13,7 @@
 | `proto/` | 节点与控制台的 gRPC 协议 | Protocol Buffers |
 | `deploy/` | SaaS（Helm）、私有化（Docker Compose）、离线包 | — |
 | `scripts/` | 开发脚本（环境检查等）及其测试 | Bash |
-| `.ci/` | 流水线 | — |
+| `.github/workflows/` | GitHub Actions 流水线 | GitHub Actions |
 
 ## 环境配置
 
