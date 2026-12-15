@@ -1,4 +1,11 @@
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import {
+  createRouter,
+  createWebHistory,
+  type RouteLocationNormalized,
+  type RouteRecordRaw,
+  type Router,
+  type RouterHistory
+} from 'vue-router'
 import Layout from '@/layouts/LayoutShell.vue'
 import { useSession } from '@/stores/session'
 import type { Perm } from '@/types/role'
@@ -14,16 +21,47 @@ export const menuRoutes: RouteRecordRaw[] = [
       { path: 'help', name: 'help', component: () => import('@/views/help/index.vue'), meta: { title: '使用说明', icon: 'QuestionFilled', perm: 'SURVEY' } }
 ]
 
-export const router = createRouter({
-  history: createWebHistory(),
-  routes: [
-    { path: '/', component: Layout, props: { menuList: menuRoutes, systemName: '云迁移助手' }, children: menuRoutes },
-    { path: '/s/:token', name: 'survey-public', component: () => import('@/views/survey/index.vue'), meta: { title: '应用问卷', isFullPage: true } }
-  ]
-})
+export const routes: RouteRecordRaw[] = [
+  { path: '/login', name: 'login', component: () => import('@/views/login/index.vue'), meta: { title: '登录', public: true, isFullPage: true } },
+  { path: '/', component: Layout, props: { menuList: menuRoutes, systemName: '云迁移助手' }, children: menuRoutes },
+  { path: '/s/:token', name: 'survey-public', component: () => import('@/views/survey/index.vue'), meta: { title: '应用问卷', public: true, isFullPage: true } }
+]
 
-// 无权限的菜单不可访问（PRD PJ-04）
-router.beforeEach((to) => {
+export interface GuardSession {
+  readonly isAuthenticated: boolean
+  can(perm: Perm): boolean
+}
+
+type GuardTarget = Pick<RouteLocationNormalized, 'meta' | 'fullPath' | 'name' | 'query'>
+
+function safeRedirect(query: GuardTarget['query']): string {
+  const redirect = query?.redirect
+  if (typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.startsWith('/login')) {
+    return redirect
+  }
+  return '/'
+}
+
+/** 未登录跳 /login；已登录访问登录页回到来源页；无权限菜单不可访问（PRD PJ-04） */
+export function authGuard(to: GuardTarget, session: GuardSession) {
+  if (to.meta.public) {
+    if (to.name === 'login' && session.isAuthenticated) {
+      return { path: safeRedirect(to.query) }
+    }
+    return true
+  }
+  if (!session.isAuthenticated) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
   const perm = to.meta.perm as Perm | undefined
-  if (perm && !useSession().can(perm)) return { name: 'help' }
-})
+  if (perm && !session.can(perm)) return { name: 'help' }
+  return true
+}
+
+export function createAppRouter(history: RouterHistory = createWebHistory()): Router {
+  const router = createRouter({ history, routes })
+  router.beforeEach((to) => authGuard(to, useSession()))
+  return router
+}
+
+export const router = createAppRouter()

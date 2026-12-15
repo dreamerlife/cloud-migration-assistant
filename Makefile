@@ -1,4 +1,4 @@
-.PHONY: help lint dev-check test-scripts infra infra-down proto web server node db-sync build verify
+.PHONY: help lint dev-check test-scripts infra infra-down proto openapi web server node db-sync build verify
 
 help:
 	@echo "make dev-check     检查本机 JDK 21、Maven、Go、Node.js、Docker、protoc 版本"
@@ -7,6 +7,7 @@ help:
 	@echo "make verify        全部构建与测试（与 CI 的构建、测试阶段一致）"
 	@echo "make infra         启动依赖服务（PostgreSQL、Redis、MinIO）"
 	@echo "make proto         生成 Go 协议代码（node 构建、lint、verify 会自动执行；Java 由 mvn 生成）"
+	@echo "make openapi       导出 docs/api/openapi.json 并生成前端类型"
 	@echo "make test-scripts  运行开发脚本的测试"
 	@echo "make infra-down    停止依赖服务"
 	@echo "make web           安装依赖并打包前端"
@@ -36,6 +37,10 @@ proto:
 	@mkdir -p node/internal/pb
 	protoc -I proto --go_out=node --go_opt=module=cma/node --go-grpc_out=node --go-grpc_opt=module=cma/node proto/cma/node/v1/node.proto
 
+openapi:
+	cd server && mvn -B -q -pl cma-app -am test -Dtest=OpenApiExportTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false -Dopenapi.output=$(CURDIR)/docs/api/openapi.json
+	cd web && npm run gen:api
+
 web:
 	cd web && npm install && npm run build
 
@@ -51,7 +56,7 @@ db-sync:
 build: web server node db-sync
 
 verify: dev-check test-scripts proto
-	cd web && npm ci && npm run build
+	cd web && npm ci && npm run build && npm run test
 	cd server && mvn -B clean verify
 	cd node && go vet ./... && go test ./...
 	cd db-sync && mvn -B clean package

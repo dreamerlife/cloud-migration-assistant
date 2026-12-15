@@ -119,6 +119,7 @@ jobs:
         with: { node-version: '${{ env.NODE_VERSION }}', cache: npm, cache-dependency-path: web/package-lock.json }
       - run: npm ci
       - run: npm run build
+      - run: npm run test
 
   build-db-sync:
     runs-on: ubuntu-latest

@@ -59,6 +59,8 @@
     <poi-tl.version>1.12.2</poi-tl.version>
     <grpc-starter.version>3.1.0.RELEASE</grpc-starter.version>
     <archunit.version>1.3.0</archunit.version>
+    <!-- OpenAPI 文档生成（T0-05）：2.8.x 对应 Spring Boot 3.5 -->
+    <springdoc.version>2.8.17</springdoc.version>
     <!-- 固定 surefire 3.4.0：Boot 3.4.5 默认的 surefire 3.5.3 曾导致 ArchUnit 引擎静默发现 0 个用例。
          升级到 Boot 3.5.14 后已确认 ArchitectureTest 仍执行 2 个用例；升级 Boot 时须复核该数字。 -->
     <maven-surefire-plugin.version>3.4.0</maven-surefire-plugin.version>
