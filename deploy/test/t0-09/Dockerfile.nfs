@@ -1,0 +1,10 @@
+# T0-09 NFS 验证服务（内核 nfsd，NFSv4；NFSv3 取决于宿主内核模块）。
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        nfs-kernel-server nfs-common rpcbind procps \
+    && rm -rf /var/lib/apt/lists/*
+COPY nfs-entrypoint.sh /usr/local/bin/nfs-entrypoint.sh
+RUN chmod +x /usr/local/bin/nfs-entrypoint.sh
+EXPOSE 2049 111
+ENTRYPOINT ["/usr/local/bin/nfs-entrypoint.sh"]

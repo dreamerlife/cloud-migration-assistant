@@ -1,0 +1,7 @@
+# T0-09 验证执行容器：Linux 环境，可挂载 NFS、运行 rclone 与验证脚本。
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends -o Acquire::Retries=5 \
+        nfs-common openssh-client python3 ca-certificates procps util-linux \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /harness
