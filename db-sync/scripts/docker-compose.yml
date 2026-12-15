@@ -1,0 +1,101 @@
+# T0-08 长跑验证环境：MySQL 8.0、PostgreSQL 14（与 PRD 第 8 章验收版本一致）
+services:
+  mysql-source:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_DATABASE: t008
+    command:
+      - --server-id=1
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --binlog-row-image=FULL
+      - --binlog-expire-logs-seconds=259200
+      - --local-infile=1
+      - --innodb-buffer-pool-size=512M
+      - --max-binlog-size=256M
+    ports:
+      - "${MYSQL_SOURCE_PORT:-13306}:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpass"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    mem_limit: 1200m
+
+  mysql-target:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_DATABASE: t008
+    command:
+      - --local-infile=1
+      - --innodb-buffer-pool-size=512M
+    ports:
+      - "${MYSQL_TARGET_PORT:-13307}:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpass"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    mem_limit: 1024m
+
+  postgres-source:
+    image: postgres:14
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespass
+      POSTGRES_DB: t008
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=10
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - max_wal_size=2GB
+    ports:
+      - "${PG_SOURCE_PORT:-15432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d t008"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    mem_limit: 768m
+
+  postgres-target:
+    image: postgres:14
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespass
+      POSTGRES_DB: t008
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=10
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - max_wal_size=2GB
+    ports:
+      - "${PG_TARGET_PORT:-15433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d t008"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    mem_limit: 768m

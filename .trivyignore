@@ -1,18 +1,14 @@
 # Trivy 漏洞豁免（ADR-14「漏洞扫描门禁与豁免」）
 # 只登记“当前主版本线没有修复版本、必须大版本升级才能修复”的漏洞。
 # 每条必须写明：组件、原因、复查日期；exp: 到期后自动失效，CI 重新阻断。
+# T0-08（2026-12-15）：db-sync 升级 Debezium 3.7.1.Final 并将 Jetty 覆盖到 12.0.36 后，
+# 原 Jetty 9.4 的两条豁免（CVE-2026-2332、CVE-2026-10050）已删除。
 
 # spring-webmvc / spring-webflux 6.2.x：仅 Spring Framework 7.0.9 修复，需 Spring Boot 4.x
 # 复查：2027-03-14（届时评估 Boot 4 升级；gRPC starter、MyBatis-Plus、Spring AI 的兼容性为前提）
 CVE-2026-47884 exp:2027-03-14
 CVE-2026-47890 exp:2027-03-14
 CVE-2026-47892 exp:2027-03-14
-
-# jetty-http / jetty-security 9.4.x：Trivy 修复版本 9.4.60 / 9.4.63 未在 Maven Central 发布，
-# Jetty 9.4 线已无可用修复；需升级 Jetty 10.0.31 / 11.0.31（Debezium 2.7 兼容性待 T0-08 评估）
-# 复查：2027-03-14
-CVE-2026-2332 exp:2027-03-14
-CVE-2026-10050 exp:2027-03-14
 
 # io.modelcontextprotocol.sdk（MCP Java SDK）0.18.x：CVE 仅 1.0.0 修复；
 # Spring AI 1.1.6/1.1.8 仍管理 0.18.2/0.18.3，跨 0.x → 1.0 大版本，兼容性待评估
