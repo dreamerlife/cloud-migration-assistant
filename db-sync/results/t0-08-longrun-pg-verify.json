@@ -1,0 +1,12 @@
+{
+  "matched" : true,
+  "sourceRows" : 9963365,
+  "targetRows" : 9963365,
+  "rowCountDiff" : 0,
+  "buckets" : 64,
+  "mismatchedBuckets" : 0,
+  "diff" : 0,
+  "message" : "row counts and all 64 pk-segmented hash buckets match",
+  "columns" : [ "id", "customer_id", "status", "amount", "note", "src_ts_ms", "updated_at" ],
+  "mismatches" : [ ]
+}
