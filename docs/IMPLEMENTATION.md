@@ -470,7 +470,7 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 | T0-05 | 已完成 | 2026-12-15 | 请求封装、路由守卫、v-perm、令牌存储；springdoc + `make openapi` 生成 OpenAPI 与前端类型（ADR-16）；Element Plus 按需导入 + manualChunks 消除体积警告；Vitest 29 用例，覆盖率 96.4%；PR #8 |
 | T0-06 | 已完成 | 2026-12-15 | 节点 gRPC 双向流 over mTLS、HTTP CONNECT 代理（配置或 HTTPS_PROXY 环境变量）、指数退避重连；控制台 mTLS 服务端与会话注册表；docker compose 验证环境（nginx 443 TLS 直通、tinyproxy、toxiproxy）实测 1000/1000 次断线重连全部恢复（P50 1076.9 ms、P95 8330.1 ms、最大 8609.5 ms）；TLS 直通/终止、负载均衡空闲超时、keepalive 建议与代理 HTTP/2 表现见 ADR-09 及附件；PR #10 |
 | T0-07 | 未开始 | | |
-| T0-08 | 未开始 | | |
+| T0-08 | 已完成 | 2026-12-15 | db-sync Debezium 3.7.1.Final 嵌入式增量同步（MySQL 8.0→8.0、PostgreSQL 14→14，按主键幂等）；1000 万行源表各 100 TPS 持续写入 1 小时并中途重启，校验差异 0，延迟 P50/P95/P99 = 187/985/1150 ms（MySQL）、230/383/471 ms（PostgreSQL），P95 ≤ 5 s 门禁通过（ADR-11，附件含原始结果）；64 桶主键分段哈希校验器；54 个测试通过（core 覆盖率 93.2%、总体 80.3%）；升级 Debezium 至 3.7.1 并精简覆盖、删除 .trivyignore Jetty 两条豁免（Trivy 扫描通过）；新增 docs/ops/db-sync.md；PR #14 |
 | T0-09 | 未开始 | | |
 | T0-10 | 未开始 | | |
 | T1-01 | 未开始 | | |
