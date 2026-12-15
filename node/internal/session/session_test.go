@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -371,6 +372,139 @@ func TestDialViaProxyBufferedData(t *testing.T) {
 	}
 	if string(got) != "PING" {
 		t.Fatalf("buffered data = %q, want PING", got)
+	}
+}
+
+func TestSessionUsesHTTPSProxyEnv(t *testing.T) {
+	pki := newTestPKI(t)
+	svc := &testNodeService{heartbeatSeconds: 30}
+	addr := startGRPCServer(t, pki, svc)
+	proxyAddr, conns := startConnectProxy(t, "")
+	t.Setenv("HTTPS_PROXY", "http://"+proxyAddr)
+
+	opts := fastOptions()
+	opts.Logf = func(string, ...any) {}
+	s := NewWithOptions(clientConfig(pki, addr, ""), "collect", opts)
+	go s.Run()
+	defer func() {
+		s.Close()
+		s.Wait()
+	}()
+	waitFor(t, 5*time.Second, func() bool { return s.ReadyCount() >= 1 }, "session through HTTPS_PROXY env")
+	if conns.Load() < 1 {
+		t.Fatalf("proxy CONNECT count = %d, want >= 1", conns.Load())
+	}
+}
+
+func TestConfigProxyOverridesEnv(t *testing.T) {
+	pki := newTestPKI(t)
+	t.Setenv("HTTPS_PROXY", "socks5://invalid-host:1")
+	s := New(clientConfig(pki, "localhost:443", "http://127.0.0.1:7890"), "collect")
+	if _, err := s.dialer(); err != nil {
+		t.Fatalf("config proxy should override env: %v", err)
+	}
+}
+
+func TestSessionBackoffResetsAfterReadyAndDisconnectCallback(t *testing.T) {
+	pki := newTestPKI(t)
+	svc := &testNodeService{heartbeatSeconds: 30, dropAfterWelcome: 4}
+	addr := startGRPCServer(t, pki, svc)
+
+	var disconnected atomic.Int64
+	var readyCount atomic.Int64
+	var mu sync.Mutex
+	var lastDisconnect time.Time
+	var gaps []time.Duration
+
+	opts := Options{
+		InitialBackoff:   50 * time.Millisecond,
+		MaxBackoff:       2 * time.Second,
+		DialTimeout:      2 * time.Second,
+		HandshakeTimeout: 3 * time.Second,
+		Logf:             func(string, ...any) {},
+		OnDisconnect: func(error) {
+			disconnected.Add(1)
+			mu.Lock()
+			lastDisconnect = time.Now()
+			mu.Unlock()
+		},
+		OnReady: func(string) {
+			now := time.Now()
+			mu.Lock()
+			if !lastDisconnect.IsZero() {
+				gaps = append(gaps, now.Sub(lastDisconnect))
+			}
+			lastDisconnect = time.Time{}
+			mu.Unlock()
+			readyCount.Add(1)
+		},
+	}
+	s := NewWithOptions(clientConfig(pki, addr, ""), "collect", opts)
+	go s.Run()
+	defer func() {
+		s.Close()
+		s.Wait()
+	}()
+
+	waitFor(t, 5*time.Second, func() bool {
+		return readyCount.Load() >= 5 && disconnected.Load() >= 4
+	}, "5 ready states and 4 disconnects")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gaps) != 4 {
+		t.Fatalf("recovery gaps = %d, want 4", len(gaps))
+	}
+	for i, gap := range gaps {
+		if gap > 350*time.Millisecond {
+			t.Fatalf("gap[%d] = %s, backoff should reset to 50ms after each ready", i, gap)
+		}
+	}
+}
+
+func TestNextBackoff(t *testing.T) {
+	if got := nextBackoff(time.Second, 30*time.Second); got != 2*time.Second {
+		t.Fatalf("got %s", got)
+	}
+	if got := nextBackoff(16*time.Second, 30*time.Second); got != 30*time.Second {
+		t.Fatalf("got %s, want cap 30s", got)
+	}
+	if got := nextBackoff(5*time.Second, 3*time.Second); got != 3*time.Second {
+		t.Fatalf("got %s, want cap 3s", got)
+	}
+	if got := nextBackoff(time.Duration(1<<62), 30*time.Second); got != 30*time.Second {
+		t.Fatalf("got %s, want cap on overflow", got)
+	}
+}
+
+func TestDialViaProxyConnectRejected(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lis.Close() }()
+	go func() {
+		conn, err := lis.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		buf := make([]byte, 1024)
+		_, _ = conn.Read(buf)
+		_, _ = io.WriteString(conn, "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")
+	}()
+	u, err := url.Parse("http://" + lis.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, err := dialViaProxy(ctx, &net.Dialer{Timeout: time.Second}, u, "console.cma.test:443")
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("expected error for rejected CONNECT")
+	}
+	if !strings.Contains(err.Error(), "405") {
+		t.Fatalf("error = %v, want status 405", err)
 	}
 }
 

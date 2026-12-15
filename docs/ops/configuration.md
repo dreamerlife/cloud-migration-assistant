@@ -39,7 +39,7 @@
 | `node_id` | （空，必填） | 节点标识，握手 `Hello` 中上报；由注册流程分配（T1-08） |
 | `console` | （空，必填） | 控制台地址 `host:443`；经负载均衡对外 443 |
 | `cert` / `key` / `ca` | （空，必填） | 节点客户端证书、私钥与 CA（PEM 文件路径）；证书由控制台签发（T1-08） |
-| `https_proxy` | （空） | 出网 HTTP CONNECT 代理 `http://[user:pass@]host:port`；设置后经 CONNECT 隧道建立 mTLS，支持 Basic 认证 |
+| `https_proxy` | （空） | 出网 HTTP CONNECT 代理 `http://[user:pass@]host:port`；设置后经 CONNECT 隧道建立 mTLS，支持 Basic 认证。未配置该项时回退读取环境变量 `HTTPS_PROXY` / `https_proxy`（配置项优先） |
 | `data_dir` | `/var/lib/cma` | 本地数据目录（SQLite 缓存、凭据保险箱） |
 | `agent_listen` | `:8443` | Agent 接入监听地址 |
 

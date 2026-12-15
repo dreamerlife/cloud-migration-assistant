@@ -48,6 +48,8 @@ type Options struct {
 	HandshakeTimeout time.Duration
 	// OnReady 收到 Welcome 并完成协议协商后回调。
 	OnReady func(protocol string)
+	// OnDisconnect 已建立的连接断开或出错时回调（停止会话导致的中断不回调）。
+	OnDisconnect func(err error)
 	// OnMessage 收到非握手消息（Ack 等）时回调。
 	OnMessage func(*nodev1.ConsoleMessage)
 	// Logf 记录重连日志；为 nil 时使用 log.Printf。
@@ -123,6 +125,9 @@ func (s *Session) Run() {
 		}
 		ready, err := s.runOnce()
 		if err != nil && !s.stopped() && !errors.Is(err, context.Canceled) {
+			if ready && s.opts.OnDisconnect != nil {
+				s.opts.OnDisconnect(err)
+			}
 			s.opts.Logf("session: %v, retry in %s", err, backoff)
 		}
 		if s.stopped() {
@@ -139,12 +144,18 @@ func (s *Session) Run() {
 		case <-timer.C:
 		}
 		if !ready {
-			backoff *= 2
-			if backoff > s.opts.MaxBackoff {
-				backoff = s.opts.MaxBackoff
-			}
+			backoff = nextBackoff(backoff, s.opts.MaxBackoff)
 		}
 	}
+}
+
+// nextBackoff 指数退避：加倍但不超过上限。
+func nextBackoff(current, max time.Duration) time.Duration {
+	next := current * 2
+	if next > max || next <= 0 {
+		return max
+	}
+	return next
 }
 
 // Close 停止会话并中止当前连接。
@@ -374,12 +385,19 @@ func (s *Session) tlsConfig() (*tls.Config, error) {
 
 func (s *Session) dialer() (func(context.Context, string) (net.Conn, error), error) {
 	direct := &net.Dialer{Timeout: s.opts.DialTimeout}
-	if s.cfg.HTTPSProxy == "" {
+	proxy := s.cfg.HTTPSProxy
+	if proxy == "" {
+		proxy = os.Getenv("HTTPS_PROXY")
+	}
+	if proxy == "" {
+		proxy = os.Getenv("https_proxy")
+	}
+	if proxy == "" {
 		return func(ctx context.Context, target string) (net.Conn, error) {
 			return direct.DialContext(ctx, "tcp", target)
 		}, nil
 	}
-	proxyURL, err := url.Parse(s.cfg.HTTPSProxy)
+	proxyURL, err := url.Parse(proxy)
 	if err != nil {
 		return nil, fmt.Errorf("invalid proxy url: %w", err)
 	}

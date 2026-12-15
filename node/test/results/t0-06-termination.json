@@ -1,0 +1,8 @@
+{
+  "started_at": "2026-12-15T04:32:16Z",
+  "mode": "lb-terminate-mtls-then-reencrypt-to-console",
+  "target": "console-term.cma.test:443",
+  "ready": true,
+  "protocol": "cma.node.v1",
+  "conclusion": "LB 终止客户端 mTLS 后可用 lb-client 证书重新加密连到控制台，连接可用；但控制台 gRPC 传输层看到的客户端证书 CN 为 lb-client 而非节点证书，节点身份在网关丢失，因此生产采用 TLS 直通"
+}

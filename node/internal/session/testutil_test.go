@@ -29,6 +29,13 @@ import (
 	nodev1 "cma/node/internal/pb/nodev1"
 )
 
+// TestMain 隔离宿主环境中的代理变量，需要验证 HTTPS_PROXY 的用例用 t.Setenv 设置。
+func TestMain(m *testing.M) {
+	_ = os.Unsetenv("HTTPS_PROXY")
+	_ = os.Unsetenv("https_proxy")
+	os.Exit(m.Run())
+}
+
 // testPKI 在测试临时目录生成 CA、服务端证书与客户端证书，模拟 mTLS 环境。
 type testPKI struct {
 	caFile         string
