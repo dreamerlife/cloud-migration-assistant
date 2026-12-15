@@ -8,7 +8,7 @@
 | 发布日期 | 2026-12-11 |
 | 负责人 | 郑鑫 |
 | 修订 | V1.1：新增第 6 章文档交付，通用完成定义与委派模板加入文档要求 |
-| 依据 | PRD V1.4（`docs/REQUIREMENTS.md`）、架构 V1.2（`docs/ARCHITECTURE.md`）、项目骨架（已通过构建） |
+| 依据 | PRD V1.4（`docs/REQUIREMENTS.md`）、架构 V1.3（`docs/ARCHITECTURE.md`）、项目骨架（已通过构建） |
 
 ---
 
