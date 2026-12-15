@@ -1,48 +1,433 @@
-// Package session 维护与控制台的 gRPC 双向流（架构 3.3）：断线指数退避重连、30 秒心跳、协议协商。
+// Package session 维护与控制台的 gRPC 双向流（架构 3.3、ADR-09）：mTLS、HTTP CONNECT 代理、
+// 协议协商、30 秒心跳、断线指数退避重连。
 package session
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
 	"log"
+	"net"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+
 	"cma/node/internal/config"
+	nodev1 "cma/node/internal/pb/nodev1"
 )
+
+const (
+	// ProtocolV1 当前节点协议版本（proto/cma/node/v1）。
+	ProtocolV1 = "cma.node.v1"
+	// DefaultVersion 节点程序版本，可在 Options.Version 覆盖。
+	DefaultVersion = "1.0.0"
+
+	defaultHeartbeat        = 30 * time.Second
+	defaultInitialBackoff   = time.Second
+	defaultMaxBackoff       = 30 * time.Second
+	defaultDialTimeout      = 10 * time.Second
+	defaultHandshakeTimeout = 10 * time.Second
+)
+
+// Options 会话参数；零值使用默认值，主要供测试与后续任务覆写。
+type Options struct {
+	NodeID           string
+	Version          string
+	Protocols        []string
+	InitialBackoff   time.Duration
+	MaxBackoff       time.Duration
+	DialTimeout      time.Duration
+	HandshakeTimeout time.Duration
+	// OnReady 收到 Welcome 并完成协议协商后回调。
+	OnReady func(protocol string)
+	// OnDisconnect 已建立的连接断开或出错时回调（停止会话导致的中断不回调）。
+	OnDisconnect func(err error)
+	// OnMessage 收到非握手消息（Ack 等）时回调。
+	OnMessage func(*nodev1.ConsoleMessage)
+	// Logf 记录重连日志；为 nil 时使用 log.Printf。
+	Logf func(format string, args ...any)
+}
 
 type Session struct {
 	cfg  *config.Config
 	mode string
-	stop chan struct{}
+	opts Options
+
+	stop      chan struct{}
+	done      chan struct{}
+	closeOnce sync.Once
+
+	mu     sync.Mutex
+	cancel context.CancelFunc
+
+	readyCount atomic.Uint64
+	lastAcked  atomic.Uint64
 }
 
+// New 使用默认参数创建会话。
 func New(cfg *config.Config, mode string) *Session {
-	return &Session{cfg: cfg, mode: mode, stop: make(chan struct{})}
+	return NewWithOptions(cfg, mode, Options{})
 }
 
-func (s *Session) Run() {
-	backoff := time.Second
-	for {
-		select {
-		case <-s.stop:
-			return
-		default:
-		}
-		if err := s.connectOnce(); err != nil {
-			log.Printf("session: %v, retry in %s", err, backoff)
-			time.Sleep(backoff)
-			if backoff < time.Minute {
-				backoff *= 2
-			}
-			continue
-		}
-		backoff = time.Second
+// NewWithOptions 使用指定参数创建会话，未设置的项取默认值。
+func NewWithOptions(cfg *config.Config, mode string, opts Options) *Session {
+	if opts.NodeID == "" {
+		opts.NodeID = cfg.NodeID
+	}
+	if opts.Version == "" {
+		opts.Version = DefaultVersion
+	}
+	if len(opts.Protocols) == 0 {
+		opts.Protocols = []string{ProtocolV1}
+	}
+	if opts.InitialBackoff <= 0 {
+		opts.InitialBackoff = defaultInitialBackoff
+	}
+	if opts.MaxBackoff <= 0 {
+		opts.MaxBackoff = defaultMaxBackoff
+	}
+	if opts.MaxBackoff < opts.InitialBackoff {
+		opts.MaxBackoff = opts.InitialBackoff
+	}
+	if opts.DialTimeout <= 0 {
+		opts.DialTimeout = defaultDialTimeout
+	}
+	if opts.HandshakeTimeout <= 0 {
+		opts.HandshakeTimeout = defaultHandshakeTimeout
+	}
+	if opts.Logf == nil {
+		opts.Logf = log.Printf
+	}
+	return &Session{
+		cfg:  cfg,
+		mode: mode,
+		opts: opts,
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
 	}
 }
 
-// connectOnce 建立 NodeService.Connect 流。
-// TODO: make proto 生成代码后实现 Hello / Heartbeat / 任务分发 / 结果上报。
-func (s *Session) connectOnce() error {
-	<-s.stop
-	return nil
+// Run 持续维持与控制台的长连接：断线或握手失败后按指数退避重连，直到 Close。
+func (s *Session) Run() {
+	defer close(s.done)
+	backoff := s.opts.InitialBackoff
+	for {
+		if s.stopped() {
+			return
+		}
+		ready, err := s.runOnce()
+		if err != nil && !s.stopped() && !errors.Is(err, context.Canceled) {
+			if ready && s.opts.OnDisconnect != nil {
+				s.opts.OnDisconnect(err)
+			}
+			s.opts.Logf("session: %v, retry in %s", err, backoff)
+		}
+		if s.stopped() {
+			return
+		}
+		if ready {
+			backoff = s.opts.InitialBackoff
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-s.stop:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if !ready {
+			backoff = nextBackoff(backoff, s.opts.MaxBackoff)
+		}
+	}
 }
 
-func (s *Session) Close() { close(s.stop) }
+// nextBackoff 指数退避：加倍但不超过上限。
+func nextBackoff(current, max time.Duration) time.Duration {
+	next := current * 2
+	if next > max || next <= 0 {
+		return max
+	}
+	return next
+}
+
+// Close 停止会话并中止当前连接。
+func (s *Session) Close() {
+	s.closeOnce.Do(func() {
+		close(s.stop)
+		s.mu.Lock()
+		cancel := s.cancel
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+	})
+}
+
+// Wait 等待 Run 退出；需在 Run 启动后调用。
+func (s *Session) Wait() { <-s.done }
+
+// ReadyCount 返回成功完成握手（收到 Welcome）的次数。
+func (s *Session) ReadyCount() uint64 { return s.readyCount.Load() }
+
+// LastAckedSeq 返回控制台最近一次确认的上报序号。
+func (s *Session) LastAckedSeq() uint64 { return s.lastAcked.Load() }
+
+func (s *Session) stopped() bool {
+	select {
+	case <-s.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// runOnce 建立一次连接并处理会话，返回本次是否曾完成握手以及结束原因。
+func (s *Session) runOnce() (bool, error) {
+	if s.opts.NodeID == "" {
+		return false, errors.New("node_id is required")
+	}
+	if s.cfg.ConsoleAddr == "" {
+		return false, errors.New("console address is required")
+	}
+	tlsCfg, err := s.tlsConfig()
+	if err != nil {
+		return false, err
+	}
+	dial, err := s.dialer()
+	if err != nil {
+		return false, err
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	if s.stopped() {
+		s.mu.Unlock()
+		cancel()
+		return false, context.Canceled
+	}
+	s.cancel = cancel
+	s.mu.Unlock()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		s.cancel = nil
+		s.mu.Unlock()
+	}()
+	go func() {
+		select {
+		case <-s.stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	conn, err := grpc.NewClient("passthrough:///"+s.cfg.ConsoleAddr,
+		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
+		grpc.WithContextDialer(dial),
+		grpc.WithNoProxy(),
+	)
+	if err != nil {
+		return false, fmt.Errorf("create client: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	stream, err := nodev1.NewNodeServiceClient(conn).Connect(ctx)
+	if err != nil {
+		return false, fmt.Errorf("open stream: %w", err)
+	}
+	hello := &nodev1.NodeMessage{Body: &nodev1.NodeMessage_Hello{Hello: &nodev1.Hello{
+		NodeId:    s.opts.NodeID,
+		Mode:      nodeMode(s.mode),
+		Version:   s.opts.Version,
+		Protocols: s.opts.Protocols,
+	}}}
+	if err := stream.Send(hello); err != nil {
+		return false, fmt.Errorf("send hello: %w", err)
+	}
+
+	type recvResult struct {
+		msg *nodev1.ConsoleMessage
+		err error
+	}
+	firstCh := make(chan recvResult, 1)
+	go func() {
+		msg, err := stream.Recv()
+		firstCh <- recvResult{msg: msg, err: err}
+	}()
+
+	timer := time.NewTimer(s.opts.HandshakeTimeout)
+	var welcome *nodev1.Welcome
+	select {
+	case r := <-firstCh:
+		timer.Stop()
+		if r.err != nil {
+			return false, fmt.Errorf("receive welcome: %w", r.err)
+		}
+		welcome = r.msg.GetWelcome()
+		if welcome == nil {
+			return false, fmt.Errorf("expected welcome, got %T", r.msg.GetBody())
+		}
+	case <-timer.C:
+		return false, errors.New("welcome timeout")
+	case <-ctx.Done():
+		timer.Stop()
+		return false, ctx.Err()
+	}
+
+	if welcome.GetProtocol() == "" {
+		return false, errors.New("server returned empty protocol")
+	}
+	if !contains(s.opts.Protocols, welcome.GetProtocol()) {
+		return false, fmt.Errorf("server selected unsupported protocol %q", welcome.GetProtocol())
+	}
+	interval := time.Duration(welcome.GetHeartbeatSeconds()) * time.Second
+	if interval <= 0 {
+		interval = defaultHeartbeat
+	}
+
+	s.readyCount.Add(1)
+	if s.opts.OnReady != nil {
+		s.opts.OnReady(welcome.GetProtocol())
+	}
+
+	recvCh := make(chan recvResult, 16)
+	go func() {
+		for {
+			msg, err := stream.Recv()
+			select {
+			case recvCh <- recvResult{msg: msg, err: err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var seq uint64
+	sendHeartbeat := func() error {
+		seq++
+		return stream.Send(&nodev1.NodeMessage{
+			Seq: seq,
+			Body: &nodev1.NodeMessage_Heartbeat{Heartbeat: &nodev1.Heartbeat{
+				Ts:           time.Now().Unix(),
+				RunningTasks: 0,
+			}},
+		})
+	}
+	if err := sendHeartbeat(); err != nil {
+		return true, fmt.Errorf("send heartbeat: %w", err)
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			_ = stream.CloseSend()
+			return true, ctx.Err()
+		case <-ticker.C:
+			if err := sendHeartbeat(); err != nil {
+				return true, fmt.Errorf("send heartbeat: %w", err)
+			}
+		case r := <-recvCh:
+			if r.err != nil {
+				return true, fmt.Errorf("stream closed: %w", r.err)
+			}
+			if ack := r.msg.GetAck(); ack != nil {
+				if ack.GetSeq() > s.lastAcked.Load() {
+					s.lastAcked.Store(ack.GetSeq())
+				}
+			}
+			if s.opts.OnMessage != nil {
+				s.opts.OnMessage(r.msg)
+			}
+		}
+	}
+}
+
+func (s *Session) tlsConfig() (*tls.Config, error) {
+	if s.cfg.CertFile == "" || s.cfg.KeyFile == "" || s.cfg.CAFile == "" {
+		return nil, errors.New("cert, key and ca files are required")
+	}
+	cert, err := tls.LoadX509KeyPair(s.cfg.CertFile, s.cfg.KeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load client certificate: %w", err)
+	}
+	caPEM, err := os.ReadFile(s.cfg.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read ca: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("ca file contains no valid certificate")
+	}
+	host, _, err := net.SplitHostPort(s.cfg.ConsoleAddr)
+	if err != nil {
+		host = s.cfg.ConsoleAddr
+	}
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+		RootCAs:      pool,
+		ServerName:   strings.Trim(host, "[]"),
+	}, nil
+}
+
+func (s *Session) dialer() (func(context.Context, string) (net.Conn, error), error) {
+	direct := &net.Dialer{Timeout: s.opts.DialTimeout}
+	proxy := s.cfg.HTTPSProxy
+	if proxy == "" {
+		proxy = os.Getenv("HTTPS_PROXY")
+	}
+	if proxy == "" {
+		proxy = os.Getenv("https_proxy")
+	}
+	if proxy == "" {
+		return func(ctx context.Context, target string) (net.Conn, error) {
+			return direct.DialContext(ctx, "tcp", target)
+		}, nil
+	}
+	proxyURL, err := url.Parse(proxy)
+	if err != nil {
+		return nil, fmt.Errorf("invalid proxy url: %w", err)
+	}
+	if proxyURL.Scheme != "http" {
+		return nil, fmt.Errorf("unsupported proxy scheme %q: only http CONNECT proxy is supported", proxyURL.Scheme)
+	}
+	if proxyURL.Host == "" {
+		return nil, errors.New("proxy url has no host")
+	}
+	return func(ctx context.Context, target string) (net.Conn, error) {
+		return dialViaProxy(ctx, direct, proxyURL, target)
+	}, nil
+}
+
+func nodeMode(mode string) nodev1.NodeMode {
+	switch mode {
+	case "migrate":
+		return nodev1.NodeMode_NODE_MODE_MIGRATE
+	case "collect":
+		return nodev1.NodeMode_NODE_MODE_COLLECT
+	default:
+		return nodev1.NodeMode_NODE_MODE_UNSPECIFIED
+	}
+}
+
+func contains(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}

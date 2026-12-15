@@ -468,7 +468,7 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 | T0-03 | 已完成 | 2026-12-14 | Java 由 protobuf-maven-plugin 生成、Go 由 `make proto` 生成，均不入库；Go 升至 1.26 以修复 gRPC 依赖漏洞；PR #4 |
 | T0-04 | 已完成 | 2026-12-14 | 错误码定稿（21 个）、全局异常处理、分页、UUIDv7、安全基线、Testcontainers 基座（单元 34、集成 11）；MinIO 改为官方源码自建镜像（ADR-15）；PR #5 |
 | T0-05 | 已完成 | 2026-12-15 | 请求封装、路由守卫、v-perm、令牌存储；springdoc + `make openapi` 生成 OpenAPI 与前端类型（ADR-16）；Element Plus 按需导入 + manualChunks 消除体积警告；Vitest 29 用例，覆盖率 96.4%；PR #8 |
-| T0-06 | 未开始 | | |
+| T0-06 | 已完成 | 2026-12-15 | 节点 gRPC 双向流 over mTLS、HTTP CONNECT 代理（配置或 HTTPS_PROXY 环境变量）、指数退避重连；控制台 mTLS 服务端与会话注册表；docker compose 验证环境（nginx 443 TLS 直通、tinyproxy、toxiproxy）实测 1000/1000 次断线重连全部恢复（P50 1076.9 ms、P95 8330.1 ms、最大 8609.5 ms）；TLS 直通/终止、负载均衡空闲超时、keepalive 建议与代理 HTTP/2 表现见 ADR-09 及附件；PR #10 |
 | T0-07 | 未开始 | | |
 | T0-08 | 未开始 | | |
 | T0-09 | 未开始 | | |

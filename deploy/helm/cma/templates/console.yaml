@@ -20,5 +20,18 @@ spec:
             - { name: CMA_AI_PROVIDER, value: "{{ .Values.ai.provider }}" }
             - { name: CMA_AI_BASE_URL, value: "{{ .Values.ai.baseUrl }}" }
             - { name: CMA_AI_MODEL, value: "{{ .Values.ai.model }}" }
+            - { name: GRPC_TLS_ENABLED, value: "{{ .Values.nodeGateway.tls.enabled }}" }
+            - { name: GRPC_TLS_CERT, value: "/etc/cma/node-tls/tls.crt" }
+            - { name: GRPC_TLS_KEY, value: "/etc/cma/node-tls/tls.key" }
+            - { name: GRPC_TLS_CA, value: "/etc/cma/node-tls/ca.crt" }
+          {{- if .Values.nodeGateway.tls.enabled }}
+          volumeMounts:
+            - { name: node-tls, mountPath: /etc/cma/node-tls, readOnly: true }
+          {{- end }}
           resources: {{- toYaml .Values.console.resources | nindent 12 }}
           readinessProbe: { httpGet: { path: /actuator/health, port: 8080 } }
+      {{- if .Values.nodeGateway.tls.enabled }}
+      volumes:
+        - name: node-tls
+          secret: { secretName: "{{ .Values.nodeGateway.tls.existingSecret }}" }
+      {{- end }}

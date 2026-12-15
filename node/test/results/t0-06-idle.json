@@ -1,0 +1,55 @@
+{
+  "started_at": "2026-12-15T04:32:16Z",
+  "duration_seconds": 35,
+  "nginx_proxy_timeout_s": 10,
+  "default_heartbeat_30s": {
+    "target": "console-idle.cma.test:443",
+    "disconnects": 3,
+    "ready_count": 4,
+    "timeline": [
+      {
+        "at_s": 0.1,
+        "event": "ready"
+      },
+      {
+        "at_s": 10,
+        "event": "disconnect",
+        "error": "stream closed: rpc error: code = Unavailable desc = error reading from server: EOF"
+      },
+      {
+        "at_s": 11.1,
+        "event": "ready"
+      },
+      {
+        "at_s": 21,
+        "event": "disconnect",
+        "error": "stream closed: rpc error: code = Unavailable desc = error reading from server: EOF"
+      },
+      {
+        "at_s": 22.1,
+        "event": "ready"
+      },
+      {
+        "at_s": 32.1,
+        "event": "disconnect",
+        "error": "stream closed: rpc error: code = Unavailable desc = error reading from server: EOF"
+      },
+      {
+        "at_s": 33.1,
+        "event": "ready"
+      }
+    ]
+  },
+  "fast_heartbeat_5s": {
+    "target": "console-idle.cma.test:8443",
+    "disconnects": 0,
+    "ready_count": 1,
+    "timeline": [
+      {
+        "at_s": 0.1,
+        "event": "ready"
+      }
+    ]
+  },
+  "conclusion": "nginx proxy_timeout 10s 小于心跳间隔 30s 时，长连接按约 10s 被负载均衡关闭并重连；心跳改为 5s 后连接保持稳定"
+}

@@ -32,6 +32,11 @@ services:
       CMA_AI_BASE_URL: "${CMA_AI_BASE_URL:-}"
       CMA_AI_API_KEY: "${CMA_AI_API_KEY:-}"
       CMA_AI_MODEL: "${CMA_AI_MODEL:-}"
+      GRPC_TLS_ENABLED: "${GRPC_TLS_ENABLED:-false}"   # 生产环境必须为 true（节点 mTLS，ADR-09）
+      GRPC_TLS_CERT: "${GRPC_TLS_CERT:-/etc/cma/node-tls/tls.crt}"
+      GRPC_TLS_KEY: "${GRPC_TLS_KEY:-/etc/cma/node-tls/tls.key}"
+      GRPC_TLS_CA: "${GRPC_TLS_CA:-/etc/cma/node-tls/ca.crt}"
+    volumes: [./certs/node-tls:/etc/cma/node-tls:ro]
   web:
     image: cma/web:${CMA_VERSION}
     restart: always

@@ -1,0 +1,7056 @@
+{
+  "started_at": "2026-12-15T04:28:05Z",
+  "finished_at": "2026-12-15T04:32:00Z",
+  "duration_seconds": 235.8,
+  "topology": "node -\u003e toxiproxy(18888) -\u003e tinyproxy HTTP CONNECT(8888) -\u003e nginx stream(443 TLS 直通) -\u003e console(9090 mTLS)",
+  "target": "console.cma.test:443",
+  "proxy": "http://127.0.0.1:18888",
+  "nodes": 10,
+  "rounds": 100,
+  "summary": {
+    "total_events": 1000,
+    "recovered": 1000,
+    "success_rate": 1,
+    "min_ms": 1017.8,
+    "p50_ms": 1076.9,
+    "p95_ms": 8330.1,
+    "max_ms": 8609.5,
+    "mean_ms": 1802.2,
+    "by_fault": {
+      "console": {
+        "events": 100,
+        "success": 100,
+        "p50_ms": 8330.1,
+        "p95_ms": 8609,
+        "max_ms": 8609.5,
+        "mean_ms": 8363.3
+      },
+      "jitter": {
+        "events": 300,
+        "success": 300,
+        "p50_ms": 1070.9,
+        "p95_ms": 1096.4,
+        "max_ms": 1138.2,
+        "mean_ms": 1066
+      },
+      "lb": {
+        "events": 300,
+        "success": 300,
+        "p50_ms": 1070.9,
+        "p95_ms": 1097.6,
+        "max_ms": 1125.1,
+        "mean_ms": 1067.1
+      },
+      "proxy": {
+        "events": 300,
+        "success": 300,
+        "p50_ms": 1084.3,
+        "p95_ms": 1119,
+        "max_ms": 1217.4,
+        "mean_ms": 1086.6
+      }
+    }
+  },
+  "round_details": [
+    {
+      "round": 1,
+      "fault": "lb",
+      "fault_cmd_ms": 1468.4,
+      "round_ms": 2279.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1067.9
+        },
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1080.4
+        },
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1084.3
+        },
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1026.7
+        },
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1077.6
+        },
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1077.6
+        },
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1036.1
+        },
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1060.8
+        },
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1067.1
+        },
+        {
+          "round": 1,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1033
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "fault": "proxy",
+      "fault_cmd_ms": 352.2,
+      "round_ms": 1234,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1080.1
+        },
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1117.9
+        },
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1114
+        },
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1113.7
+        },
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1078.2
+        },
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1114.7
+        },
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1079.8
+        },
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1116.7
+        },
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1114.6
+        },
+        {
+          "round": 2,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1115.7
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "fault": "jitter",
+      "fault_cmd_ms": 345.8,
+      "round_ms": 1206,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1071.9
+        },
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1071.8
+        },
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1069.2
+        },
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1077.7
+        },
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1084.3
+        },
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1066.1
+        },
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1071.8
+        },
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1080.1
+        },
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1031.1
+        },
+        {
+          "round": 3,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1077
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "fault": "lb",
+      "fault_cmd_ms": 1374.5,
+      "round_ms": 2265.8,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1064.2
+        },
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1093.3
+        },
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1039
+        },
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1038.2
+        },
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1072
+        },
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1079.4
+        },
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1036.8
+        },
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1082.7
+        },
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1091.9
+        },
+        {
+          "round": 4,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1028.8
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "fault": "proxy",
+      "fault_cmd_ms": 320.5,
+      "round_ms": 1179.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1055
+        },
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1019.1
+        },
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1064.9
+        },
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1067.7
+        },
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1075.5
+        },
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1068.7
+        },
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1019.8
+        },
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1060.9
+        },
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1073.6
+        },
+        {
+          "round": 5,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1056.4
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "fault": "jitter",
+      "fault_cmd_ms": 303.1,
+      "round_ms": 1204.1,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1044.4
+        },
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1083.1
+        },
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1037.8
+        },
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1086.3
+        },
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1071.3
+        },
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1070.7
+        },
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1041.1
+        },
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1067.1
+        },
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1031
+        },
+        {
+          "round": 6,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1084.3
+        }
+      ]
+    },
+    {
+      "round": 7,
+      "fault": "lb",
+      "fault_cmd_ms": 1375.2,
+      "round_ms": 2254.3,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1068.8
+        },
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1068.7
+        },
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1081.6
+        },
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1034.6
+        },
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1081
+        },
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1035.3
+        },
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1045
+        },
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1081.1
+        },
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1071.2
+        },
+        {
+          "round": 7,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1076.3
+        }
+      ]
+    },
+    {
+      "round": 8,
+      "fault": "proxy",
+      "fault_cmd_ms": 327.8,
+      "round_ms": 1229.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1077.4
+        },
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1077.4
+        },
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1076.9
+        },
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1119.3
+        },
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1079.7
+        },
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1076.4
+        },
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1076.3
+        },
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1075.6
+        },
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1118.2
+        },
+        {
+          "round": 8,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1111.9
+        }
+      ]
+    },
+    {
+      "round": 9,
+      "fault": "jitter",
+      "fault_cmd_ms": 302.6,
+      "round_ms": 1223.3,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1076.9
+        },
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1076.9
+        },
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1058.2
+        },
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1105.9
+        },
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1031.9
+        },
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1033.1
+        },
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1104
+        },
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1043.2
+        },
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1103.8
+        },
+        {
+          "round": 9,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1066
+        }
+      ]
+    },
+    {
+      "round": 10,
+      "fault": "console",
+      "fault_cmd_ms": 1309.5,
+      "round_ms": 9467.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8331.2
+        },
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8330.2
+        },
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8329.6
+        },
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8331.1
+        },
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8330
+        },
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8330.1
+        },
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8331.2
+        },
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8330.1
+        },
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8330.1
+        },
+        {
+          "round": 10,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8330.2
+        }
+      ]
+    },
+    {
+      "round": 11,
+      "fault": "lb",
+      "fault_cmd_ms": 1395.2,
+      "round_ms": 2289.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1056.5
+        },
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1105.7
+        },
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1109.9
+        },
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1055.5
+        },
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1087.6
+        },
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1051.4
+        },
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1109.9
+        },
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1051.2
+        },
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1079.4
+        },
+        {
+          "round": 11,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1088.4
+        }
+      ]
+    },
+    {
+      "round": 12,
+      "fault": "proxy",
+      "fault_cmd_ms": 303.1,
+      "round_ms": 1223.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1045
+        },
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1062.5
+        },
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1044.3
+        },
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1100.4
+        },
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1076.3
+        },
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1099.6
+        },
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1041.5
+        },
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1047.2
+        },
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1043.9
+        },
+        {
+          "round": 12,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1048.2
+        }
+      ]
+    },
+    {
+      "round": 13,
+      "fault": "jitter",
+      "fault_cmd_ms": 296.3,
+      "round_ms": 1210,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1073.4
+        },
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1092.4
+        },
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1054.9
+        },
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1078.3
+        },
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1049.9
+        },
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1073.6
+        },
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1095.9
+        },
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1096.4
+        },
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1091.7
+        },
+        {
+          "round": 13,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1087.2
+        }
+      ]
+    },
+    {
+      "round": 14,
+      "fault": "lb",
+      "fault_cmd_ms": 1356.3,
+      "round_ms": 2259.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1049
+        },
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1093.8
+        },
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1072.3
+        },
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1076.9
+        },
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1077.8
+        },
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1076.8
+        },
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1090
+        },
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1074.3
+        },
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1072.3
+        },
+        {
+          "round": 14,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1094.7
+        }
+      ]
+    },
+    {
+      "round": 15,
+      "fault": "proxy",
+      "fault_cmd_ms": 306.3,
+      "round_ms": 1221,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1060.2
+        },
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1093.3
+        },
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1059.4
+        },
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1091.2
+        },
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1095
+        },
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1060.6
+        },
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1096.2
+        },
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1099.2
+        },
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1098
+        },
+        {
+          "round": 15,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1096.1
+        }
+      ]
+    },
+    {
+      "round": 16,
+      "fault": "jitter",
+      "fault_cmd_ms": 279,
+      "round_ms": 1170.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1027.7
+        },
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1067.6
+        },
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1040.8
+        },
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1080.8
+        },
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1029.7
+        },
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1064
+        },
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1080.8
+        },
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1039.2
+        },
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1074.5
+        },
+        {
+          "round": 16,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1040.1
+        }
+      ]
+    },
+    {
+      "round": 17,
+      "fault": "lb",
+      "fault_cmd_ms": 1375.7,
+      "round_ms": 2239.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1073.5
+        },
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1033.6
+        },
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1062.8
+        },
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1072.8
+        },
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1028.6
+        },
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1033.3
+        },
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1062.3
+        },
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1017.8
+        },
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1061.2
+        },
+        {
+          "round": 17,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1017.9
+        }
+      ]
+    },
+    {
+      "round": 18,
+      "fault": "proxy",
+      "fault_cmd_ms": 346.7,
+      "round_ms": 1244.8,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1078.3
+        },
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1115.6
+        },
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1115.8
+        },
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1077.9
+        },
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1075.3
+        },
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1074.9
+        },
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1078
+        },
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1113
+        },
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1077.9
+        },
+        {
+          "round": 18,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1076.1
+        }
+      ]
+    },
+    {
+      "round": 19,
+      "fault": "jitter",
+      "fault_cmd_ms": 331,
+      "round_ms": 1209.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1079.5
+        },
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1093.3
+        },
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1039.4
+        },
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1038
+        },
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1083.3
+        },
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1034.4
+        },
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1093.3
+        },
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1093.5
+        },
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1041.7
+        },
+        {
+          "round": 19,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1082
+        }
+      ]
+    },
+    {
+      "round": 20,
+      "fault": "console",
+      "fault_cmd_ms": 1389.4,
+      "round_ms": 9483.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8324.6
+        },
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8327.7
+        },
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8323.7
+        },
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8327.7
+        },
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8324.4
+        },
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8324.4
+        },
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8324.9
+        },
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8327.5
+        },
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8324.3
+        },
+        {
+          "round": 20,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8327.7
+        }
+      ]
+    },
+    {
+      "round": 21,
+      "fault": "lb",
+      "fault_cmd_ms": 1378.2,
+      "round_ms": 2250.6,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1089.6
+        },
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1049.7
+        },
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1034.3
+        },
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1068.5
+        },
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1093.6
+        },
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1069.8
+        },
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1044.5
+        },
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1074.7
+        },
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1055.4
+        },
+        {
+          "round": 21,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1080.6
+        }
+      ]
+    },
+    {
+      "round": 22,
+      "fault": "proxy",
+      "fault_cmd_ms": 288.6,
+      "round_ms": 1218.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1092.1
+        },
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1092.1
+        },
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1094.8
+        },
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1094.8
+        },
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1092.1
+        },
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1054.5
+        },
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1090.5
+        },
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1094.8
+        },
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1093.1
+        },
+        {
+          "round": 22,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1089.9
+        }
+      ]
+    },
+    {
+      "round": 23,
+      "fault": "jitter",
+      "fault_cmd_ms": 288.3,
+      "round_ms": 1230.8,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1077.1
+        },
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1027.4
+        },
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1064.4
+        },
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1085.2
+        },
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1066.4
+        },
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1031.1
+        },
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1069.3
+        },
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1082
+        },
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1085.3
+        },
+        {
+          "round": 23,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1122
+        }
+      ]
+    },
+    {
+      "round": 24,
+      "fault": "lb",
+      "fault_cmd_ms": 1357.9,
+      "round_ms": 2256.9,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1066.2
+        },
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1080.2
+        },
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1087.8
+        },
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1071
+        },
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1071.3
+        },
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1082
+        },
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1072.4
+        },
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1094.5
+        },
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1084.9
+        },
+        {
+          "round": 24,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1035.4
+        }
+      ]
+    },
+    {
+      "round": 25,
+      "fault": "proxy",
+      "fault_cmd_ms": 312.8,
+      "round_ms": 1221.9,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1105.4
+        },
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1104.5
+        },
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1064.5
+        },
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1104
+        },
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1106
+        },
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1065.8
+        },
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1064.1
+        },
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1062.5
+        },
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1066.8
+        },
+        {
+          "round": 25,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1064.5
+        }
+      ]
+    },
+    {
+      "round": 26,
+      "fault": "jitter",
+      "fault_cmd_ms": 317.4,
+      "round_ms": 1202.3,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1039.5
+        },
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1076.6
+        },
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1082.6
+        },
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1037.9
+        },
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1084.4
+        },
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1070.9
+        },
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1041.6
+        },
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1044
+        },
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1081.9
+        },
+        {
+          "round": 26,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1078.5
+        }
+      ]
+    },
+    {
+      "round": 27,
+      "fault": "lb",
+      "fault_cmd_ms": 1349.1,
+      "round_ms": 2254,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1043.9
+        },
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1048.4
+        },
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1043.6
+        },
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1077.1
+        },
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1094.4
+        },
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1097.6
+        },
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1047.6
+        },
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1041.8
+        },
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1051.4
+        },
+        {
+          "round": 27,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1048.5
+        }
+      ]
+    },
+    {
+      "round": 28,
+      "fault": "proxy",
+      "fault_cmd_ms": 317.2,
+      "round_ms": 1221.9,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1105.8
+        },
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1104.3
+        },
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1063.8
+        },
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1105.3
+        },
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1102.3
+        },
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1098
+        },
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1064.7
+        },
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1103.5
+        },
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1065.7
+        },
+        {
+          "round": 28,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1102.5
+        }
+      ]
+    },
+    {
+      "round": 29,
+      "fault": "jitter",
+      "fault_cmd_ms": 306.6,
+      "round_ms": 1211,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1031.9
+        },
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1066.5
+        },
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1090.9
+        },
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1084.5
+        },
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1090.9
+        },
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1075.4
+        },
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1043.8
+        },
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1088.2
+        },
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1068
+        },
+        {
+          "round": 29,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1041.3
+        }
+      ]
+    },
+    {
+      "round": 30,
+      "fault": "console",
+      "fault_cmd_ms": 1383.6,
+      "round_ms": 9467,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8310.7
+        },
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8311.9
+        },
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8310.3
+        },
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8314.1
+        },
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8314.4
+        },
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8310.3
+        },
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8310.9
+        },
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8314.1
+        },
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8311.6
+        },
+        {
+          "round": 30,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8310.9
+        }
+      ]
+    },
+    {
+      "round": 31,
+      "fault": "lb",
+      "fault_cmd_ms": 1393,
+      "round_ms": 2262.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1101.1
+        },
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1098.4
+        },
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1081.3
+        },
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1072.8
+        },
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1040.2
+        },
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1098.4
+        },
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1046.5
+        },
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1073.4
+        },
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1076
+        },
+        {
+          "round": 31,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1098.2
+        }
+      ]
+    },
+    {
+      "round": 32,
+      "fault": "proxy",
+      "fault_cmd_ms": 314.8,
+      "round_ms": 1216.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1088.1
+        },
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1050.2
+        },
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1050.9
+        },
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1052.6
+        },
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1047.7
+        },
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1083.6
+        },
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1091.5
+        },
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1047.9
+        },
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1092.7
+        },
+        {
+          "round": 32,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1047.4
+        }
+      ]
+    },
+    {
+      "round": 33,
+      "fault": "jitter",
+      "fault_cmd_ms": 288.3,
+      "round_ms": 1206.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1091.1
+        },
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1081.9
+        },
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1077.2
+        },
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1037.2
+        },
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1091.6
+        },
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1086.9
+        },
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1072.5
+        },
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1033.2
+        },
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1067.3
+        },
+        {
+          "round": 33,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1037
+        }
+      ]
+    },
+    {
+      "round": 34,
+      "fault": "lb",
+      "fault_cmd_ms": 1384.9,
+      "round_ms": 2237.6,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1025.9
+        },
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1061.6
+        },
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1069
+        },
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1070.2
+        },
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1059.5
+        },
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1059.8
+        },
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1067.6
+        },
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1032.9
+        },
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1068.6
+        },
+        {
+          "round": 34,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1070.9
+        }
+      ]
+    },
+    {
+      "round": 35,
+      "fault": "proxy",
+      "fault_cmd_ms": 291.5,
+      "round_ms": 1196.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1093.3
+        },
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1048.9
+        },
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1054.9
+        },
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1097.5
+        },
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1042.2
+        },
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1092.8
+        },
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1041.1
+        },
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1087
+        },
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1078.5
+        },
+        {
+          "round": 35,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1080
+        }
+      ]
+    },
+    {
+      "round": 36,
+      "fault": "jitter",
+      "fault_cmd_ms": 288,
+      "round_ms": 1195.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1036.2
+        },
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1079.3
+        },
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1044.2
+        },
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1042.2
+        },
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1073.5
+        },
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1079.2
+        },
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1046.1
+        },
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1033.2
+        },
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1073
+        },
+        {
+          "round": 36,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1079.9
+        }
+      ]
+    },
+    {
+      "round": 37,
+      "fault": "lb",
+      "fault_cmd_ms": 1390.1,
+      "round_ms": 2270.9,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1026.6
+        },
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1065.6
+        },
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1084.2
+        },
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1050.7
+        },
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1062.3
+        },
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1064.9
+        },
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1048.4
+        },
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1088.9
+        },
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1028.4
+        },
+        {
+          "round": 37,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1072.1
+        }
+      ]
+    },
+    {
+      "round": 38,
+      "fault": "proxy",
+      "fault_cmd_ms": 322.1,
+      "round_ms": 1217.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1067.9
+        },
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1109.6
+        },
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1108.2
+        },
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1068.6
+        },
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1106.8
+        },
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1067.2
+        },
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1108.6
+        },
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1072.2
+        },
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1068.4
+        },
+        {
+          "round": 38,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1071.4
+        }
+      ]
+    },
+    {
+      "round": 39,
+      "fault": "jitter",
+      "fault_cmd_ms": 273.7,
+      "round_ms": 1200.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1051
+        },
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1068.5
+        },
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1038.5
+        },
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1036.3
+        },
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1092.9
+        },
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1068.6
+        },
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1070.5
+        },
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1055
+        },
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1081.9
+        },
+        {
+          "round": 39,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1053.6
+        }
+      ]
+    },
+    {
+      "round": 40,
+      "fault": "console",
+      "fault_cmd_ms": 1350.7,
+      "round_ms": 9495.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8355.7
+        },
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8356.6
+        },
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8356.5
+        },
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8356.5
+        },
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8361.4
+        },
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8356.3
+        },
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8356.5
+        },
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8356.4
+        },
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8356.6
+        },
+        {
+          "round": 40,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8356.3
+        }
+      ]
+    },
+    {
+      "round": 41,
+      "fault": "lb",
+      "fault_cmd_ms": 1385,
+      "round_ms": 2243.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1073.4
+        },
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1033.1
+        },
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1073.7
+        },
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1039.4
+        },
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1061.2
+        },
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1067.3
+        },
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1027.9
+        },
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1061.1
+        },
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1027.2
+        },
+        {
+          "round": 41,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1039.3
+        }
+      ]
+    },
+    {
+      "round": 42,
+      "fault": "proxy",
+      "fault_cmd_ms": 311.5,
+      "round_ms": 1321,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1217.4
+        },
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1210.1
+        },
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1217.2
+        },
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1217.1
+        },
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1215.5
+        },
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1217
+        },
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1217.4
+        },
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1180.9
+        },
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1180.8
+        },
+        {
+          "round": 42,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1217.1
+        }
+      ]
+    },
+    {
+      "round": 43,
+      "fault": "jitter",
+      "fault_cmd_ms": 307.4,
+      "round_ms": 1172.8,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1084.7
+        },
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1059.9
+        },
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1073.7
+        },
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1037.6
+        },
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1059.6
+        },
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1065.5
+        },
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1059.6
+        },
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1025.6
+        },
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1038.2
+        },
+        {
+          "round": 43,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1029.6
+        }
+      ]
+    },
+    {
+      "round": 44,
+      "fault": "lb",
+      "fault_cmd_ms": 1360.3,
+      "round_ms": 2215.1,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1056.4
+        },
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1062.6
+        },
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1078.6
+        },
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1075.6
+        },
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1065.4
+        },
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1062.3
+        },
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1019.1
+        },
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1057.7
+        },
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1078.8
+        },
+        {
+          "round": 44,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1070.4
+        }
+      ]
+    },
+    {
+      "round": 45,
+      "fault": "proxy",
+      "fault_cmd_ms": 300.1,
+      "round_ms": 1196.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1106.8
+        },
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1052.8
+        },
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1059.4
+        },
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1059.8
+        },
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1056.2
+        },
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1060.9
+        },
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1107.2
+        },
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1108.6
+        },
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1054.4
+        },
+        {
+          "round": 45,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1108.2
+        }
+      ]
+    },
+    {
+      "round": 46,
+      "fault": "jitter",
+      "fault_cmd_ms": 301.5,
+      "round_ms": 1206.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1078.5
+        },
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1036.4
+        },
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1092.7
+        },
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1057.4
+        },
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1038.6
+        },
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1084.5
+        },
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1038.4
+        },
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1096.5
+        },
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1093.2
+        },
+        {
+          "round": 46,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1049.9
+        }
+      ]
+    },
+    {
+      "round": 47,
+      "fault": "lb",
+      "fault_cmd_ms": 1373.8,
+      "round_ms": 2231.1,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1038.9
+        },
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1041.5
+        },
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1044.1
+        },
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1045.9
+        },
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1079.5
+        },
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1070.8
+        },
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1067.5
+        },
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1031.2
+        },
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1043.6
+        },
+        {
+          "round": 47,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1043.9
+        }
+      ]
+    },
+    {
+      "round": 48,
+      "fault": "proxy",
+      "fault_cmd_ms": 343.9,
+      "round_ms": 1203.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1075.5
+        },
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1038.6
+        },
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1043.9
+        },
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1040.8
+        },
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1087.9
+        },
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1075.2
+        },
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1085.9
+        },
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1050.5
+        },
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1083.1
+        },
+        {
+          "round": 48,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1048.8
+        }
+      ]
+    },
+    {
+      "round": 49,
+      "fault": "jitter",
+      "fault_cmd_ms": 544.4,
+      "round_ms": 1215.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1075.8
+        },
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1095.8
+        },
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1040.1
+        },
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1093.1
+        },
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1038.7
+        },
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1037.5
+        },
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1089.3
+        },
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1082.2
+        },
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1046.9
+        },
+        {
+          "round": 49,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1038.3
+        }
+      ]
+    },
+    {
+      "round": 50,
+      "fault": "console",
+      "fault_cmd_ms": 1352.6,
+      "round_ms": 9465.3,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8325.7
+        },
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8321.9
+        },
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8322.6
+        },
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8326.6
+        },
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8323.8
+        },
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8325.7
+        },
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8326.6
+        },
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8324.7
+        },
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8325.8
+        },
+        {
+          "round": 50,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8323.9
+        }
+      ]
+    },
+    {
+      "round": 51,
+      "fault": "lb",
+      "fault_cmd_ms": 1573.7,
+      "round_ms": 2454.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1065.9
+        },
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1028.8
+        },
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1083.3
+        },
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1065.1
+        },
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1037
+        },
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1063.7
+        },
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1076.7
+        },
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1071.2
+        },
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1083.6
+        },
+        {
+          "round": 51,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1041.7
+        }
+      ]
+    },
+    {
+      "round": 52,
+      "fault": "proxy",
+      "fault_cmd_ms": 294,
+      "round_ms": 1221.9,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1063.8
+        },
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1101.6
+        },
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1102.1
+        },
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1103.2
+        },
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1100.8
+        },
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1098.5
+        },
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1097.6
+        },
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1060.8
+        },
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1094.6
+        },
+        {
+          "round": 52,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1097.1
+        }
+      ]
+    },
+    {
+      "round": 53,
+      "fault": "jitter",
+      "fault_cmd_ms": 300.2,
+      "round_ms": 1182.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1033.2
+        },
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1076.1
+        },
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1029.9
+        },
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1030
+        },
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1029.1
+        },
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1076
+        },
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1030
+        },
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1033.1
+        },
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1075.3
+        },
+        {
+          "round": 53,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1076
+        }
+      ]
+    },
+    {
+      "round": 54,
+      "fault": "lb",
+      "fault_cmd_ms": 1419.9,
+      "round_ms": 2276.1,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1084.3
+        },
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1089.6
+        },
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1067.5
+        },
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1096.7
+        },
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1067.9
+        },
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1073.9
+        },
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1091.3
+        },
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1085.2
+        },
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1083
+        },
+        {
+          "round": 54,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1089.8
+        }
+      ]
+    },
+    {
+      "round": 55,
+      "fault": "proxy",
+      "fault_cmd_ms": 348,
+      "round_ms": 1246.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1051.9
+        },
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1049.7
+        },
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1056.2
+        },
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1088.1
+        },
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1088.3
+        },
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1052.8
+        },
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1086.8
+        },
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1088.2
+        },
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1095.3
+        },
+        {
+          "round": 55,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1088.2
+        }
+      ]
+    },
+    {
+      "round": 56,
+      "fault": "jitter",
+      "fault_cmd_ms": 347.6,
+      "round_ms": 1212.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1047.4
+        },
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1047.6
+        },
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1079.9
+        },
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1085
+        },
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1036.9
+        },
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1080
+        },
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1090
+        },
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1035
+        },
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1036.3
+        },
+        {
+          "round": 56,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1035.8
+        }
+      ]
+    },
+    {
+      "round": 57,
+      "fault": "lb",
+      "fault_cmd_ms": 1378.2,
+      "round_ms": 2241.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1083.4
+        },
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1079.5
+        },
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1045.5
+        },
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1042.2
+        },
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1080.5
+        },
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1079.6
+        },
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1079
+        },
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1071.3
+        },
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1073.5
+        },
+        {
+          "round": 57,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1070.5
+        }
+      ]
+    },
+    {
+      "round": 58,
+      "fault": "proxy",
+      "fault_cmd_ms": 315.1,
+      "round_ms": 1236.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1087.1
+        },
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1126.8
+        },
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1089
+        },
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1089.1
+        },
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1086.9
+        },
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1088.7
+        },
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1126.9
+        },
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1089.1
+        },
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1087
+        },
+        {
+          "round": 58,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1126.3
+        }
+      ]
+    },
+    {
+      "round": 59,
+      "fault": "jitter",
+      "fault_cmd_ms": 294.2,
+      "round_ms": 1180.1,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1061.3
+        },
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1023.7
+        },
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1061
+        },
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1022.3
+        },
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1070.3
+        },
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1026.8
+        },
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1026.8
+        },
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1069.4
+        },
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1026.8
+        },
+        {
+          "round": 59,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1073.8
+        }
+      ]
+    },
+    {
+      "round": 60,
+      "fault": "console",
+      "fault_cmd_ms": 1377.1,
+      "round_ms": 9772,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8606.7
+        },
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8609.5
+        },
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8606.6
+        },
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8609.1
+        },
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8609
+        },
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8608.4
+        },
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8609.2
+        },
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8609
+        },
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8606.5
+        },
+        {
+          "round": 60,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8609.1
+        }
+      ]
+    },
+    {
+      "round": 61,
+      "fault": "lb",
+      "fault_cmd_ms": 1625.8,
+      "round_ms": 2458.3,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1079.7
+        },
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1083
+        },
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1093.6
+        },
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1073.2
+        },
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1083.7
+        },
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1080.7
+        },
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1083.6
+        },
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1089.8
+        },
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1047.9
+        },
+        {
+          "round": 61,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1086.1
+        }
+      ]
+    },
+    {
+      "round": 62,
+      "fault": "proxy",
+      "fault_cmd_ms": 343.9,
+      "round_ms": 1217.3,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1103.3
+        },
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1072.5
+        },
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1069.4
+        },
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1105.2
+        },
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1108.8
+        },
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1108.8
+        },
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1107.1
+        },
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1107.4
+        },
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1074.1
+        },
+        {
+          "round": 62,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1072.4
+        }
+      ]
+    },
+    {
+      "round": 63,
+      "fault": "jitter",
+      "fault_cmd_ms": 300.2,
+      "round_ms": 1215.1,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1050
+        },
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1096.7
+        },
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1073.1
+        },
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1102.9
+        },
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1038.6
+        },
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1078.7
+        },
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1081.6
+        },
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1058
+        },
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1078.8
+        },
+        {
+          "round": 63,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1078.8
+        }
+      ]
+    },
+    {
+      "round": 64,
+      "fault": "lb",
+      "fault_cmd_ms": 1325.2,
+      "round_ms": 2216.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1091.6
+        },
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1094.8
+        },
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1045
+        },
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1040.4
+        },
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1067.8
+        },
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1069.5
+        },
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1036.9
+        },
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1067.4
+        },
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1044.5
+        },
+        {
+          "round": 64,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1069.7
+        }
+      ]
+    },
+    {
+      "round": 65,
+      "fault": "proxy",
+      "fault_cmd_ms": 313.6,
+      "round_ms": 1231.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1070.9
+        },
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1106.1
+        },
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1072.7
+        },
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1105.7
+        },
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1107.1
+        },
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1072
+        },
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1069.7
+        },
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1107.1
+        },
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1071.8
+        },
+        {
+          "round": 65,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1104.6
+        }
+      ]
+    },
+    {
+      "round": 66,
+      "fault": "jitter",
+      "fault_cmd_ms": 287.8,
+      "round_ms": 1183.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1049.9
+        },
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1074.2
+        },
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1084.3
+        },
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1063.3
+        },
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1050
+        },
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1091.3
+        },
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1037.1
+        },
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1037
+        },
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1035.1
+        },
+        {
+          "round": 66,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1070.1
+        }
+      ]
+    },
+    {
+      "round": 67,
+      "fault": "lb",
+      "fault_cmd_ms": 1362.6,
+      "round_ms": 2258.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1039.4
+        },
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1076.9
+        },
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1076.9
+        },
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1067.9
+        },
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1076.9
+        },
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1065.8
+        },
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1080.6
+        },
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1036.9
+        },
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1076.2
+        },
+        {
+          "round": 67,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1071.1
+        }
+      ]
+    },
+    {
+      "round": 68,
+      "fault": "proxy",
+      "fault_cmd_ms": 322.7,
+      "round_ms": 1246.9,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1084.5
+        },
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1081.6
+        },
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1081.9
+        },
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1084.8
+        },
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1084.2
+        },
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1118.5
+        },
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1084.9
+        },
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1084.3
+        },
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1084.4
+        },
+        {
+          "round": 68,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1121.3
+        }
+      ]
+    },
+    {
+      "round": 69,
+      "fault": "jitter",
+      "fault_cmd_ms": 316.3,
+      "round_ms": 1212.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1064
+        },
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1070.1
+        },
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1083.5
+        },
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1046
+        },
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1072
+        },
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1077.9
+        },
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1064.2
+        },
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1089
+        },
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1071.9
+        },
+        {
+          "round": 69,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1091
+        }
+      ]
+    },
+    {
+      "round": 70,
+      "fault": "console",
+      "fault_cmd_ms": 1379.6,
+      "round_ms": 9490.9,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8330.1
+        },
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8330.1
+        },
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8332.6
+        },
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8332.2
+        },
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8332
+        },
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8330
+        },
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8330.1
+        },
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8332.1
+        },
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8330.1
+        },
+        {
+          "round": 70,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8332.2
+        }
+      ]
+    },
+    {
+      "round": 71,
+      "fault": "lb",
+      "fault_cmd_ms": 1390.9,
+      "round_ms": 2285,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1102.9
+        },
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1125.1
+        },
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1073.2
+        },
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1084.1
+        },
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1102.8
+        },
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1090.8
+        },
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1063.2
+        },
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1122
+        },
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1121.8
+        },
+        {
+          "round": 71,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1121.9
+        }
+      ]
+    },
+    {
+      "round": 72,
+      "fault": "proxy",
+      "fault_cmd_ms": 305.9,
+      "round_ms": 1216.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1105.3
+        },
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1103.7
+        },
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1101.9
+        },
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1100.8
+        },
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1099.2
+        },
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1067.8
+        },
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1103.5
+        },
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1100.9
+        },
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1099.4
+        },
+        {
+          "round": 72,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1100.6
+        }
+      ]
+    },
+    {
+      "round": 73,
+      "fault": "jitter",
+      "fault_cmd_ms": 351.6,
+      "round_ms": 1274.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1137.2
+        },
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1110.6
+        },
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1133.8
+        },
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1092.9
+        },
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1119.9
+        },
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1062.9
+        },
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1069.6
+        },
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1138.2
+        },
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1066.4
+        },
+        {
+          "round": 73,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1069
+        }
+      ]
+    },
+    {
+      "round": 74,
+      "fault": "lb",
+      "fault_cmd_ms": 1335.1,
+      "round_ms": 2211.8,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1058.1
+        },
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1063.2
+        },
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1078.1
+        },
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1058.1
+        },
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1070.5
+        },
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1068.2
+        },
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1066.2
+        },
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1077.9
+        },
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1024.2
+        },
+        {
+          "round": 74,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1074.2
+        }
+      ]
+    },
+    {
+      "round": 75,
+      "fault": "proxy",
+      "fault_cmd_ms": 298.6,
+      "round_ms": 1237.3,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1119
+        },
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1077.8
+        },
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1111.1
+        },
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1115.9
+        },
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1115.7
+        },
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1078.6
+        },
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1077.7
+        },
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1075.9
+        },
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1116.7
+        },
+        {
+          "round": 75,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1113.9
+        }
+      ]
+    },
+    {
+      "round": 76,
+      "fault": "jitter",
+      "fault_cmd_ms": 317.4,
+      "round_ms": 1213.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1082.9
+        },
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1082.1
+        },
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1098.8
+        },
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1099.9
+        },
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1077.1
+        },
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1097.2
+        },
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1042.6
+        },
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1050
+        },
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1042.6
+        },
+        {
+          "round": 76,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1091.9
+        }
+      ]
+    },
+    {
+      "round": 77,
+      "fault": "lb",
+      "fault_cmd_ms": 1353.6,
+      "round_ms": 2245.3,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1089.7
+        },
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1076.8
+        },
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1063.5
+        },
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1042.6
+        },
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1074.6
+        },
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1073.6
+        },
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1074.2
+        },
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1074.1
+        },
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1086.2
+        },
+        {
+          "round": 77,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1073.6
+        }
+      ]
+    },
+    {
+      "round": 78,
+      "fault": "proxy",
+      "fault_cmd_ms": 289.4,
+      "round_ms": 1182.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1043.2
+        },
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1040.8
+        },
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1041.5
+        },
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1043.6
+        },
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1041.4
+        },
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1078.2
+        },
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1078.5
+        },
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1040.4
+        },
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1040.3
+        },
+        {
+          "round": 78,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1080.6
+        }
+      ]
+    },
+    {
+      "round": 79,
+      "fault": "jitter",
+      "fault_cmd_ms": 530.7,
+      "round_ms": 1218.3,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1078
+        },
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1069.7
+        },
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1087.7
+        },
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1066.9
+        },
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1049.6
+        },
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1074.6
+        },
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1078
+        },
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1084.6
+        },
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1091.8
+        },
+        {
+          "round": 79,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1075.1
+        }
+      ]
+    },
+    {
+      "round": 80,
+      "fault": "console",
+      "fault_cmd_ms": 1356.8,
+      "round_ms": 9494,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8341.4
+        },
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8337.9
+        },
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8337.8
+        },
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8344.4
+        },
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8338.5
+        },
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8338.6
+        },
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8338.7
+        },
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8341.5
+        },
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8346.3
+        },
+        {
+          "round": 80,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8341.8
+        }
+      ]
+    },
+    {
+      "round": 81,
+      "fault": "lb",
+      "fault_cmd_ms": 1375.9,
+      "round_ms": 2252.1,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1077.2
+        },
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1020.8
+        },
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1057.8
+        },
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1061
+        },
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1082.1
+        },
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1081.2
+        },
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1060.4
+        },
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1042.7
+        },
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1067.7
+        },
+        {
+          "round": 81,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1027.4
+        }
+      ]
+    },
+    {
+      "round": 82,
+      "fault": "proxy",
+      "fault_cmd_ms": 314.6,
+      "round_ms": 1208,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1097
+        },
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1057.7
+        },
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1097.4
+        },
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1098.7
+        },
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1100.6
+        },
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1101.8
+        },
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1057.8
+        },
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1095.3
+        },
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1057.8
+        },
+        {
+          "round": 82,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1101.5
+        }
+      ]
+    },
+    {
+      "round": 83,
+      "fault": "jitter",
+      "fault_cmd_ms": 278.2,
+      "round_ms": 1173.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1024.2
+        },
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1023.6
+        },
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1026
+        },
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1024.5
+        },
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1026.5
+        },
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1073.9
+        },
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1073.9
+        },
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1072.9
+        },
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1026.6
+        },
+        {
+          "round": 83,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1062
+        }
+      ]
+    },
+    {
+      "round": 84,
+      "fault": "lb",
+      "fault_cmd_ms": 1346.7,
+      "round_ms": 2221.9,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1032.2
+        },
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1025.9
+        },
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1038.7
+        },
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1062.7
+        },
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1074.9
+        },
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1073
+        },
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1072.7
+        },
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1061.2
+        },
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1072
+        },
+        {
+          "round": 84,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1075.7
+        }
+      ]
+    },
+    {
+      "round": 85,
+      "fault": "proxy",
+      "fault_cmd_ms": 311.5,
+      "round_ms": 1183.9,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1067.4
+        },
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1066.2
+        },
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1066.3
+        },
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1067.1
+        },
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1066.7
+        },
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1068.1
+        },
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1066.3
+        },
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1068.2
+        },
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1067.3
+        },
+        {
+          "round": 85,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1066.8
+        }
+      ]
+    },
+    {
+      "round": 86,
+      "fault": "jitter",
+      "fault_cmd_ms": 265.1,
+      "round_ms": 1196.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1086.3
+        },
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1082.3
+        },
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1035.5
+        },
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1077.3
+        },
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1065.4
+        },
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1065.5
+        },
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1090.6
+        },
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1095.4
+        },
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1079.2
+        },
+        {
+          "round": 86,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1091.1
+        }
+      ]
+    },
+    {
+      "round": 87,
+      "fault": "lb",
+      "fault_cmd_ms": 1372.2,
+      "round_ms": 2247.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1085.4
+        },
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1085.2
+        },
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1065.8
+        },
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1065.2
+        },
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1072
+        },
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1074.7
+        },
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1085.2
+        },
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1079.4
+        },
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1032.3
+        },
+        {
+          "round": 87,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1079.2
+        }
+      ]
+    },
+    {
+      "round": 88,
+      "fault": "proxy",
+      "fault_cmd_ms": 283.7,
+      "round_ms": 1222.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1071.8
+        },
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1108
+        },
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1071.2
+        },
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1110
+        },
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1109.1
+        },
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1109.4
+        },
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1071.9
+        },
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1109.9
+        },
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1071
+        },
+        {
+          "round": 88,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1109.2
+        }
+      ]
+    },
+    {
+      "round": 89,
+      "fault": "jitter",
+      "fault_cmd_ms": 283.3,
+      "round_ms": 1179.4,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1042.2
+        },
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1044.6
+        },
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1080.2
+        },
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1036.2
+        },
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1081.9
+        },
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1077.3
+        },
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1077.4
+        },
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1048.1
+        },
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1084
+        },
+        {
+          "round": 89,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1071.6
+        }
+      ]
+    },
+    {
+      "round": 90,
+      "fault": "console",
+      "fault_cmd_ms": 1367.2,
+      "round_ms": 9552.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8379.6
+        },
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8381.5
+        },
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8379.5
+        },
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8379.8
+        },
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8381.6
+        },
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8379.7
+        },
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8380.5
+        },
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8379.6
+        },
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8380.4
+        },
+        {
+          "round": 90,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8379.4
+        }
+      ]
+    },
+    {
+      "round": 91,
+      "fault": "lb",
+      "fault_cmd_ms": 1403,
+      "round_ms": 2253.2,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1066.6
+        },
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1037.7
+        },
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1081.3
+        },
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1033.4
+        },
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1074
+        },
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1054.3
+        },
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1074.1
+        },
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1090.6
+        },
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1073.9
+        },
+        {
+          "round": 91,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1089.8
+        }
+      ]
+    },
+    {
+      "round": 92,
+      "fault": "proxy",
+      "fault_cmd_ms": 320.5,
+      "round_ms": 1238,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1108.3
+        },
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1073.7
+        },
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1108
+        },
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1109
+        },
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1072
+        },
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1110.6
+        },
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1110.1
+        },
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1075.7
+        },
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1110
+        },
+        {
+          "round": 92,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1112.2
+        }
+      ]
+    },
+    {
+      "round": 93,
+      "fault": "jitter",
+      "fault_cmd_ms": 288.9,
+      "round_ms": 1205,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1023.5
+        },
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1059.8
+        },
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1089.7
+        },
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1062.4
+        },
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1077.8
+        },
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1084.7
+        },
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1062.6
+        },
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1079.6
+        },
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1039.9
+        },
+        {
+          "round": 93,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1048.9
+        }
+      ]
+    },
+    {
+      "round": 94,
+      "fault": "lb",
+      "fault_cmd_ms": 1366.8,
+      "round_ms": 2218.8,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1067.9
+        },
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1067.9
+        },
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1071.3
+        },
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1064.5
+        },
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1064.3
+        },
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1064
+        },
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1032.8
+        },
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1033
+        },
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1021.2
+        },
+        {
+          "round": 94,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1055.4
+        }
+      ]
+    },
+    {
+      "round": 95,
+      "fault": "proxy",
+      "fault_cmd_ms": 265.8,
+      "round_ms": 1184.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1085.3
+        },
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1051.4
+        },
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1089.3
+        },
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1051.4
+        },
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1050.1
+        },
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1087.3
+        },
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1053.2
+        },
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1053.1
+        },
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1050.5
+        },
+        {
+          "round": 95,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1050.7
+        }
+      ]
+    },
+    {
+      "round": 96,
+      "fault": "jitter",
+      "fault_cmd_ms": 299.8,
+      "round_ms": 1196,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1084.3
+        },
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1076.5
+        },
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1083.4
+        },
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1068
+        },
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1080.4
+        },
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1067.7
+        },
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1068
+        },
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1091.3
+        },
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1088.3
+        },
+        {
+          "round": 96,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1090.4
+        }
+      ]
+    },
+    {
+      "round": 97,
+      "fault": "lb",
+      "fault_cmd_ms": 1384.5,
+      "round_ms": 2260.6,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-01",
+          "recovery_ms": 1092.9
+        },
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-02",
+          "recovery_ms": 1052.6
+        },
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-03",
+          "recovery_ms": 1087.2
+        },
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-04",
+          "recovery_ms": 1087.2
+        },
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-05",
+          "recovery_ms": 1098.6
+        },
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-06",
+          "recovery_ms": 1097.8
+        },
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-07",
+          "recovery_ms": 1090.6
+        },
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-08",
+          "recovery_ms": 1087.1
+        },
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-09",
+          "recovery_ms": 1090.7
+        },
+        {
+          "round": 97,
+          "fault": "lb",
+          "node": "node-10",
+          "recovery_ms": 1095.5
+        }
+      ]
+    },
+    {
+      "round": 98,
+      "fault": "proxy",
+      "fault_cmd_ms": 283.1,
+      "round_ms": 1196.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-01",
+          "recovery_ms": 1080
+        },
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-02",
+          "recovery_ms": 1095.2
+        },
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-03",
+          "recovery_ms": 1080
+        },
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-04",
+          "recovery_ms": 1088.1
+        },
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-05",
+          "recovery_ms": 1079.9
+        },
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-06",
+          "recovery_ms": 1082.8
+        },
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-07",
+          "recovery_ms": 1073
+        },
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-08",
+          "recovery_ms": 1080.5
+        },
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-09",
+          "recovery_ms": 1073.4
+        },
+        {
+          "round": 98,
+          "fault": "proxy",
+          "node": "node-10",
+          "recovery_ms": 1080
+        }
+      ]
+    },
+    {
+      "round": 99,
+      "fault": "jitter",
+      "fault_cmd_ms": 310.1,
+      "round_ms": 1204.5,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-01",
+          "recovery_ms": 1085.1
+        },
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-02",
+          "recovery_ms": 1075.7
+        },
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-03",
+          "recovery_ms": 1089.3
+        },
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-04",
+          "recovery_ms": 1051.5
+        },
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-05",
+          "recovery_ms": 1041.2
+        },
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-06",
+          "recovery_ms": 1041.7
+        },
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-07",
+          "recovery_ms": 1065.3
+        },
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-08",
+          "recovery_ms": 1084.2
+        },
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-09",
+          "recovery_ms": 1073.3
+        },
+        {
+          "round": 99,
+          "fault": "jitter",
+          "node": "node-10",
+          "recovery_ms": 1027.4
+        }
+      ]
+    },
+    {
+      "round": 100,
+      "fault": "console",
+      "fault_cmd_ms": 1346.5,
+      "round_ms": 9477.7,
+      "recovered": 10,
+      "expected": 10,
+      "events": [
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-01",
+          "recovery_ms": 8322
+        },
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-02",
+          "recovery_ms": 8324.5
+        },
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-03",
+          "recovery_ms": 8322.9
+        },
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-04",
+          "recovery_ms": 8321.5
+        },
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-05",
+          "recovery_ms": 8321.6
+        },
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-06",
+          "recovery_ms": 8324.4
+        },
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-07",
+          "recovery_ms": 8322.4
+        },
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-08",
+          "recovery_ms": 8322.9
+        },
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-09",
+          "recovery_ms": 8322.9
+        },
+        {
+          "round": 100,
+          "fault": "console",
+          "node": "node-10",
+          "recovery_ms": 8321.5
+        }
+      ]
+    }
+  ]
+}
