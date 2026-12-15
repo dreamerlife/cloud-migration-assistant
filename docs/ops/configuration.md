@@ -24,4 +24,4 @@
 | `CMA_AI_API_KEY` | （空） | 模型接口密钥 |
 | `CMA_AI_MODEL` | `deepseek-chat` | 模型名称 |
 
-固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）。
+固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证，其他环境须认证）。

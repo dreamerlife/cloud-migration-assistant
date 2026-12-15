@@ -12,7 +12,7 @@
 | lint | lint-scripts | shellcheck；dev-check 脚本测试 | `make test-scripts` |
 | test | test-java | `mvn verify`；上传测试报告与控制台 jar | `cd server && mvn -B verify` |
 | test | test-go | `go vet`、`go test -race` | `cd node && go test ./...` |
-| test | test-web | `npm run build` | `cd web && npm run build` |
+| test | test-web | `npm run build`、`npm run test`（Vitest，覆盖率阈值 60%） | `cd web && npm run build && npm run test` |
 | test | build-db-sync | db-sync 打包并上传 jar | `make db-sync` |
 | scan | scan | Trivy 文件系统扫描，HIGH / CRITICAL（已有修复版本）阻断；输出 CycloneDX SBOM（产物 `sbom`） | — |
 | build | images | 4 个镜像：console、web、node-collect（amd64 + arm64），node-migrate（amd64） | — |

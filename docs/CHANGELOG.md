@@ -13,6 +13,8 @@
 - 后端基础：错误码 `ErrorCode` 与全局异常处理（统一返回结构，40001 附字段错误）、分页 `PageQuery` / `PageResult`、UUIDv7 `Ids`、接口安全基线（未认证 40101、无权限 40301）、MinIO 客户端与 `minio` 健康检查、Testcontainers 集成测试基座；新增错误码 40501、41301、41501；新增配置 `DB_PORT`、`REDIS_PORT`、`MINIO_AUTO_CREATE_BUCKET`、`CMA_AI_PROVIDER`（T0-04）
 - MinIO 镜像改为由官方源码自建并发布到 GHCR（ADR-15），集成测试与 compose 统一引用；私有化 compose 增加 `CMA_AI_PROVIDER`（T0-04）
 - 离线包改用自建 MinIO 镜像，安装脚本设置 MinIO 数据目录属主；部署手册补充升级说明（T0-04）
+- 前端基础（T0-05）：请求封装统一解包 `data`、按错误码提示、40001 字段错误映射、40101 清理令牌并跳转登录、网络错误与超时提示、支持 `AbortController` 与重复请求取消；Pinia 令牌存储；路由守卫（未登录跳 `/login`、无权限跳使用说明、登录占位页）；`v-perm` 置灰与提示；Element Plus 按需子路径导入、ECharts/Element Plus `manualChunks` 拆包；引入 Vitest + jsdom + `@vue/test-utils`，覆盖请求封装、守卫、`v-perm` 与令牌存储（29 个用例，覆盖率 ≥ 60%），CI `test-web` 增加 `npm run test`
+- OpenAPI 与前端类型（T0-05）：`cma-app` 引入 springdoc-openapi 2.8.17，`/v3/api-docs` 仅 `dev`/`test`/`it` 环境免认证；`make openapi` 一条命令导出 `docs/api/openapi.json` 并由 `openapi-typescript` 生成 `web/src/api/generated/schema.d.ts`，两个生成文件入库（ADR-16）
 
 ### 安全
 

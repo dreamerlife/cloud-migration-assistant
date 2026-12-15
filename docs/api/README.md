@@ -1,6 +1,6 @@
 # API 文档
 
-> 机器可读描述以控制台运行时生成的 OpenAPI 为准：`GET /v3/api-docs`（JSON），每次发布导出到 `docs/api/openapi.json`。本目录记录约定、错误码与接口清单。
+> 机器可读描述以控制台运行时生成的 OpenAPI 为准：`GET /v3/api-docs`（JSON；`dev`/`test`/`it` 环境免认证，其他环境须认证），导出到 `docs/api/openapi.json`。本目录记录约定、错误码与接口清单。
 
 ## 1. 约定
 
@@ -25,4 +25,16 @@
 |---|---|---|
 | `errors.md` | 错误码表 | 新增错误码时 |
 | `endpoints.md` | 接口清单（计划 / 已实现） | 接口实现或变更时，状态改为"已实现"并写明任务编号 |
-| `openapi.json` | OpenAPI 3 导出 | 每次迭代结束 |
+| `openapi.json` | OpenAPI 3 导出（由 springdoc 生成） | 后端接口变更后执行 `make openapi` |
+
+## 3. OpenAPI 与前端类型
+
+- 控制台服务 `cma-app` 使用 springdoc-openapi 2.8.x 自动扫描 `@RestController` 生成 `/v3/api-docs`，元数据见 `OpenApiConfig`；安全放行规则见 `SecurityConfig`（仅 `dev`、`test`、`it` 环境免认证）。技术决策见 ADR-16。
+- 后端接口变化后，在仓库根目录执行一条命令同时刷新 OpenAPI 与前端类型：
+
+```bash
+make openapi
+```
+
+  该命令先通过 `OpenApiExportTest`（轻量上下文，不依赖数据库、Redis、MinIO 与 Docker）导出 `docs/api/openapi.json`，再执行 `cd web && npm run gen:api`，用 `openapi-typescript` 生成 `web/src/api/generated/schema.d.ts`。
+- 两个生成文件均入库：前端 lint、测试与构建无需启动后端；接口变更的合并请求须包含重新生成后的文件。

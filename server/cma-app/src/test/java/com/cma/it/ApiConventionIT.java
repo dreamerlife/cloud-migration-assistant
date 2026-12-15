@@ -68,6 +68,14 @@ class ApiConventionIT extends IntegrationTestBase {
     }
 
     @Test
+    void apiDocsAvailableInTestProfile() {
+        ResponseEntity<JsonNode> res = rest.getForEntity("/v3/api-docs", JsonNode.class);
+        assertEquals(HttpStatus.OK, res.getStatusCode());
+        assertFalse(res.getBody().path("openapi").asText().isEmpty());
+        assertEquals("云迁移助手 API", res.getBody().path("info").path("title").asText());
+    }
+
+    @Test
     void uuidv7FromApi() {
         UUID id = UUID.fromString(ok("/api/v1/_it/id").path("data").asText());
         assertEquals(7, id.version());

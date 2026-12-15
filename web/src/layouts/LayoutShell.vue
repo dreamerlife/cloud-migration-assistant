@@ -120,7 +120,8 @@
   import { defineComponent, h, nextTick, ref, watch, type PropType, type VNode } from 'vue'
   import { useRoute, useRouter, type RouteRecordRaw } from 'vue-router'
   import { useWindowSize, useFullscreen } from '@vueuse/core'
-  import { ElMenuItem, ElSubMenu, ElIcon } from 'element-plus'
+  import { ElMenuItem, ElSubMenu } from 'element-plus/es/components/menu/index'
+  import { ElIcon } from 'element-plus/es/components/icon/index'
   import { Fold, Refresh, Search, FullScreen, Bell, Setting, Close } from '@element-plus/icons-vue'
 
   withDefaults(

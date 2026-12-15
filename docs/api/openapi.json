@@ -1,0 +1,10 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "云迁移助手 API",
+    "description" : "接口约定见 docs/api/README.md，错误码见 docs/api/errors.md",
+    "version" : "1.0.0"
+  },
+  "paths" : { },
+  "components" : { }
+}

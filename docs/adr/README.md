@@ -19,3 +19,4 @@
 | ADR-13 | 四云 API 数据可得性 | 待验证 | T0-10 |
 | ADR-14 | [CI 平台采用 GitHub Actions](ADR-14-CI平台.md) | 已采纳 | T0-02 |
 | ADR-15 | [MinIO 镜像由官方源码自建，发布到项目 GHCR](ADR-15-MinIO镜像.md) | 已采纳 | T0-04 |
+| ADR-16 | [OpenAPI 文档由 springdoc 生成，前端类型随 OpenAPI 重新生成](ADR-16-OpenAPI文档与前端类型生成.md) | 已采纳 | T0-05 |
