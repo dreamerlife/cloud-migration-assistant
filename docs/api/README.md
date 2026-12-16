@@ -16,7 +16,8 @@
 | 标识 | 业务主键为 UUIDv7（`Ids.uuidv7()`），按生成时间排序 |
 | 认证失败 | 未认证 `40101`、无权限 `40301`，同样使用统一返回结构 |
 | 实时推送 | SSE，`/api/v1/stream/...` |
-| 权限 | 每个接口声明所需权限码（PRD 2.1）；无权限返回 `40301` |
+| 权限 | 每个接口用 `@RequirePerm` 声明所需权限码（PRD 2.1），由 `PermissionInterceptor` 按项目角色校验；无权限 `40301`，未认证 `40101` |
+| 项目上下文 | 带权限码的接口必须能确定项目：依次取路径变量 `projectId` → 查询参数 `projectId` → 请求头 `X-Project-Id`；都取不到返回 `40301`「缺少项目上下文」，格式非法返回 `40001`，非项目成员返回 `40301`「不是该项目的成员」。校验通过后请求内可用 `ProjectRoleContext.projectId()` / `.role()`；客户角色读取未定版数据前调用 `CustomerScope.requireFrozen()`，返回 `40303` |
 | 幂等 | 创建类接口支持 `Idempotency-Key` 请求头 |
 
 ## 2. 文件
