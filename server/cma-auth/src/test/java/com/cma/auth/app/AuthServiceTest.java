@@ -10,6 +10,7 @@ import com.cma.auth.domain.TokenPair;
 import com.cma.auth.domain.UserAccountRepository;
 import com.cma.common.BizException;
 import com.cma.common.FieldViolation;
+import com.cma.platform.audit.AuditService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,13 +57,15 @@ class AuthServiceTest {
     private AccessTokenIssuer accessTokens;
     @Mock
     private RefreshTokenStore refreshTokens;
+    @Mock
+    private AuditService auditService;
 
     private AuthService service;
 
     @BeforeEach
     void setUp() {
         service = new AuthService(repository, passwordVerifier, accessTokens, refreshTokens, new LoginPolicy(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                auditService, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static AuthUser user(int failedAttempts, Instant lockedUntil) {

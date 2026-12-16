@@ -11,6 +11,7 @@ import com.cma.common.Invitation;
 import com.cma.common.InvitationRepository;
 import com.cma.common.Role;
 import com.cma.common.TokenDigests;
+import com.cma.platform.audit.AuditService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -53,13 +54,15 @@ class InvitationAcceptServiceTest {
     private AccessTokenIssuer accessTokens;
     @Mock
     private RefreshTokenStore refreshTokens;
+    @Mock
+    private AuditService auditService;
 
     private InvitationAcceptService service;
 
     @BeforeEach
     void setUp() {
         service = new InvitationAcceptService(invitations, accounts, passwordVerifier, accessTokens, refreshTokens,
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                auditService, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static Invitation invitation(Instant expiresAt, Instant acceptedAt) {

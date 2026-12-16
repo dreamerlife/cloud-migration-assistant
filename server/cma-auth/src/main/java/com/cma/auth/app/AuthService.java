@@ -11,12 +11,15 @@ import com.cma.auth.domain.UserAccountRepository;
 import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
 import com.cma.common.FieldViolation;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -35,16 +38,18 @@ public class AuthService {
     private final AccessTokenIssuer accessTokens;
     private final RefreshTokenStore refreshTokens;
     private final LoginPolicy policy;
+    private final AuditService auditService;
     private final Clock clock;
 
     public AuthService(UserAccountRepository repository, PasswordVerifier passwordVerifier,
                        AccessTokenIssuer accessTokens, RefreshTokenStore refreshTokens,
-                       LoginPolicy policy, Clock clock) {
+                       LoginPolicy policy, AuditService auditService, Clock clock) {
         this.repository = repository;
         this.passwordVerifier = passwordVerifier;
         this.accessTokens = accessTokens;
         this.refreshTokens = refreshTokens;
         this.policy = policy;
+        this.auditService = auditService;
         this.clock = clock;
     }
 
@@ -60,14 +65,17 @@ public class AuthService {
         AuthUser user = resolveTenant(candidates, tenantId);
         Instant now = clock.instant();
         if (policy.isLocked(user.lockedUntil(), now)) {
+            auditLogin(user, AuditActions.LOGIN_FAILED, "locked");
             throw new BizException(ErrorCode.ACCOUNT_LOCKED);
         }
         if (user.passwordHash() == null || !passwordVerifier.matches(password, user.passwordHash())) {
             LoginPolicy.Attempt attempt = policy.onFailure(user.failedAttempts(), now);
             repository.recordFailure(user.id(), attempt.failedAttempts(), attempt.lockedUntil());
+            auditLogin(user, AuditActions.LOGIN_FAILED, attempt.locked() ? "locked" : "bad-credentials");
             throw attempt.locked() ? new BizException(ErrorCode.ACCOUNT_LOCKED) : badCredentials();
         }
         repository.resetFailures(user.id());
+        auditLogin(user, AuditActions.LOGIN_SUCCESS, "ok");
         return new LoginResult(issueTokens(user), user);
     }
 
@@ -106,6 +114,11 @@ public class AuthService {
                 .filter(candidate -> candidate.tenantId().equals(tenantId))
                 .findFirst()
                 .orElseThrow(this::badCredentials);
+    }
+
+    /** 登录审计（PRD 第 4 章）：登录时尚未建立租户上下文，显式传入租户与操作人 */
+    private void auditLogin(AuthUser user, String action, String result) {
+        auditService.record(user.tenantId(), user.id(), null, action, user.email(), Map.of("result", result));
     }
 
     private TokenPair issueTokens(AuthUser user) {

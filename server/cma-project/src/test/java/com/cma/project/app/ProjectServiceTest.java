@@ -6,6 +6,7 @@ import com.cma.common.ProjectRoleResolver;
 import com.cma.common.ProjectStatus;
 import com.cma.common.Role;
 import com.cma.common.TenantAware;
+import com.cma.platform.audit.AuditService;
 import com.cma.project.domain.ActiveTaskStopper;
 import com.cma.project.domain.Cloud;
 import com.cma.project.domain.Project;
@@ -58,12 +59,14 @@ class ProjectServiceTest {
     private ProjectRoleResolver roleResolver;
     @Mock
     private ActiveTaskStopper taskStopper;
+    @Mock
+    private AuditService auditService;
 
     private ProjectService service;
 
     @BeforeEach
     void setUp() {
-        service = new ProjectService(projects, members, roleResolver, taskStopper,
+        service = new ProjectService(projects, members, roleResolver, taskStopper, auditService,
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

@@ -5,3 +5,4 @@
 | V1__init.sql | 骨架 | 2026-12-11 | 初始 22 张表、行级安全、定版快照触发器 |
 | V2__auth_login.sql | 迭代 1 / T1-01 | 2026-12-16 | `app_user` 增加 `failed_attempts`（连续登录失败计数，配合 V1 的 `locked_until` 实现 5 次失败锁定 15 分钟） |
 | V3__member_invitation.sql | 迭代 1 / T1-05 | 2026-12-16 | 新增 `invitation` 表（成员邀请：项目、用户、令牌摘要、角色、过期与接受时间）；不启用行级安全，接受邀请时尚无租户上下文 |
+| V4__audit_log.sql | 迭代 1 / T1-06 | 2026-12-16 | `audit_log` 增加 `project_id` 与索引 `(tenant_id, project_id, created_at desc)`，用于按项目查询与导出；预建当月与下月分区，后续由 `AuditPartitionMaintainer` 每日补建并清理 |

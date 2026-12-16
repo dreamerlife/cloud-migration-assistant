@@ -7,6 +7,8 @@ import com.cma.common.Ids;
 import com.cma.common.ProjectRoleResolver;
 import com.cma.common.Role;
 import com.cma.common.TenantAware;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
 import com.cma.project.domain.ActiveTaskStopper;
 import com.cma.project.domain.Cloud;
 import com.cma.project.domain.Project;
@@ -19,6 +21,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -33,14 +36,17 @@ public class ProjectService {
     private final ProjectMemberRepository members;
     private final ProjectRoleResolver roleResolver;
     private final ActiveTaskStopper taskStopper;
+    private final AuditService auditService;
     private final Clock clock;
 
     public ProjectService(ProjectRepository projects, ProjectMemberRepository members,
-                          ProjectRoleResolver roleResolver, ActiveTaskStopper taskStopper, Clock clock) {
+                          ProjectRoleResolver roleResolver, ActiveTaskStopper taskStopper,
+                          AuditService auditService, Clock clock) {
         this.projects = projects;
         this.members = members;
         this.roleResolver = roleResolver;
         this.taskStopper = taskStopper;
+        this.auditService = auditService;
         this.clock = clock;
     }
 
@@ -53,6 +59,8 @@ public class ProjectService {
                 toClouds(cloudCodes), startDate, endDate, now);
         projects.insert(project);
         members.add(project.id(), project.tenantId(), creator.userId(), Role.PM);
+        auditService.record(project.id(), AuditActions.PROJECT_CREATE, project.name(),
+                Map.of("customer", project.customer(), "clouds", codesOf(cloudCodes)));
         return project;
     }
 
@@ -78,6 +86,8 @@ public class ProjectService {
         Project updated = get(projectId).update(name, customer, toClouds(cloudCodes), startDate, endDate,
                 clock.instant());
         projects.update(updated);
+        auditService.record(projectId, AuditActions.PROJECT_UPDATE, updated.name(),
+                Map.of("customer", updated.customer(), "clouds", codesOf(cloudCodes)));
         return updated;
     }
 
@@ -86,13 +96,16 @@ public class ProjectService {
     public Project archive(UUID projectId) {
         Project archived = get(projectId).archive(clock.instant());
         projects.update(archived);
-        taskStopper.stopActiveTasks(projectId);
+        int stopped = taskStopper.stopActiveTasks(projectId);
+        auditService.record(projectId, AuditActions.PROJECT_ARCHIVE, archived.name(),
+                Map.of("stoppedTasks", stopped));
         return archived;
     }
 
     public Project unarchive(UUID projectId) {
         Project active = get(projectId).unarchive(clock.instant());
         projects.update(active);
+        auditService.record(projectId, AuditActions.PROJECT_UNARCHIVE, active.name(), Map.of());
         return active;
     }
 
@@ -106,6 +119,11 @@ public class ProjectService {
             throw new BizException(ErrorCode.BAD_REQUEST, e.getMessage(),
                     List.of(new FieldViolation("clouds", e.getMessage())));
         }
+    }
+
+    /** 审计详情不接受 null 值（Map.of 不允许 null），空值统一记为空列表 */
+    private static List<String> codesOf(List<String> codes) {
+        return codes == null ? List.of() : codes;
     }
 
     /** 项目与当前用户在其中的角色 */

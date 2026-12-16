@@ -3,6 +3,8 @@ package com.cma;
 import com.cma.auth.app.AuthService;
 import com.cma.auth.app.InvitationAcceptService;
 import com.cma.config.OpenApiConfig;
+import com.cma.platform.audit.AuditQueryService;
+import com.cma.platform.audit.AuditService;
 import com.cma.project.app.MemberService;
 import com.cma.project.app.ProjectService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -93,6 +95,16 @@ class OpenApiExportTest {
         @Bean
         MemberService memberService() {
             return Mockito.mock(MemberService.class);
+        }
+
+        @Bean
+        AuditQueryService auditQueryService() {
+            return Mockito.mock(AuditQueryService.class);
+        }
+
+        @Bean
+        AuditService auditService() {
+            return Mockito.mock(AuditService.class);
         }
     }
 

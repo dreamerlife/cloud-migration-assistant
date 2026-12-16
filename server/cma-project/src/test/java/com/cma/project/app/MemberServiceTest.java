@@ -6,6 +6,7 @@ import com.cma.common.InvitationRepository;
 import com.cma.common.ProjectRoleResolver;
 import com.cma.common.Role;
 import com.cma.common.TenantAware;
+import com.cma.platform.audit.AuditService;
 import com.cma.platform.mail.MailProperties;
 import com.cma.platform.mail.MailSender;
 import com.cma.project.domain.InvitedAccountRepository;
@@ -63,13 +64,15 @@ class MemberServiceTest {
     private ProjectRoleResolver roleResolver;
     @Mock
     private MailSender mailSender;
+    @Mock
+    private AuditService auditService;
 
     private MemberService service;
 
     @BeforeEach
     void setUp() {
         service = new MemberService(members, accounts, invitations, roleResolver, mailSender,
-                new MailProperties(true, "noreply@example.com", "https://console.example.com"),
+                new MailProperties(true, "noreply@example.com", "https://console.example.com"), auditService,
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

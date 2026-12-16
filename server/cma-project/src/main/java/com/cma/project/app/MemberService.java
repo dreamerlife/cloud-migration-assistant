@@ -9,6 +9,8 @@ import com.cma.common.ProjectRoleResolver;
 import com.cma.common.Role;
 import com.cma.common.TenantAware;
 import com.cma.common.TokenDigests;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
 import com.cma.platform.mail.MailProperties;
 import com.cma.platform.mail.MailSender;
 import com.cma.project.domain.InvitedAccountRepository;
@@ -25,6 +27,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -47,17 +50,20 @@ public class MemberService {
     private final ProjectRoleResolver roleResolver;
     private final MailSender mailSender;
     private final MailProperties mailProperties;
+    private final AuditService auditService;
     private final Clock clock;
 
     public MemberService(ProjectMemberRepository members, InvitedAccountRepository accounts,
                          InvitationRepository invitations, ProjectRoleResolver roleResolver,
-                         MailSender mailSender, MailProperties mailProperties, Clock clock) {
+                         MailSender mailSender, MailProperties mailProperties, AuditService auditService,
+                         Clock clock) {
         this.members = members;
         this.accounts = accounts;
         this.invitations = invitations;
         this.roleResolver = roleResolver;
         this.mailSender = mailSender;
         this.mailProperties = mailProperties;
+        this.auditService = auditService;
         this.clock = clock;
     }
 
@@ -91,6 +97,8 @@ public class MemberService {
             throw new BizException(ErrorCode.CONFLICT, "该用户已是项目成员");
         }
         members.add(projectId, tenantId, userId, role);
+        auditService.record(projectId, AuditActions.MEMBER_INVITE, normalized,
+                Map.of("role", role.name(), "newAccount", newAccount));
         if (!newAccount) {
             return new InviteResult(memberOf(projectId, userId), null, sendMail(normalized,
                     "您已被加入云迁移助手项目，请登录查看。"));
@@ -116,6 +124,8 @@ public class MemberService {
         Role current = requireMember(projectId, userId);
         MemberRules.requireProjectManagerRemains(current, role, members.countByRole(projectId, Role.PM));
         members.updateRole(projectId, userId, role);
+        auditService.record(projectId, AuditActions.MEMBER_ROLE_CHANGE, userId.toString(),
+                Map.of("from", current.name(), "to", role.name()));
         return memberOf(projectId, userId);
     }
 
@@ -125,6 +135,8 @@ public class MemberService {
         Role current = requireMember(projectId, userId);
         MemberRules.requireProjectManagerRemains(current, null, members.countByRole(projectId, Role.PM));
         members.remove(projectId, userId);
+        auditService.record(projectId, AuditActions.MEMBER_REMOVE, userId.toString(),
+                Map.of("role", current.name()));
     }
 
     private Role requireMember(UUID projectId, UUID userId) {

@@ -13,12 +13,15 @@ import com.cma.common.FieldViolation;
 import com.cma.common.Invitation;
 import com.cma.common.InvitationRepository;
 import com.cma.common.TokenDigests;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 接受邀请（T1-05，需求 PJ-03）：客户方成员通过邮箱邀请，首次登录时设置密码。
@@ -35,16 +38,18 @@ public class InvitationAcceptService {
     private final PasswordVerifier passwordVerifier;
     private final AccessTokenIssuer accessTokens;
     private final RefreshTokenStore refreshTokens;
+    private final AuditService auditService;
     private final Clock clock;
 
     public InvitationAcceptService(InvitationRepository invitations, UserAccountRepository accounts,
                                    PasswordVerifier passwordVerifier, AccessTokenIssuer accessTokens,
-                                   RefreshTokenStore refreshTokens, Clock clock) {
+                                   RefreshTokenStore refreshTokens, AuditService auditService, Clock clock) {
         this.invitations = invitations;
         this.accounts = accounts;
         this.passwordVerifier = passwordVerifier;
         this.accessTokens = accessTokens;
         this.refreshTokens = refreshTokens;
+        this.auditService = auditService;
         this.clock = clock;
     }
 
@@ -65,6 +70,8 @@ public class InvitationAcceptService {
         String passwordHash = passwordVerifier.encode(password);
         accounts.setPasswordHash(user.id(), user.tenantId(), passwordHash);
         invitations.markAccepted(invitation.id(), now);
+        auditService.record(invitation.tenantId(), invitation.userId(), invitation.projectId(),
+                AuditActions.INVITATION_ACCEPTED, invitation.email(), Map.of("role", invitation.role().name()));
 
         AuthUser activated = new AuthUser(user.id(), user.tenantId(), user.email(), user.name(), passwordHash,
                 0, null);

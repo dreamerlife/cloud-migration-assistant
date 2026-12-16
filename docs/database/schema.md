@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V3 |
+| 当前版本 | V4 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用行级安全，策略 `tenant_id = current_setting('app.tenant_id')::uuid`（架构 5.4） |
@@ -387,11 +387,20 @@
 |---|---|---|---|
 | id | `uuid` | not null | — |
 | tenant_id | `uuid` | not null | — |
-| actor | `varchar(128)` | not null | — |
-| action | `varchar(64)` | not null | — |
-| target | `varchar(255)` | — | — |
-| detail | `jsonb` | — | — |
+| project_id | `uuid` | — | V4 新增；登录等与项目无关的操作为空，按项目查询与导出以此过滤 |
+| actor | `varchar(128)` | not null | 操作人用户标识 |
+| action | `varchar(64)` | not null | 动作，取值见 `AuditActions` |
+| target | `varchar(255)` | — | 操作对象（项目名、邮箱、用户标识等） |
+| detail | `jsonb` | — | 详情，键值随动作而定 |
 | created_at | `timestamptz` | not null default now() | — |
+
+索引：`audit_log_project_idx (tenant_id, project_id, created_at desc)`（V4）。
+
+写入与查询说明（T1-06）：
+
+- 不启用行级安全、也不在 MyBatis-Plus 租户插件拦截范围内，写入与查询都显式带 `tenant_id`。
+- 分区由 V4 迁移预建当月与下月，之后由 `AuditPartitionMaintainer` 每日 02:10 补建并清理（保留 ≥ 180 天）。
+- 写入失败只记录日志，不影响业务事务。
 
 ## 3. 特殊约束
 
@@ -399,7 +408,7 @@
 |---|---|
 | `assessment_version_immutable` 触发器 | 禁止更新与删除定版快照；仅在会话参数 `cma.purge = on` 时允许（项目到期删除流程） |
 | 行级安全策略 `tenant_isolation` | 作用于全部业务表；`tenant`、`app_user`、`metric_1m`、`audit_log` 以外 |
-| 分区维护 | `metric_1m` 每天预建未来 3 天分区，采集周期结束 30 天后删除；`audit_log` 每月预建下月分区，保留 ≥ 180 天（T3-12、T1-06） |
+| 分区维护 | `metric_1m` 每天预建未来 3 天分区，采集周期结束 30 天后删除；`audit_log` 由 `AuditPartitionMaintainer` 每日 02:10 预建当月与下月分区，并删除上界早于「今天 − 180 天」的分区（T3-12、T1-06） |
 
 ### 3.1 多租户隔离的执行方式（T1-02）
 

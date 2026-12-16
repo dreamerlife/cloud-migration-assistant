@@ -50,12 +50,18 @@
 
 ## 审计
 
-计划任务：T1-06
+计划任务：无（审计已完成）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| GET | `/projects/{projectId}/audit-logs` | 审计日志查询 | WORKBENCH | 计划 |
-| GET | `/projects/{projectId}/audit-logs/export` | 导出 CSV | WORKBENCH | 计划 |
+| GET | `/projects/{projectId}/audit-logs` | 审计日志查询（按项目、按时间倒序分页） | WORKBENCH | 已实现（T1-06） |
+| GET | `/projects/{projectId}/audit-logs/export` | 导出 CSV | WORKBENCH | 已实现（T1-06） |
+
+查询参数：`action`（动作过滤）、`from` / `to`（ISO-8601 UTC 时间，`to` 为不含的上界）、`page` / `size` / `sort`（通用分页）。返回 `{ items, total, page, size }`，条目为 `{ id, projectId, actor, action, target, detail, createdAt }`，`detail` 为 JSON 对象（可能为 null）。
+
+导出返回 `text/csv`（UTF-8 带 BOM）附件 `audit-logs.csv`，表头为「时间,操作人,动作,对象,详情」；导出动作本身写入一条 `EXPORT` 审计。归档项目仍可查询与导出。
+
+已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`；凭据使用、采集命令、人工调整、定版、模型调用在对应任务落地时接入（`CREDENTIAL_USE`、`COLLECT_COMMAND`、`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
 
 ## 采集任务
 
