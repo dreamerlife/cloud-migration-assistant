@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V1 |
+| 当前版本 | V2 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用行级安全，策略 `tenant_id = current_setting('app.tenant_id')::uuid`（架构 5.4） |
@@ -381,6 +381,16 @@
 | `assessment_version_immutable` 触发器 | 禁止更新与删除定版快照；仅在会话参数 `cma.purge = on` 时允许（项目到期删除流程） |
 | 行级安全策略 `tenant_isolation` | 作用于全部业务表；`tenant`、`app_user`、`metric_1m`、`audit_log` 以外 |
 | 分区维护 | `metric_1m` 每天预建未来 3 天分区，采集周期结束 30 天后删除；`audit_log` 每月预建下月分区，保留 ≥ 180 天（T3-12、T1-06） |
+
+### 3.1 多租户隔离的执行方式（T1-02）
+
+| 层 | 机制 | 说明 |
+|---|---|---|
+| 应用层 | MyBatis-Plus 租户插件 | 自动为业务表追加 `tenant_id` 条件；默认拦截，只放行 `tenant`、`app_user` 与 `flyway_*`（`app_user` 在登录时尚无租户上下文，租户条件由仓储显式追加） |
+| 数据库层 | 行级安全 + 会话参数 | 连接取出时执行 `set_config('app.tenant_id', <租户>, false)`；无租户上下文时写入哨兵 `00000000-0000-0000-0000-000000000000`，策略比较不成立、查不到任何行 |
+| 文件存储 | 对象路径前缀 | `{tenant_id}/{project_id}/`，读写前由 `ObjectPathGuard` 校验前缀，越界返回 `40301` |
+
+已知限制：PostgreSQL 的行级安全对表属主与超级用户不生效（V1 未使用 `force row level security`）。私有化 compose 中应用账号即建表账号且为超级用户，数据库层隔离目前依赖应用层插件兜底；是否改用非属主应用账号或启用 `force row level security` 待迭代 1 评审决定。
 
 ## 4. ER 关系
 
