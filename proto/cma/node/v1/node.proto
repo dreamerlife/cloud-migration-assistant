@@ -32,6 +32,7 @@ message NodeMessage {
     ConnectionBatch connection_batch = 6;
     AuditBatch audit_batch = 7;
     MigrationProgress migration_progress = 8;
+    CertRenewRequest cert_renew_request = 9;
   }
   uint64 seq = 15;            // 断连续传序号，控制台按序号幂等写入
 }
@@ -43,7 +44,17 @@ message ConsoleMessage {
     MigrationTask migration_task = 3;
     TaskControl task_control = 4;
     Ack ack = 5;
+    CertRenewResponse cert_renew_response = 6;
   }
+}
+
+// 证书续签（T1-08）：节点在已建立的 mTLS 流内提交 CSR，私钥不离开节点；
+// 控制台用内置 CA 签发新证书（有效期 1 年），节点应在到期前 30 天发起。
+message CertRenewRequest { string csr_pem = 1; }
+message CertRenewResponse {
+  string certificate_pem = 1;      // 节点证书（PEM）
+  string ca_certificate_pem = 2;   // CA 证书链（PEM），便于节点轮换 CA
+  int64 expires_at = 3;            // 证书到期时间（Unix 秒）
 }
 
 message Hello { string node_id = 1; NodeMode mode = 2; string version = 3; repeated string protocols = 4; }

@@ -1,0 +1,4 @@
+certs/
+node-data/
+e2e-result.json
+*.log

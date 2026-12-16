@@ -18,7 +18,7 @@ import java.nio.file.Path;
 
 /** 节点网关装配：协议协商、会话注册表与 gRPC 服务端 mTLS（T0-06）。 */
 @Configuration
-@EnableConfigurationProperties(NodeGatewayProperties.class)
+@EnableConfigurationProperties({NodeGatewayProperties.class, NodeCertificateAuthorityProperties.class})
 public class NodeGatewayConfiguration {
 
     @Bean

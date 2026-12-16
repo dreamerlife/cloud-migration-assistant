@@ -67,7 +67,7 @@ run_case() {
   if [ "$rc" = "$want_rc" ] && printf '%s' "$out" | grep -qF -- "$want_text"; then
     passed=$((passed + 1)); echo "PASS  $name"
   else
-    failed=$((failed + 1)); echo "FAIL  $name（退出码 $rc，期望 $want_rc；期望包含：$want_text）"
+    failed=$((failed + 1)); echo "FAIL  ${name}（退出码 ${rc}，期望 ${want_rc}；期望包含：${want_text}）"
     printf '%s\n' "$out" | sed 's/^/      | /'
   fi
 }

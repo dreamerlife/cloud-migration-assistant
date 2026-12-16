@@ -2,3 +2,11 @@
 springdoc:
   api-docs:
     enabled: false
+
+# 节点 CA（T1-08）：生产环境禁用自动生成，未显式配置 ca.crt / ca.key 时启动失败。
+# 自动生成的 CA 私钥只落在容器数据卷里，丢失后已注册节点无法续签、只能全部注销重新注册；
+# 强制显式配置把「备份 CA 私钥」变成部署前置条件。环境变量 CMA_NODE_CA_AUTO_GENERATE 优先级更高，可覆盖。
+cma:
+  node-gateway:
+    ca:
+      auto-generate: false

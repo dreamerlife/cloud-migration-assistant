@@ -4,51 +4,83 @@
 
 ## 认证与账号
 
-计划任务：T1-01
+计划任务：无（认证与邀请均已实现）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| POST | `/auth/login` | 登录 | — | 计划 |
-| POST | `/auth/refresh` | 刷新令牌 | — | 计划 |
-| POST | `/auth/logout` | 退出 | — | 计划 |
-| POST | `/auth/invitations/{token}/accept` | 接受邀请并设置密码 | — | 计划 |
+| POST | `/auth/login` | 登录；邮箱存在于多个租户时须带 `tenantId` | — | 已实现（T1-01） |
+| POST | `/auth/refresh` | 刷新令牌；旧刷新令牌一次性失效 | — | 已实现（T1-01） |
+| POST | `/auth/logout` | 退出，吊销刷新令牌 | — | 已实现（T1-01） |
+| GET | `/auth/me` | 当前登录用户 | 登录即可 | 已实现（T1-01） |
+| POST | `/auth/invitations/{token}/accept` | 接受邀请并设置密码，直接返回令牌（7 天内有效，一次性） | — | 已实现（T1-05） |
+
+登录请求体 `{ "email", "password", "tenantId"? }`，返回 `{ accessToken, refreshToken, expiresIn, user }`；访问令牌 15 分钟，刷新令牌 7 天且刷新时轮换；连续 5 次密码错误锁定 15 分钟（`40102`），锁定到期自动解锁。
 
 ## 项目与成员
 
-计划任务：T1-04、T1-05
+计划任务：无（成员管理已完成）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| GET | `/projects` | 项目列表 | VIEW | 计划 |
-| POST | `/projects` | 创建项目 | VIEW | 计划 |
-| GET | `/projects/{projectId}` | 项目详情 | VIEW | 计划 |
-| PUT | `/projects/{projectId}` | 编辑项目 | VIEW | 计划 |
-| POST | `/projects/{projectId}/archive` | 归档 | MEMBER | 计划 |
-| POST | `/projects/{projectId}/unarchive` | 取消归档 | MEMBER | 计划 |
-| GET | `/projects/{projectId}/members` | 成员列表 | MEMBER | 计划 |
-| POST | `/projects/{projectId}/members` | 邀请成员 | MEMBER | 计划 |
-| PUT | `/projects/{projectId}/members/{userId}` | 修改角色 | MEMBER | 计划 |
-| DELETE | `/projects/{projectId}/members/{userId}` | 移除成员 | MEMBER | 计划 |
+| GET | `/projects` | 项目列表（只返回当前用户参与的项目，带出本人在项目中的角色） | 登录即可 | 已实现（T1-04） |
+| POST | `/projects` | 创建项目；创建人自动成为项目经理 | 登录即可 | 已实现（T1-04） |
+| GET | `/projects/{projectId}` | 项目详情 | VIEW | 已实现（T1-04） |
+| PUT | `/projects/{projectId}` | 编辑项目 | MEMBER | 已实现（T1-04） |
+| POST | `/projects/{projectId}/archive` | 归档（停止采集任务；归档后写接口返回 `40302`） | MEMBER | 已实现（T1-04） |
+| POST | `/projects/{projectId}/unarchive` | 取消归档 | MEMBER | 已实现（T1-04） |
+| GET | `/projects/{projectId}/members` | 成员列表（含是否已设置密码） | MEMBER | 已实现（T1-05） |
+| POST | `/projects/{projectId}/members` | 邀请成员：邮箱在租户内已有账号时直接加入；没有账号时新建客户账号并发送邀请邮件 | MEMBER | 已实现（T1-05） |
+| PUT | `/projects/{projectId}/members/{userId}` | 修改角色（项目至少保留一名项目经理） | MEMBER | 已实现（T1-05） |
+| DELETE | `/projects/{projectId}/members/{userId}` | 移除成员（项目至少保留一名项目经理） | MEMBER | 已实现（T1-05） |
+
+成员邀请请求体 `{ "email", "role" }`，返回 `{ member, inviteUrl, mailSent }`：按邮箱邀请新客户时 `inviteUrl` 为设置密码链接（邮件发送失败时 `mailSent=false`，可手工转发）；账号邀请的 `inviteUrl` 为空。接受邀请请求体 `{ "password" }`（至少 8 位），成功后直接返回访问令牌与刷新令牌。
+
+项目请求体 `{ "name", "customer", "clouds": ["aliyun"|"huawei"|"tencent"|"ctyun"], "startDate", "endDate" }`（日期为 `YYYY-MM-DD`）；返回 `{ id, name, customer, clouds, startDate, endDate, status, retentionDays, archivedAt, createdAt, updatedAt, role }`。列表与创建是租户级操作，此时还没有项目上下文，因此不按项目角色校验；编辑、归档、取消归档按 PRD 2.1「管理项目与成员」仅项目经理可执行（权限码 `MEMBER`）。
 
 ## 节点
 
-计划任务：T1-08、T1-12
+计划任务：无（节点状态推送已在 T1-12 实现）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| POST | `/nodes/registration-tokens` | 生成注册令牌 | VIEW | 计划 |
-| GET | `/nodes` | 节点列表 | WORKBENCH | 计划 |
-| DELETE | `/nodes/{nodeId}` | 注销节点 | VIEW | 计划 |
-| GET | `/stream/nodes` | 节点状态推送（SSE） | WORKBENCH | 计划 |
+| POST | `/projects/{projectId}/nodes/registration-tokens` | 生成注册令牌（24 小时有效、单次使用） | TASK | 已实现（T1-08） |
+| GET | `/projects/{projectId}/nodes` | 节点列表（模式、版本、在线状态、最后心跳） | WORKBENCH | 已实现（T1-08） |
+| DELETE | `/projects/{projectId}/nodes/{nodeId}` | 注销节点并断开长连接 | TASK | 已实现（T1-08） |
+| GET | `/projects/{projectId}/nodes/registration-info` | 节点接入信息（控制台对外的 gRPC 地址） | WORKBENCH | 已实现（T1-12） |
+| POST | `/nodes/register` | 节点注册：令牌 + CSR 换 mTLS 证书 | 免认证（令牌鉴权） | 已实现（T1-08） |
+| GET | `/stream/nodes?projectId={projectId}` | 节点状态推送（SSE） | WORKBENCH | 已实现（T1-12） |
+
+节点按项目注册（用户决定：`node` 表增加 `project_id`），因此接口挂在项目路径下按项目角色校验。
+权限码从迭代 0 文档的 `VIEW` 调整为 `TASK`（仅交付工程师）：注册令牌等于授予一台服务器接入控制台的权限，
+PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
+
+生成注册令牌请求体 `{ "mode": "collect" | "migrate" }`，返回 `{ token, mode, expiresAt }`；明文令牌只返回一次，仓储只保存 SHA-256 摘要。
+
+节点注册请求体 `{ "token", "name", "csrPem" }`（`csrPem` 为节点生成的 PKCS#10 CSR，私钥不离开节点），返回 `{ nodeId, mode, certificatePem, caCertificatePem, expiresAt }`。令牌无效、已使用或已过期统一返回 `40001`。证书由内置 CA 签发，CN 为节点标识，有效期 1 年；节点在到期前 30 天通过已建立的 mTLS 流提交 `CertRenewRequest` 续签。
+
+节点列表项为 `{ id, projectId, mode, name, version, online, lastSeen, registeredAt, certExpiresAt, lastSeq, revoked }`；`online` 由 `lastSeen` 派生（90 秒未收到上行消息即离线），不单独持久化。
+
+节点接入信息返回 `{ grpcAddress }`：`grpcAddress` 取自 `cma.node-gateway.public-grpc-address`（节点可达的 `host:port`），未配置时为 `null`，前端提示工程师手工填写。
+
+节点状态推送是 `text/event-stream` 长连接：订阅时立即下发一次快照（节点列表 JSON，与 `GET /projects/{projectId}/nodes` 同构），之后每 2 秒比对一次、有变化才下发，保证节点上线后 5 秒内列表刷新；无变化时每 15 秒发一个注释帧（`: ping`）保活。单条连接最长 5 分钟，到期由客户端自动重连；单个项目的并发订阅上限默认 20，超出返回 `40901`。
+
+- 项目标识走查询参数（`EventSource` 无法自定义请求头），鉴权仍用 `Authorization: Bearer`。
+- **客户端的 `Accept` 须同时包含 `application/json`**：映射不声明 `produces`（响应类型由 `SseEmitter` 设为 `text/event-stream`），业务错误（`40301`、`40401` 等）按 JSON 返回；只声明 `text/event-stream` 时错误响应会因内容协商失败而变成 406。
 
 ## 审计
 
-计划任务：T1-06
+计划任务：无（审计已完成）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| GET | `/projects/{projectId}/audit-logs` | 审计日志查询 | WORKBENCH | 计划 |
-| GET | `/projects/{projectId}/audit-logs/export` | 导出 CSV | WORKBENCH | 计划 |
+| GET | `/projects/{projectId}/audit-logs` | 审计日志查询（按项目、按时间倒序分页） | WORKBENCH | 已实现（T1-06） |
+| GET | `/projects/{projectId}/audit-logs/export` | 导出 CSV | WORKBENCH | 已实现（T1-06） |
+
+查询参数：`action`（动作过滤）、`from` / `to`（ISO-8601 UTC 时间，`to` 为不含的上界）、`page` / `size` / `sort`（通用分页）。返回 `{ items, total, page, size }`，条目为 `{ id, projectId, actor, action, target, detail, createdAt }`，`detail` 为 JSON 对象（可能为 null）。
+
+导出返回 `text/csv`（UTF-8 带 BOM）附件 `audit-logs.csv`，表头为「时间,操作人,动作,对象,详情」；导出动作本身写入一条 `EXPORT` 审计。归档项目仍可查询与导出。
+
+已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`；凭据使用、采集命令、人工调整、定版、模型调用在对应任务落地时接入（`CREDENTIAL_USE`、`COLLECT_COMMAND`、`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
 
 ## 采集任务
 

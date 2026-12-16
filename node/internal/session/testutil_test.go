@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 
+	"cma/node/internal/config"
 	nodev1 "cma/node/internal/pb/nodev1"
 )
 
@@ -43,6 +44,8 @@ type testPKI struct {
 	clientKeyFile  string
 	serverCert     tls.Certificate
 	caPool         *x509.CertPool
+	caCert         *x509.Certificate
+	caKey          *ecdsa.PrivateKey
 }
 
 func newTestPKI(t *testing.T) *testPKI {
@@ -103,6 +106,8 @@ func newTestPKI(t *testing.T) *testPKI {
 		clientKeyFile:  clientKeyFile,
 		serverCert:     serverCert,
 		caPool:         pool,
+		caCert:         caCert,
+		caKey:          caKey,
 	}
 }
 
@@ -135,25 +140,67 @@ func writePEM(t *testing.T, path, blockType string, der []byte) {
 	}
 }
 
-// testNodeService 模拟控制台 NodeService：握手、心跳应答，并可按次数强制断开连接用于验证重连。
+// copyFile 复制证书或私钥到独立路径，便于断言续签前后的文件内容。
+func copyFile(t *testing.T, src, dst string) {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// configWithFiles 构造指向指定证书文件的节点配置。
+func configWithFiles(pki *testPKI, addr, certFile, keyFile, caFile string) *config.Config {
+	return &config.Config{
+		NodeID:      "node-1",
+		ConsoleAddr: addr,
+		CertFile:    certFile,
+		KeyFile:     keyFile,
+		CAFile:      caFile,
+	}
+}
+
+// testNodeService 模拟控制台 NodeService：握手、心跳、序号确认与证书续签，
+// 并可按次数强制断开连接用于验证重连。语义与 cma-node-gateway 的 NodeConnectService 对齐：
+// 心跳不带序号故不回复 Ack，只有 seq > 0 的业务上报才回复 Ack。
 type testNodeService struct {
 	nodev1.UnimplementedNodeServiceServer
 	protocol         string
 	heartbeatSeconds int32
 	dropAfterWelcome int64
+	// pki 非空时为证书续签请求签发新证书；为空则忽略续签请求。
+	pki *testPKI
+	// renewCN 续签证书的 CN；为空时沿用握手上报的 node_id。
+	renewCN string
+	// renewFail 为真时对续签请求返回错误，用于验证节点保持连接并重试。
+	renewFail bool
 
-	connects atomic.Int64
-	hellos   atomic.Int64
-	acks     atomic.Int64
+	connects  atomic.Int64
+	hellos    atomic.Int64
+	acks      atomic.Int64
+	heartbeat atomic.Int64
+	renewReqs atomic.Int64
+	uploads   atomic.Int64
 
 	mu        sync.Mutex
 	lastHello *nodev1.Hello
+	maxSeq    uint64
 }
 
 func (s *testNodeService) hello() *nodev1.Hello {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lastHello
+}
+
+// lastSeq 返回收到的最大业务上报序号。
+func (s *testNodeService) lastSeq() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.maxSeq
 }
 
 func (s *testNodeService) Connect(stream nodev1.NodeService_ConnectServer) error {
@@ -194,6 +241,29 @@ func (s *testNodeService) Connect(stream nodev1.NodeService_ConnectServer) error
 			return err
 		}
 		if msg.GetHeartbeat() != nil {
+			s.heartbeat.Add(1)
+		}
+		if renew := msg.GetCertRenewRequest(); renew != nil {
+			s.renewReqs.Add(1)
+			if s.renewFail {
+				return status.Error(codes.Internal, "certificate signing failed")
+			}
+			resp, err := s.signRenewal(renew.GetCsrPem())
+			if err != nil {
+				return err
+			}
+			if err := stream.Send(resp); err != nil {
+				return err
+			}
+		}
+		// 与控制台一致：只有 seq > 0 的消息才回复 Ack，心跳与续签请求不带序号。
+		if msg.GetSeq() > 0 {
+			s.uploads.Add(1)
+			s.mu.Lock()
+			if msg.GetSeq() > s.maxSeq {
+				s.maxSeq = msg.GetSeq()
+			}
+			s.mu.Unlock()
 			if err := stream.Send(&nodev1.ConsoleMessage{Body: &nodev1.ConsoleMessage_Ack{
 				Ack: &nodev1.Ack{Seq: msg.GetSeq()},
 			}}); err != nil {
@@ -202,6 +272,50 @@ func (s *testNodeService) Connect(stream nodev1.NodeService_ConnectServer) error
 			s.acks.Add(1)
 		}
 	}
+}
+
+// signRenewal 按测试 CA 签发续签证书，CN 取握手上报的节点标识。
+func (s *testNodeService) signRenewal(csrPEM string) (*nodev1.ConsoleMessage, error) {
+	if s.pki == nil {
+		return nil, status.Error(codes.Unimplemented, "certificate renewal not supported")
+	}
+	block, _ := pem.Decode([]byte(csrPEM))
+	if block == nil || block.Type != "CERTIFICATE REQUEST" {
+		return nil, status.Error(codes.InvalidArgument, "malformed csr")
+	}
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "malformed csr")
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "csr signature invalid")
+	}
+	cn := s.renewCN
+	if cn == "" {
+		cn = s.hello().GetNodeId()
+	}
+	notAfter := time.Now().Add(365 * 24 * time.Hour)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: cn},
+		NotBefore:    time.Now().Add(-5 * time.Minute),
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, s.pki.caCert, csr.PublicKey, s.pki.caKey)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "sign certificate: "+err.Error())
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.pki.caCert.Raw})
+	return &nodev1.ConsoleMessage{Body: &nodev1.ConsoleMessage_CertRenewResponse{
+		CertRenewResponse: &nodev1.CertRenewResponse{
+			CertificatePem:   string(certPEM),
+			CaCertificatePem: string(caPEM),
+			ExpiresAt:        notAfter.Unix(),
+		},
+	}}, nil
 }
 
 // startGRPCServer 启动要求客户端证书的 mTLS gRPC 服务，返回监听地址。

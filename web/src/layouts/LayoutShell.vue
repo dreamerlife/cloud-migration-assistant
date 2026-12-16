@@ -59,6 +59,7 @@
                 </el-breadcrumb-item>
               </el-breadcrumb>
             </template>
+            <slot name="header-extra" />
           </div>
 
           <div class="header-right">
@@ -69,11 +70,12 @@
             <el-badge is-dot :hidden="!hasNotice"><el-button text class="icon-btn"><el-icon><Bell /></el-icon></el-button></el-badge>
             <el-button text class="icon-btn" @click="$emit('settings')"><el-icon><Setting /></el-icon></el-button>
             <el-dropdown>
-              <el-avatar :size="32" :src="avatar" class="ml-2 cursor-pointer" />
+              <el-avatar :size="32" :src="avatar" class="ml-2 cursor-pointer">{{ userInitial }}</el-avatar>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item @click="router.push('/user/profile')">个人中心</el-dropdown-item>
-                  <el-dropdown-item divided @click="$emit('logout')">退出登录</el-dropdown-item>
+                  <slot name="user-menu">
+                    <el-dropdown-item @click="$emit('logout')">退出登录</el-dropdown-item>
+                  </slot>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -117,27 +119,59 @@
 
 <script setup lang="ts">
   // 布局来自 QDS-FE templates/layout/LayoutShellTemplate.vue
-  import { defineComponent, h, nextTick, ref, watch, type PropType, type VNode } from 'vue'
+  import { defineComponent, h, nextTick, ref, watch, computed, type PropType, type VNode } from 'vue'
   import { useRoute, useRouter, type RouteRecordRaw } from 'vue-router'
   import { useWindowSize, useFullscreen } from '@vueuse/core'
   import { ElMenuItem, ElSubMenu } from 'element-plus/es/components/menu/index'
   import { ElIcon } from 'element-plus/es/components/icon/index'
-  import { Fold, Refresh, Search, FullScreen, Bell, Setting, Close } from '@element-plus/icons-vue'
+  import {
+    Fold,
+    Refresh,
+    Search,
+    FullScreen,
+    Bell,
+    Setting,
+    Close,
+    Odometer,
+    Aim,
+    Monitor,
+    Document,
+    DataAnalysis,
+    FolderOpened,
+    Menu,
+    QuestionFilled
+  } from '@element-plus/icons-vue'
 
-  withDefaults(
+  // 菜单图标按 meta.icon 名称取组件，避免引入整个图标库
+  const MENU_ICONS: Record<string, unknown> = {
+    Odometer,
+    Aim,
+    Monitor,
+    Document,
+    DataAnalysis,
+    FolderOpened,
+    Setting,
+    Menu,
+    QuestionFilled
+  }
+
+  const props = withDefaults(
     defineProps<{
       menuList?: RouteRecordRaw[]
       menuType?: 'left' | 'top'
       systemName?: string
       logo?: string
       avatar?: string
+      userName?: string
       containerWidth?: '100%' | '1200px'
       showWorkTab?: boolean
       hasNotice?: boolean
     }>(),
-    { menuType: 'left', systemName: '', logo: '/logo.svg', avatar: '', containerWidth: '100%', showWorkTab: true, hasNotice: false }
+    { menuType: 'left', systemName: '', logo: '/logo.svg', avatar: '', userName: '', containerWidth: '100%', showWorkTab: true, hasNotice: false }
   )
   defineEmits<{ (e: 'search'): void; (e: 'settings'): void; (e: 'logout'): void }>()
+
+  const userInitial = computed(() => (props.userName ? props.userName.trim().charAt(0).toUpperCase() : ''))
 
   const route = useRoute()
   const router = useRouter()
@@ -186,12 +220,17 @@
     props: { list: { type: Array as PropType<RouteRecordRaw[]>, default: () => [] }, base: { type: String, default: '' } },
     setup(p) {
       const full = (base: string, path: string) => (path.startsWith('/') ? path : `${base}/${path}`.replace(/\/+/g, '/'))
+      const icon = (name?: string): VNode | null => {
+        const component = name ? MENU_ICONS[name] : undefined
+        if (!component) return null
+        return h(ElIcon, { class: 'menu-icon' }, { default: () => h(component as never) })
+      }
       const render = (items: RouteRecordRaw[], base: string): VNode[] =>
         items
           .filter((m) => !m.meta?.isHide)
           .map((m) => {
             const path = full(base, m.path)
-            const title = () => [m.meta?.icon ? h('i', { class: `menu-icon ${m.meta.icon}` }) : null, h('span', m.meta?.title as string)]
+            const title = () => [icon(m.meta?.icon as string | undefined), h('span', m.meta?.title as string)]
             return m.children?.length
               ? h(ElSubMenu, { index: path, key: path }, { title, default: () => render(m.children!, path) })
               : h(ElMenuItem, { index: path, key: path }, { default: title })

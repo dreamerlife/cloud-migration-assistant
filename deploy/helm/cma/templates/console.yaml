@@ -14,24 +14,57 @@ spec:
           ports: [{ containerPort: 8080 }, { containerPort: 9090 }]
           env:
             - { name: CMA_DEPLOY_MODE, value: saas }
+            # 必须为 prod：默认的 dev 会让 /v3/api-docs 免认证公开全部接口清单
+            - { name: CMA_PROFILE, value: "{{ .Values.profile }}" }
+            - name: CMA_JWT_SECRET
+              valueFrom: { secretKeyRef: { name: "{{ .Values.auth.existingSecret }}", key: jwt-secret } }
             - { name: DB_HOST, value: "{{ .Values.externalPostgres.host }}" }
             - { name: REDIS_HOST, value: "{{ .Values.externalRedis.host }}" }
             - { name: MINIO_ENDPOINT, value: "{{ .Values.objectStorage.endpoint }}" }
             - { name: CMA_AI_PROVIDER, value: "{{ .Values.ai.provider }}" }
             - { name: CMA_AI_BASE_URL, value: "{{ .Values.ai.baseUrl }}" }
             - { name: CMA_AI_MODEL, value: "{{ .Values.ai.model }}" }
+            - { name: CMA_MAIL_ENABLED, value: "{{ .Values.mail.enabled }}" }
+            - { name: CMA_MAIL_FROM, value: "{{ .Values.mail.from }}" }
+            - { name: CMA_MAIL_BASE_URL, value: "{{ .Values.mail.baseUrl }}" }
+            - { name: SPRING_MAIL_HOST, value: "{{ .Values.mail.host }}" }
+            - { name: SPRING_MAIL_PORT, value: "{{ .Values.mail.port }}" }
+            - name: SPRING_MAIL_USERNAME
+              valueFrom: { secretKeyRef: { name: "{{ .Values.mail.existingSecret }}", key: username } }
+            - name: SPRING_MAIL_PASSWORD
+              valueFrom: { secretKeyRef: { name: "{{ .Values.mail.existingSecret }}", key: password } }
             - { name: GRPC_TLS_ENABLED, value: "{{ .Values.nodeGateway.tls.enabled }}" }
             - { name: GRPC_TLS_CERT, value: "/etc/cma/node-tls/tls.crt" }
             - { name: GRPC_TLS_KEY, value: "/etc/cma/node-tls/tls.key" }
             - { name: GRPC_TLS_CA, value: "/etc/cma/node-tls/ca.crt" }
-          {{- if .Values.nodeGateway.tls.enabled }}
+            # 内置节点 CA（T1-08）：多副本必须共用同一份 CA，否则各副本各自生成、握手随机失败
+            - { name: CMA_NODE_CA_DIR, value: "{{ .Values.nodeGateway.ca.directory }}" }
+            - { name: CMA_NODE_CA_AUTO_GENERATE, value: "{{ .Values.nodeGateway.ca.autoGenerate }}" }
+            - { name: CMA_NODE_SWEEP_INTERVAL_MS, value: "{{ .Values.nodeGateway.sweepIntervalMs }}" }
+            - { name: CMA_NODE_PUBLIC_GRPC_ADDR, value: "{{ .Values.nodeGateway.publicGrpcAddress }}" }
+            {{- if .Values.nodeGateway.ca.existingSecret }}
+            - { name: CMA_NODE_CA_CERT, value: "/etc/cma/node-ca/ca.crt" }
+            - { name: CMA_NODE_CA_KEY, value: "/etc/cma/node-ca/ca.key" }
+            {{- end }}
+          {{- if or .Values.nodeGateway.tls.enabled .Values.nodeGateway.ca.existingSecret }}
           volumeMounts:
+            {{- if .Values.nodeGateway.tls.enabled }}
             - { name: node-tls, mountPath: /etc/cma/node-tls, readOnly: true }
+            {{- end }}
+            {{- if .Values.nodeGateway.ca.existingSecret }}
+            - { name: node-ca, mountPath: /etc/cma/node-ca, readOnly: true }
+            {{- end }}
           {{- end }}
           resources: {{- toYaml .Values.console.resources | nindent 12 }}
           readinessProbe: { httpGet: { path: /actuator/health, port: 8080 } }
-      {{- if .Values.nodeGateway.tls.enabled }}
+      {{- if or .Values.nodeGateway.tls.enabled .Values.nodeGateway.ca.existingSecret }}
       volumes:
+        {{- if .Values.nodeGateway.tls.enabled }}
         - name: node-tls
           secret: { secretName: "{{ .Values.nodeGateway.tls.existingSecret }}" }
+        {{- end }}
+        {{- if .Values.nodeGateway.ca.existingSecret }}
+        - name: node-ca
+          secret: { secretName: "{{ .Values.nodeGateway.ca.existingSecret }}" }
+        {{- end }}
       {{- end }}

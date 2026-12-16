@@ -6,6 +6,7 @@ import axios, {
 } from 'axios'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { useSession } from '@/stores/session'
+import type { TokenResponse } from './auth'
 import {
   ApiError,
   CANCELED_ERROR_CODE,
@@ -22,6 +23,10 @@ declare module 'axios' {
     skipErrorMessage?: boolean
     /** 取消同方法、同 URL、同参数的进行中请求，默认 true */
     cancelDuplicate?: boolean
+    /** 40101 时不清理会话、不跳转登录（刷新令牌等内部请求使用） */
+    skipAuthHandling?: boolean
+    /** 已因令牌过期重试过一次，避免刷新失败时循环重试 */
+    retried?: boolean
   }
 }
 
@@ -172,7 +177,7 @@ function toast(error: ApiError, config?: AxiosRequestConfig) {
 
 function handleFailure(error: ApiError, config?: AxiosRequestConfig): ApiError {
   toast(error, config)
-  if (error.code === ErrorCodes.UNAUTHORIZED) {
+  if (error.code === ErrorCodes.UNAUTHORIZED && !config?.skipAuthHandling) {
     try {
       useSession().clear()
     } catch {
@@ -181,6 +186,59 @@ function handleFailure(error: ApiError, config?: AxiosRequestConfig): ApiError {
     unauthorizedHandler()
   }
   return error
+}
+
+function safeSession() {
+  try {
+    return useSession()
+  } catch {
+    return null
+  }
+}
+
+type RefreshRequest = (refreshToken: string) => Promise<TokenResponse>
+
+const defaultRefreshRequest: RefreshRequest = (refreshToken) =>
+  // 响应拦截器已解包 data，类型上按 TokenResponse 断言
+  service.post('/auth/refresh', { refreshToken }, {
+    skipErrorMessage: true,
+    skipAuthHandling: true,
+    cancelDuplicate: false
+  }) as unknown as Promise<TokenResponse>
+
+let refreshRequest: RefreshRequest = defaultRefreshRequest
+
+/** 测试可注入刷新请求；传 null 恢复默认 */
+export function setRefreshRequest(fn: RefreshRequest | null) {
+  refreshRequest = fn ?? defaultRefreshRequest
+}
+
+export function resetRefreshRequest() {
+  refreshRequest = defaultRefreshRequest
+}
+
+let refreshing: Promise<boolean> | null = null
+
+/** 访问令牌过期时用刷新令牌换新令牌；并发请求共用同一次刷新。SSE 等长连接在重连前也调用它 */
+export function refreshAccessToken(): Promise<boolean> {
+  if (!refreshing) {
+    const refreshToken = safeSession()?.refreshToken ?? ''
+    refreshing = (refreshToken ? refreshRequest(refreshToken) : Promise.reject(new Error('缺少刷新令牌')))
+      .then((result) => {
+        if (!result?.accessToken) return false
+        safeSession()?.applyTokens(result)
+        return true
+      })
+      .catch(() => false)
+      .finally(() => {
+        refreshing = null
+      })
+  }
+  return refreshing
+}
+
+function isAuthUrl(url?: string): boolean {
+  return (url ?? '').startsWith('/auth/')
 }
 
 function onResponse(response: AxiosResponse): unknown {
@@ -203,10 +261,20 @@ function onResponse(response: AxiosResponse): unknown {
 
 service.interceptors.response.use(
   onResponse as unknown as (value: AxiosResponse) => AxiosResponse,
-  (error: unknown) => {
+  async (error: unknown) => {
     const config = axios.isAxiosError(error) ? error.config : undefined
     release(config)
     const apiError = toApiError(error)
+    const canRetry =
+      apiError.code === ErrorCodes.UNAUTHORIZED &&
+      !!config &&
+      !config.retried &&
+      !config.skipAuthHandling &&
+      !isAuthUrl(config.url)
+    if (canRetry && (await refreshAccessToken())) {
+      config!.retried = true
+      return service.request(config!)
+    }
     return Promise.reject(handleFailure(apiError, config))
   }
 )

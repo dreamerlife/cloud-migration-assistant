@@ -14,10 +14,12 @@
 ```
 节点 ── Hello(node_id, mode, version, protocols) ──► 控制台
 节点 ◄── Welcome(protocol, heartbeat_seconds) ─── 控制台
-节点 ── Heartbeat 立即发送一次，此后每 heartbeat_seconds（默认 30 秒） ──► 控制台
-节点 ── TaskEvent / HostBatch / MetricBatch / ... (seq) ──► 控制台（90 秒未收到任何上行消息判定离线）
+节点 ── Heartbeat（seq = 0）立即发送一次，此后每 heartbeat_seconds（默认 30 秒） ──► 控制台（90 秒未收到任何上行消息判定离线）
+节点 ── TaskEvent / HostBatch / MetricBatch / ... (seq > 0) ──► 控制台
 节点 ◄── Ack(seq) ── 控制台（按 seq 幂等写入，节点收到 Ack 后从本地队列删除）
 节点 ◄── CollectTask / MigrationTask / TaskControl ── 控制台
+节点 ── CertRenewRequest（seq = 0）──► 控制台
+节点 ◄── CertRenewResponse(certificate_pem, ca_certificate_pem, expires_at) ── 控制台
 ```
 
 握手与流控制（T0-06，ADR-09）：
@@ -25,10 +27,34 @@
 - 首条消息必须是 `Hello`，`node_id` 必填，否则关闭流并返回 `INVALID_ARGUMENT`；同一流上重复发送 `Hello` 同样返回 `INVALID_ARGUMENT`。
 - 控制台按服务端优先级在 `Hello.protocols` 中选择共同支持的协议，返回 `Welcome`；无共同版本返回 `FAILED_PRECONDITION`。当前版本 `cma.node.v1`。
 - `Welcome.heartbeat_seconds` 为心跳间隔；控制台 90 秒未收到心跳或任何上行消息判定节点离线。
-- 节点对所有 `seq > 0` 的上行消息（含带递增序号的心跳）等待 `Ack(seq)`；控制台对重复序号仍回复 Ack，但不会重复推进已确认序号（幂等）。`seq = 0` 的消息（如 `Hello`）不要求确认；节点握手后立即发送一次心跳以确认链路可用。
 - 同一 `node_id` 建立新流时，控制台以 `ABORTED` 关闭旧流并替换会话（单节点单活跃流）。
 - 节点与控制台之间的 gRPC 连接必须使用 mTLS（TLS 1.2+）；无客户端证书的连接被拒绝（`UNAUTHENTICATED` 或 TLS 握手失败）。
 - 节点断线后指数退避重连：初始 1 秒、上限 30 秒，完成一次握手后重置。节点配置 `https_proxy` 时经 HTTP CONNECT 隧道建立 TLS 连接（`http://[user:pass@]host:port`，支持 Basic 认证）。
+
+### 序号语义（T1-09）
+
+序号只用于**需要断连续传的业务上报**（`TaskEvent`、`HostBatch`、`MetricBatch`、`ConnectionBatch`、`AuditBatch`、`MigrationProgress`）：
+
+| 消息 | `seq` | 控制台行为 |
+|---|---|---|
+| `Hello` | 0 | 不入账本、不回复 Ack |
+| `Heartbeat` | 0 | 不入账本、不回复 Ack；仅刷新 `last_seen` 与在线状态 |
+| `CertRenewRequest` | 0 | 不入账本、不回复 Ack；回复 `CertRenewResponse` |
+| 业务上报 | > 0 | 首次入账才分发处理器并回复 `Ack(seq)`；重复序号仍回复 Ack 但跳过业务处理 |
+
+- **序号必须跨连接、跨重启单调递增。** 控制台按 `(node_id, seq)` 记账并保留 14 天；节点重连后若序号归零，后续上报会被判为重复序号而**静默丢弃**（控制台仍回复 Ack，节点无法察觉）。序号由节点本地 SQLite 队列在入队时持久化分配（T1-10），水位独立于队列内容，队列清空或节点重启后仍继续递增。
+- 心跳与续签请求不带序号，因此不占用上报序号空间，也不写入 `node_upload` 账本（否则每节点 14 天约 4 万行）。
+- 链路活性由 gRPC keepalive（HTTP/2 PING，30 秒）保障，不再依赖心跳 Ack。
+
+### 证书续签（T1-08、T1-09）
+
+节点在证书到期前 30 天内，通过已建立的 mTLS 流提交 `CertRenewRequest`（`seq = 0`）；控制台用内置 CA 签发新证书（有效期 1 年）。
+
+- 节点在本地生成**新的**密钥对与 CSR，私钥不离开节点；旧私钥在收到响应并写盘成功后才被替换。
+- 节点收到 `CertRenewResponse` 后依次校验：证书与新私钥配对、证书由响应中的 CA 签发、证书 CN 等于自身节点标识；任一步失败都不改动磁盘上的现有证书，保持连接并在下一周期重试。
+- 写盘成功后节点**立即断开重连**，用新证书重新握手，以便当场验证新证书可用。
+- `ca_certificate_pem` 用于 CA 轮换：节点把它与本地现有 CA 合并去重后写盘，轮换期间同时信任新旧两条链。
+
 
 ## 3. 消息
 
@@ -44,7 +70,8 @@
 | connection_batch | `ConnectionBatch` | 6 | — |
 | audit_batch | `AuditBatch` | 7 | — |
 | migration_progress | `MigrationProgress` | 8 | — |
-| seq | `uint64` | 15 | 断连续传序号，控制台按序号幂等写入；`seq = 0` 不要求确认 |
+| cert_renew_request | `CertRenewRequest` | 9 | 证书续签（T1-08）：提交 CSR，私钥不离开节点；`seq` 必须为 0 |
+| seq | `uint64` | 15 | 断连续传序号，仅业务上报携带且必须 > 0；握手、心跳、续签请求为 0 |
 
 ### ConsoleMessage
 
@@ -55,6 +82,18 @@
 | migration_task | `MigrationTask` | 3 | — |
 | task_control | `TaskControl` | 4 | — |
 | ack | `Ack` | 5 | — |
+| cert_renew_response | `CertRenewResponse` | 6 | 证书续签结果（T1-08） |
+
+### CertRenewRequest / CertRenewResponse
+
+节点在证书到期前 30 天，通过已建立的 mTLS 流提交 CSR；控制台用内置 CA 签发新证书（有效期 1 年）。续签请求不带序号（`seq = 0`），不写入上报账本。
+
+| 消息 | 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|---|
+| CertRenewRequest | csr_pem | `string` | 1 | PKCS#10 CSR（PEM） |
+| CertRenewResponse | certificate_pem | `string` | 1 | 节点证书（PEM） |
+| CertRenewResponse | ca_certificate_pem | `string` | 2 | CA 证书链（PEM），便于节点轮换 CA |
+| CertRenewResponse | expires_at | `int64` | 3 | 证书到期时间（Unix 秒） |
 
 ### Hello
 

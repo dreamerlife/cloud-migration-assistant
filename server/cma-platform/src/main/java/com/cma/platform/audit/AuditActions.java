@@ -1,0 +1,46 @@
+package com.cma.platform.audit;
+
+/**
+ * 审计动作（PRD 第 4 章、D-11）。新增动作时在此登记，查询与导出按动作过滤。
+ * 尚未实现的动作（凭据使用、采集命令、调整、定版、模型调用）在对应任务落地时调用 {@link AuditService}。
+ */
+public final class AuditActions {
+
+    /** 登录成功 */
+    public static final String LOGIN_SUCCESS = "LOGIN_SUCCESS";
+    /** 登录失败（账号存在时记录，不区分密码错误与锁定） */
+    public static final String LOGIN_FAILED = "LOGIN_FAILED";
+    /** 受邀客户接受邀请并设置密码 */
+    public static final String INVITATION_ACCEPTED = "INVITATION_ACCEPTED";
+
+    /** 创建项目 */
+    public static final String PROJECT_CREATE = "PROJECT_CREATE";
+    /** 编辑项目 */
+    public static final String PROJECT_UPDATE = "PROJECT_UPDATE";
+    /** 归档项目 */
+    public static final String PROJECT_ARCHIVE = "PROJECT_ARCHIVE";
+    /** 取消归档 */
+    public static final String PROJECT_UNARCHIVE = "PROJECT_UNARCHIVE";
+
+    /** 邀请成员 */
+    public static final String MEMBER_INVITE = "MEMBER_INVITE";
+    /** 修改成员角色 */
+    public static final String MEMBER_ROLE_CHANGE = "MEMBER_ROLE_CHANGE";
+    /** 移除成员 */
+    public static final String MEMBER_REMOVE = "MEMBER_REMOVE";
+
+    /** 凭据使用（T2-01） */
+    public static final String CREDENTIAL_USE = "CREDENTIAL_USE";
+    /** 采集命令执行（T2-02） */
+    public static final String COLLECT_COMMAND = "COLLECT_COMMAND";
+    /** 人工调整（T4） */
+    public static final String ADJUST = "ADJUST";
+    /** 评估定版（T4） */
+    public static final String FREEZE = "FREEZE";
+    /** 导出（报告、清单、审计日志） */
+    public static final String EXPORT = "EXPORT";
+    /** 模型调用（T6） */
+    public static final String MODEL_CALL = "MODEL_CALL";
+
+    private AuditActions() {}
+}

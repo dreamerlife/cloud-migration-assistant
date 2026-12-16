@@ -4,8 +4,9 @@
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `CMA_PROFILE` | `dev` | Spring 配置环境：`dev` / `test` / `prod`；`prod` 关闭 OpenAPI 描述（`application-prod.yml`） |
+| `CMA_PROFILE` | `dev` | Spring 配置环境：`dev` / `test` / `it` / `prod`。**部署时必须设为 `prod`**：`dev` / `test` / `it` 下 `/v3/api-docs` 免认证公开全部接口清单（`SecurityConfig.OPENAPI_PROFILES`），且 `prod` 关闭 OpenAPI 描述（`application-prod.yml`）。compose 与 Helm 已默认 `prod`；未设置时默认 `dev`，等于把接口清单公开暴露 |
 | `CMA_DEPLOY_MODE` | `saas` | 部署形态：`saas` / `private` |
+| `CMA_JWT_SECRET` | （无） | 访问令牌 HS256 签名密钥，至少 32 字节；**必填**，缺失或过短时控制台启动失败（T1-01） |
 | `DB_HOST` | `localhost` | PostgreSQL 地址 |
 | `DB_PORT` | `5432` | PostgreSQL 端口 |
 | `DB_NAME` | `cma` | 数据库名 |
@@ -23,12 +24,48 @@
 | `CMA_AI_BASE_URL` | （空） | 模型接口地址 |
 | `CMA_AI_API_KEY` | （空） | 模型接口密钥 |
 | `CMA_AI_MODEL` | `deepseek-chat` | 模型名称 |
+| `CMA_MAIL_ENABLED` | `false` | 是否发送真实邮件（邀请、提醒）；为 `false` 时只记录日志，邀请链接随接口返回由项目经理手工转发（T1-05） |
+| `CMA_MAIL_FROM` | （空） | 发件人地址 |
+| `CMA_MAIL_BASE_URL` | （空） | 控制台前端地址，用于拼接邀请链接（如 `https://console.example.com`） |
+| `SPRING_MAIL_HOST` | （空） | SMTP 服务器地址；未设置时不创建邮件发送器 |
+| `SPRING_MAIL_PORT` | `25` | SMTP 端口 |
+| `SPRING_MAIL_USERNAME` | （空） | SMTP 账号 |
+| `SPRING_MAIL_PASSWORD` | （空） | SMTP 密码 |
 | `GRPC_TLS_ENABLED` | `false` | 节点网关 gRPC 服务端 mTLS 开关；生产环境必须设为 `true`，默认关闭仅用于本地开发（T0-06，ADR-09） |
 | `GRPC_TLS_CERT` | （空） | gRPC 服务端证书链（PEM 文件路径，PKCS#8 私钥对应），启用时必填 |
 | `GRPC_TLS_KEY` | （空） | gRPC 服务端私钥（PEM 文件路径），启用时必填 |
 | `GRPC_TLS_CA` | （空） | 签发节点客户端证书的 CA（PEM 文件路径），启用时必填；用于校验节点证书 |
+| `CMA_NODE_SWEEP_INTERVAL_MS` | `30000` | 离线会话清理周期（毫秒）；超过 90 秒未收到上行消息的会话会被关闭（T1-08） |
+| `CMA_NODE_CA_CERT` | （空） | 内置节点 CA 证书（PEM 文件路径）；与 `CMA_NODE_CA_KEY` 同时设置时直接加载（T1-08） |
+| `CMA_NODE_CA_KEY` | （空） | 内置节点 CA 私钥（PEM 文件路径）；**生产环境必须显式配置并备份**，丢失后已签发的节点证书无法续签 |
+| `CMA_NODE_CA_DIR` | `./data/ca` | 未显式配置 CA 时自动生成的存放目录（`ca.crt` / `ca.key`） |
+| `CMA_NODE_CA_AUTO_GENERATE` | `true`（`prod` 环境为 `false`） | 未显式配置 CA 时是否自动生成自签 CA（EC P-256，有效期 10 年）。`application-prod.yml` 已设为 `false`：生产环境缺失 CA 即启动失败，把「备份 CA 私钥」变成部署前置条件；环境变量优先级高于该文件，可显式覆盖 |
 
-固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒。
+### 节点 CA 与信任根（T1-08，架构 7.3）
+
+控制台内置 CA 负责为节点签发客户端证书：节点在 `POST /api/v1/nodes/register` 提交 CSR，**私钥不离开节点**，控制台签发有效期 1 年的证书（CN = 节点标识，扩展密钥用法仅 `clientAuth`，SAN URI `urn:cma:node:{节点标识}`），到期前 30 天在 gRPC 流内用 `CertRenewRequest` / `CertRenewResponse` 续签。
+
+- **节点侧信任根**：节点应使用注册响应中的 `caCertificatePem` 作为 `ca` 配置项（校验服务端证书），不要另外内置 CA 证书。
+- **服务端证书**：建议由同一 CA 签发，使节点只需信任一个根；也可使用客户现有 CA 签发的服务端证书，此时节点仍需信任内置 CA（`caCertificatePem`）与该服务端 CA 两条链。
+- **多副本部署必须显式配置 CA**：自动生成的 CA 落在容器本地目录，各副本各生成一份，会导致 A 副本签发的节点证书在 B 副本上校验失败、节点在负载均衡后随机握手失败。Helm 与多副本 compose 必须把同一份 CA 证书与私钥挂载到全部副本（`CMA_NODE_CA_CERT` / `CMA_NODE_CA_KEY`）。
+- **生产环境禁用自动生成**：`prod` 环境下 `auto-generate` 默认 `false`，未配置 CA 时控制台启动失败。自动生成的 CA 私钥只落在容器数据卷里，一旦卷丢失，**已注册节点无法续签，只能逐台注销后重新注册**（每台都要交付工程师生成新令牌）。私有化安装脚本 `deploy/offline/install.sh` 首次安装时用 openssl 生成 CA 并提示备份；compose 把 CA 放在 `./data/console/ca`（容器内 `/var/lib/cma/ca`），升级镜像后必须保留。
+- **CA 私钥必须纳入备份范围**，与数据库、对象存储同等级别。
+- 离线安装生成 CA 的命令（脚本内已封装，可手工执行）：
+
+```bash
+CA_DIR=data/console/ca
+mkdir -p "$CA_DIR"
+openssl ecparam -name prime256v1 -genkey -noout -out "$CA_DIR/ca.key"
+openssl req -new -x509 -key "$CA_DIR/ca.key" -out "$CA_DIR/ca.crt" -days 3650 \
+  -subj "/CN=CMA Node CA/O=Cloud Migration Assistant" \
+  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
+chmod 600 "$CA_DIR/ca.key"
+```
+
+固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒、节点注册令牌有效期 24 小时且单次使用、证书续签窗口 30 天、上报序号账本保留 14 天（每日 03:20 清理）。
+
+认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。
 
 ## 节点配置（`/etc/cma/node.yaml`）
 
@@ -36,14 +73,94 @@
 
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
-| `node_id` | （空，必填） | 节点标识，握手 `Hello` 中上报；由注册流程分配（T1-08） |
+| `node_id` | （空，必填） | 节点标识，握手 `Hello` 中上报；由注册流程分配，必须与客户端证书 CN 一致，否则握手返回 `40301`（T1-08） |
 | `console` | （空，必填） | 控制台地址 `host:443`；经负载均衡对外 443 |
-| `cert` / `key` / `ca` | （空，必填） | 节点客户端证书、私钥与 CA（PEM 文件路径）；证书由控制台签发（T1-08） |
+| `cert` / `key` / `ca` | （空，必填） | 节点客户端证书、私钥与 CA（PEM 文件路径）；证书由控制台内置 CA 签发，`ca` 建议直接使用注册响应中的 `caCertificatePem`（T1-08） |
 | `https_proxy` | （空） | 出网 HTTP CONNECT 代理 `http://[user:pass@]host:port`；设置后经 CONNECT 隧道建立 mTLS，支持 Basic 认证。未配置该项时回退读取环境变量 `HTTPS_PROXY` / `https_proxy`（配置项优先） |
 | `data_dir` | `/var/lib/cma` | 本地数据目录（SQLite 缓存、凭据保险箱） |
 | `agent_listen` | `:8443` | Agent 接入监听地址 |
 
-节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。
+节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。节点 gRPC keepalive 固定为 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`（ADR-09 第 5 节），用于发现半开连接；控制台侧对应放行配置见下文「节点网关 keepalive」。
+
+### 本地上报队列（T1-10）
+
+节点在 `data_dir` 下维护 SQLite 数据库 `upload.db`（WAL 模式、单连接），缓存断连期间的业务上报：
+
+| 项 | 取值 | 说明 |
+|---|---|---|
+| 保留时长 | 7 天 | 按**入队时间**判断，超过即丢弃并写日志、累加 `dropped_total`；与是否已发送无关 |
+| 序号分配 | 入队时分配并持久化 | 序号水位存在 `queue_meta.last_seq`，队列清空或节点重启后仍继续递增，保证跨连接、跨重启单调 |
+| 续传窗口 | 32 条 | 每次握手成功后按序号升序发送，收到控制台 `Ack` 后按前缀删除 |
+| 确认等待 | 30 秒 | 超时后重新读取队列重发；控制台按 `(node_id, seq)` 幂等入账，重发不产生重复数据 |
+| 丢弃记录 | 启动日志 + `queue_meta.dropped_total` | 丢弃时记录条数与序号区间 |
+
+- 握手、心跳与证书续签不入队列；被拒绝的消息不消耗序号。
+- 队列参数固定，无需配置；磁盘占用随断连时长与上报量增长，**当前没有条数或字节上限**，长时间断网需关注 `data_dir` 所在分区容量。
+- 排查可用 `sqlite3 /var/lib/cma/upload.db 'select count(*), min(seq), max(seq) from upload_queue'`。
+
+### 节点注册命令（T1-09）
+
+```bash
+cma-node register \
+  --token <注册令牌> \
+  --console console.example.com:443 \
+  --name web-01 \
+  --config /etc/cma/node.yaml \
+  --data-dir /var/lib/cma
+```
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `--token` | （必填） | 控制台「采集节点」页生成的注册令牌（24 小时有效、单次使用） |
+| `--console` | （必填） | 控制台地址，接受 `host`、`host:port` 或 `https://host[:port]` |
+| `--grpc-addr` | 由 `--console` 推导 | 写入配置的 gRPC 握手地址 `host:port`；REST 与 gRPC 端口不同的部署须显式指定 |
+| `--name` | （必填） | 节点名称，最长 64 字符 |
+| `--config` | `/etc/cma/node.yaml` | 节点配置文件路径 |
+| `--data-dir` | `/var/lib/cma` | 证书与数据目录，产出 `node.crt` / `node.key` / `ca.crt` |
+| `--proxy` | （空） | 出网 HTTP CONNECT 代理；留空回退读取 `HTTPS_PROXY` / `https_proxy` |
+| `--bootstrap-ca` | （空） | 校验控制台服务端证书的 CA（PEM）；留空使用系统根证书 |
+| `--insecure` | `false` | 跳过控制台服务端证书校验，**仅限自签证书的私有化部署** |
+| `--timeout` | `30s` | 注册请求超时 |
+
+注册流程：节点在本地生成 EC P-256 密钥对与 CSR → 用令牌调用 `POST /api/v1/nodes/register` → 控制台返回节点标识、客户端证书与 CA 证书 → 节点把三者与 `node.yaml` 写入本地。**私钥始终不离开节点**，文件权限 600。
+
+- 令牌经明文 HTTP 提交时会输出告警；生产环境应通过 HTTPS 访问控制台。
+- 令牌无效、已使用或已过期统一返回 `40001`，控制台不区分具体原因。
+- 注册成功后请立即备份 `--data-dir`，并启动节点：`cma-node --mode collect --config /etc/cma/node.yaml`。
+
+### 证书续签（T1-09）
+
+证书有效期 1 年，节点在到期前 30 天内自动在已建立的 mTLS 流内提交 `CertRenewRequest` 续签，无需重新注册，也无需人工干预。
+
+- 节点生成**新的**密钥对与 CSR，收到 `CertRenewResponse` 后依次校验：证书与新私钥配对、证书由响应中的 CA 签发、证书 CN 等于自身节点标识；任一步失败都不改动磁盘上的现有证书，保持连接并在下一小时重试。
+- 写盘成功后节点**立即断开重连**，用新证书重新握手（退避重置为 1 秒，约 1~2 秒恢复），以便当场验证新证书可用。
+- 响应中的 `caCertificatePem` 与本地现有 CA 合并去重后写盘，CA 轮换期间同时信任新旧两条链。
+
+## 节点接入与状态推送（T1-12）
+
+控制台「采集任务 → 采集节点」页据此生成可直接在客户服务器执行的注册命令，并把节点状态实时推给浏览器。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `CMA_NODE_PUBLIC_GRPC_ADDR` | （空） | 节点接入的 gRPC 地址 `host:port`，写入注册命令的 `--grpc-addr`；**必须是客户服务器可达的地址**（nginx 只反代 `/api`，gRPC 需单独暴露或由负载均衡转发）。留空时页面提示工程师手工填写 |
+| `CMA_NODE_STREAM_INTERVAL_MS` | `2000` | 节点状态推送的比对周期，须小于 5 秒（完成标准：节点上线后 5 秒内列表刷新） |
+| `CMA_NODE_STREAM_MAX_SUBSCRIBERS` | `20` | 单个项目的 SSE 并发订阅上限，超出返回 `40901` |
+
+推送内容与 `GET /api/v1/projects/{projectId}/nodes` 同构；单条连接最长 5 分钟，到期由前端自动重连。
+
+## 节点网关 keepalive（T1-09）
+
+节点每 30 秒发送 HTTP/2 PING。net.devh 默认 `permit-keep-alive-time` 为 5 分钟，节点的 PING 会被判为 `too_many_pings` 并被 GOAWAY 断开，因此控制台必须显式放行：
+
+```yaml
+grpc:
+  server:
+    enable-keep-alive: true
+    keep-alive-time: 30s
+    keep-alive-timeout: 10s
+    permit-keep-alive-time: 10s       # 必须小于节点的 PING 间隔（30s）
+    permit-keep-alive-without-calls: true
+```
 
 ## 云 API 采集环境变量（T0-10，ADR-13）
 

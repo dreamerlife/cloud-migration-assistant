@@ -2,20 +2,36 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
+	"time"
 
+	"cma/node/internal/buffer"
 	"cma/node/internal/config"
+	"cma/node/internal/register"
 	"cma/node/internal/session"
 )
 
 func main() {
-	mode := flag.String("mode", "collect", "collect | migrate")
-	cfgPath := flag.String("config", "/etc/cma/node.yaml", "配置文件")
-	flag.Parse()
+	if len(os.Args) > 1 && os.Args[1] == "register" {
+		os.Exit(runRegister(os.Args[2:]))
+	}
+	runSession(os.Args[1:])
+}
+
+// runSession 启动与控制台的长连接（默认命令），并把本地上报队列接入会话（T1-10）。
+func runSession(args []string) {
+	fs := flag.NewFlagSet("cma-node", flag.ExitOnError)
+	mode := fs.String("mode", "collect", "collect | migrate")
+	cfgPath := fs.String("config", "/etc/cma/node.yaml", "配置文件")
+	_ = fs.Parse(args)
 
 	if *mode != "collect" && *mode != "migrate" {
 		log.Fatalf("unknown mode: %s", *mode)
@@ -25,11 +41,104 @@ func main() {
 		log.Fatalf("load config: %v", err)
 	}
 
-	s := session.New(cfg, *mode)
+	queue, err := buffer.Open(cfg.DataDir, buffer.Options{Logf: log.Printf})
+	if err != nil {
+		log.Fatalf("open upload queue: %v", err)
+	}
+	defer func() { _ = queue.Close() }()
+	// 启动即丢弃超过保留时长的消息，断连期间过期的数据不等到重连才清理。
+	if _, err := queue.PurgeExpired(); err != nil {
+		log.Printf("upload queue: purge expired: %v", err)
+	}
+	if stats, err := queue.Stats(); err == nil {
+		log.Printf("upload queue: %d pending, last seq %d, %d dropped",
+			stats.Pending, stats.LastSeq, stats.DroppedTotal)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// 同一时刻只允许一个续传协程：重连后旧协程会在下一次发送失败时退出。
+	var drainMu sync.Mutex
+	var s *session.Session
+	s = session.NewWithOptions(cfg, *mode, session.Options{
+		SeqSource: queue,
+		OnReady: func(protocol string) {
+			log.Printf("session: connected to %s (protocol %s)", cfg.ConsoleAddr, protocol)
+			go func() {
+				drainMu.Lock()
+				defer drainMu.Unlock()
+				sent, err := queue.Drain(ctx, s)
+				switch {
+				case errors.Is(err, context.Canceled):
+				case err != nil:
+					log.Printf("upload queue: drain stopped after %d message(s): %v", sent, err)
+				case sent > 0:
+					log.Printf("upload queue: drained %d message(s)", sent)
+				}
+			}()
+		},
+		OnAck: func(seq uint64) {
+			if _, err := queue.Ack(seq); err != nil {
+				log.Printf("upload queue: acknowledge %d: %v", seq, err)
+			}
+		},
+	})
 	go s.Run()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	cancel()
 	s.Close()
+	s.Wait()
+}
+
+// runRegister 用注册令牌换取 mTLS 证书并写入节点配置（T1-09，架构 7.3）。
+// 私钥在节点本地生成，不经过控制台。
+func runRegister(args []string) int {
+	fs := flag.NewFlagSet("cma-node register", flag.ExitOnError)
+	token := fs.String("token", "", "注册令牌（控制台「采集节点」页生成，24 小时有效、单次使用）")
+	console := fs.String("console", "", "控制台地址，如 console.example.com:443")
+	grpcAddr := fs.String("grpc-addr", "", "gRPC 握手地址 host:port；留空时由 --console 推导（REST 与 gRPC 端口不同时须指定）")
+	name := fs.String("name", "", "节点名称（最长 64 字符）")
+	cfgPath := fs.String("config", "/etc/cma/node.yaml", "节点配置文件路径")
+	dataDir := fs.String("data-dir", "/var/lib/cma", "证书与数据目录")
+	proxy := fs.String("proxy", "", "出网 HTTP CONNECT 代理，如 http://user:pass@host:port")
+	bootstrapCA := fs.String("bootstrap-ca", "", "校验控制台服务端证书的 CA（PEM）；留空使用系统根证书")
+	insecure := fs.Bool("insecure", false, "跳过控制台服务端证书校验（仅限自签证书的私有化部署）")
+	timeout := fs.Duration("timeout", register.DefaultTimeout, "注册请求超时")
+	_ = fs.Parse(args)
+
+	if *insecure {
+		log.Print("警告：已跳过控制台服务端证书校验，私有化自签证书场景外的部署不应使用 --insecure")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout+5*time.Second)
+	defer cancel()
+
+	result, err := register.Run(ctx, register.Options{
+		Console:     *console,
+		GRPCAddr:    *grpcAddr,
+		Token:       *token,
+		Name:        *name,
+		ConfigPath:  *cfgPath,
+		DataDir:     *dataDir,
+		Proxy:       *proxy,
+		BootstrapCA: *bootstrapCA,
+		Insecure:    *insecure,
+		Timeout:     *timeout,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "注册失败：%v\n", err)
+		return 1
+	}
+
+	fmt.Printf("注册成功\n")
+	fmt.Printf("  节点标识：%s\n", result.NodeID)
+	fmt.Printf("  节点模式：%s\n", result.Mode)
+	fmt.Printf("  证书到期：%s\n", result.ExpiresAt.Local().Format(time.RFC3339))
+	fmt.Printf("  配置文件：%s\n", result.Config)
+	fmt.Printf("请立即备份 %s 所在的数据目录，并启动节点：\n  cma-node --config %s\n", *dataDir, result.Config)
+	return 0
 }

@@ -3,6 +3,7 @@ package com.cma.nodegateway.app;
 import com.cma.nodegateway.domain.NodeSession;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,6 +51,25 @@ public class NodeSessionRegistry {
 
     public Collection<NodeSession> sessions() {
         return active.values().stream().map(Entry::session).toList();
+    }
+
+    /** 当前登记的全部会话条目（离线清理与注销时使用） */
+    public Collection<Entry> entries() {
+        return List.copyOf(active.values());
+    }
+
+    /** 移除并关闭指定节点的活跃连接；节点不在线时返回 false */
+    public boolean close(String nodeId) {
+        Entry entry = nodeId == null ? null : active.remove(nodeId);
+        if (entry == null) {
+            return false;
+        }
+        try {
+            entry.closer().run();
+        } catch (RuntimeException ignored) {
+            // 连接已断开时关闭失败不影响注销
+        }
+        return true;
     }
 
     public int size() {

@@ -116,7 +116,8 @@ class NodeGatewayPropertiesTest {
     @Test
     void serviceRejectsCallWithoutClientCertificateContext() {
         NodeConnectService service = new NodeConnectService(new NodeSessionRegistry(),
-                ProtocolNegotiator.current(), new NodeGatewayProperties());
+                ProtocolNegotiator.current(), org.mockito.Mockito.mock(
+                        com.cma.nodegateway.app.NodeRegistryService.class), new NodeGatewayProperties());
         AtomicReference<Throwable> error = new AtomicReference<>();
         StreamObserver<com.cma.node.v1.NodeMessage> request = service.connect(
                 new StreamObserver<>() {

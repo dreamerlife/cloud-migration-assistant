@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useSession } from './session'
-import { PERMS, type Perm } from '@/types/role'
+import { PERMS, READ_PERMS, type Perm } from '@/types/role'
+import { makeProject, makeTokens } from '@/test/factories'
 
 describe('session store', () => {
   beforeEach(() => {
@@ -20,17 +21,37 @@ describe('session store', () => {
     expect(useSession().isAuthenticated).toBe(true)
   })
 
+  it('applyTokens 写入访问令牌、刷新令牌与账号', () => {
+    const session = useSession()
+    session.applyTokens(makeTokens())
+    expect(session.token).toBe('access-1')
+    expect(session.refreshToken).toBe('refresh-1')
+    expect(session.email).toBe('pm@example.com')
+    expect(session.name).toBe('项目经理')
+    expect(localStorage.getItem('cma.refreshToken')).toBe('refresh-1')
+
+    setActivePinia(createPinia())
+    expect(useSession().refreshToken).toBe('refresh-1')
+  })
+
   it('clear 清空状态与本地令牌', () => {
     const session = useSession()
-    session.setToken('jwt-abc')
-    session.$patch({ name: '张三', projectId: 'p1', archived: true, hasFrozenVersion: true })
+    session.applyTokens(makeTokens())
+    session.setProjects([makeProject({ id: 'p1', role: 'PM', status: 'archived' })])
+    session.hasFrozenVersion = true
     session.clear()
     expect(session.token).toBe('')
+    expect(session.refreshToken).toBe('')
     expect(session.name).toBe('')
+    expect(session.email).toBe('')
     expect(session.projectId).toBe('')
+    expect(session.projects).toEqual([])
     expect(session.archived).toBe(false)
     expect(session.hasFrozenVersion).toBe(false)
+    expect(session.ready).toBe(true)
     expect(localStorage.getItem('cma.token')).toBeNull()
+    expect(localStorage.getItem('cma.refreshToken')).toBeNull()
+    expect(localStorage.getItem('cma.projectId')).toBeNull()
   })
 
   it('角色权限映射与 PRD 2.1 / 后端 Permission 一致', () => {
@@ -45,9 +66,18 @@ describe('session store', () => {
       WORKBENCH: ['ENGINEER', 'ARCHITECT', 'PM']
     }
     expect(PERMS).toEqual(expected)
+    expect(READ_PERMS).toEqual(['VIEW', 'WORKBENCH'])
   })
 
-  it('can 按角色判断，归档项目仅保留 VIEW', () => {
+  it('未选择项目时没有任何权限', () => {
+    const session = useSession()
+    expect(session.can('VIEW')).toBe(false)
+    expect(session.can('MEMBER')).toBe(false)
+    expect(session.roleCan('VIEW')).toBe(false)
+    expect(session.currentProject).toBeNull()
+  })
+
+  it('can 按角色判断，归档项目仅保留只读权限', () => {
     const session = useSession()
     session.setRole('PM')
     expect(session.can('MEMBER')).toBe(true)
@@ -56,12 +86,62 @@ describe('session store', () => {
 
     session.$patch({ archived: true })
     expect(session.can('VIEW')).toBe(true)
+    expect(session.can('WORKBENCH')).toBe(true)
     expect(session.can('FREEZE')).toBe(false)
+    expect(session.can('MEMBER')).toBe(false)
+    // 取消归档等归档后仍需可用的入口只看角色
+    expect(session.roleCan('MEMBER')).toBe(true)
+  })
 
+  it('客户只能查看已定版结果', () => {
+    const session = useSession()
     session.setRole('CUSTOMER')
-    session.$patch({ archived: false })
-    expect(session.can('VIEW')).toBe(true)
     expect(session.can('SURVEY')).toBe(true)
     expect(session.can('WORKBENCH')).toBe(false)
+    expect(session.can('VIEW')).toBe(false)
+    session.hasFrozenVersion = true
+    expect(session.can('VIEW')).toBe(true)
+  })
+
+  it('setProjects 保留仍可访问的已选项目，否则选第一个', () => {
+    const session = useSession()
+    session.setProjects([makeProject({ id: 'p1', role: 'PM' }), makeProject({ id: 'p2', role: 'ENGINEER' })])
+    expect(session.projectId).toBe('p1')
+    expect(session.role).toBe('PM')
+    expect(localStorage.getItem('cma.projectId')).toBe('p1')
+
+    session.setProjects([makeProject({ id: 'p2', role: 'ENGINEER' })])
+    expect(session.projectId).toBe('p2')
+    expect(session.role).toBe('ENGINEER')
+
+    session.setProjects([])
+    expect(session.projectId).toBe('')
+    expect(session.role).toBe('')
+    expect(localStorage.getItem('cma.projectId')).toBeNull()
+  })
+
+  it('selectProject 只接受列表中的项目', () => {
+    const session = useSession()
+    session.setProjects([makeProject({ id: 'p1', role: 'PM' })])
+    expect(session.selectProject('unknown')).toBe(false)
+    expect(session.projectId).toBe('p1')
+    expect(session.selectProject('p1')).toBe(true)
+    expect(session.projectName).toBe('测试项目')
+  })
+
+  it('syncProject 同步列表与当前项目的归档状态', () => {
+    const session = useSession()
+    session.setProjects([makeProject({ id: 'p1', role: 'PM' })])
+    expect(session.archived).toBe(false)
+
+    session.syncProject(makeProject({ id: 'p1', role: 'PM', status: 'archived', archivedAt: '2026-12-16T00:00:00Z' }))
+    expect(session.archived).toBe(true)
+    expect(session.projects[0].status).toBe('archived')
+
+    // 非当前项目只更新列表
+    session.syncProject(makeProject({ id: 'p2', role: 'ENGINEER' }))
+    expect(session.projects).toHaveLength(2)
+    expect(session.projectId).toBe('p1')
+    expect(session.role).toBe('PM')
   })
 })

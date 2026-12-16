@@ -6,10 +6,10 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V1 |
+| 当前版本 | V6 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
-| 多租户 | 业务表带 `tenant_id`，启用行级安全，策略 `tenant_id = current_setting('app.tenant_id')::uuid`（架构 5.4） |
+| 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
 
 ## 1. 表清单
 
@@ -20,6 +20,9 @@
 | [`project`](#project) | 项目（PJ-01、PJ-02、PJ-06） | — |
 | [`member`](#member) | 项目成员与角色（PJ-03） | — |
 | [`node`](#node) | 采集节点与迁移执行节点 | — |
+| [`node_registration_token`](#node_registration_token) | 节点注册令牌（24 小时、单次） | — |
+| [`node_directory`](#node_directory) | 节点目录（握手前按 node_id 解析租户；不启用行级安全） | — |
+| [`node_upload`](#node_upload) | 上报序号账本（按序号幂等） | — |
 | [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
@@ -60,10 +63,11 @@
 | tenant_id | `uuid` | not null references tenant(id) | — |
 | email | `varchar(255)` | not null | — |
 | name | `varchar(64)` | not null | — |
-| password_hash | `varchar(100)` | — | — |
-| locked_until | `timestamptz` | — | — |
+| password_hash | `varchar(100)` | — | BCrypt；为空表示受邀客户尚未设置密码 |
+| locked_until | `timestamptz` | — | 锁定到期时间；到期自动解锁 |
+| failed_attempts | `int` | not null default 0 | 连续登录失败次数，达到 5 次锁定 15 分钟（V2，T1-01） |
 | created_at | `timestamptz` | not null default now() | — |
-| （约束） | `unique (tenant_id, email)` | — | — |
+| （约束） | `unique (tenant_id, email)` | — | 邮箱在租户内唯一，跨租户可重名；登录时命中多个租户须指定 `tenantId` |
 
 ### project
 
@@ -75,11 +79,11 @@
 | tenant_id | `uuid` | not null references tenant(id) | — |
 | name | `varchar(128)` | not null | — |
 | customer | `varchar(128)` | not null | — |
-| clouds | `varchar(16)[]` | not null | — |
+| clouds | `varchar(16)[]` | not null | 目标云编码：`aliyun` / `huawei` / `tencent` / `ctyun`，至少一个（T1-04） |
 | start_date | `date` | not null | — |
-| end_date | `date` | not null | — |
-| status | `varchar(16)` | not null default 'active' | active / archived |
-| retention_days | `int` | not null default 180 | — |
+| end_date | `date` | not null | 不早于 `start_date`（T1-04） |
+| status | `varchar(16)` | not null default 'active' | active / archived；归档后写接口返回 `40302`（T1-04） |
+| retention_days | `int` | not null default 180 | 归档后保留天数；可调整范围（30–730）属 PJ-06（P1，二期） |
 | archived_at | `timestamptz` | — | — |
 | created_at | `timestamptz` | not null default now() | — |
 | updated_at | `timestamptz` | not null default now() | — |
@@ -96,6 +100,25 @@
 | role | `varchar(16)` | not null | ENGINEER / ARCHITECT / PM / CUSTOMER |
 | （约束） | `primary key (project_id, user_id)` | — | — |
 
+### invitation
+
+成员邀请（PJ-03，T1-05）：客户方成员通过邮箱邀请，首次登录时设置密码
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null references tenant(id) | — |
+| project_id | `uuid` | not null references project(id) | — |
+| user_id | `uuid` | not null references app_user(id) | 被邀请人；邀请时已加入 `member` |
+| token_hash | `varchar(64)` | not null unique | 邀请令牌的 SHA-256 摘要，库中不存明文 |
+| role | `varchar(16)` | not null | 邀请时指定的角色 |
+| expires_at | `timestamptz` | not null | 有效期 7 天 |
+| accepted_at | `timestamptz` | — | 接受时间；令牌一次性有效 |
+| created_by | `uuid` | not null | 邀请人 |
+| created_at | `timestamptz` | not null default now() | — |
+
+不启用行级安全：接受邀请发生在登录之前，此时还没有租户上下文（与 `app_user` 同理），租户条件由仓储显式追加；令牌摘要在全库唯一且不可猜测。
+
 ### node
 
 采集节点与迁移执行节点
@@ -106,9 +129,60 @@
 | tenant_id | `uuid` | not null | — |
 | mode | `varchar(16)` | not null | collect / migrate |
 | name | `varchar(64)` | not null | — |
-| version | `varchar(32)` | — | — |
-| cert_expires_at | `timestamptz` | — | — |
-| last_seen | `timestamptz` | — | — |
+| version | `varchar(32)` | — | 握手时由节点上报 |
+| project_id | `uuid` | references project(id) | V5 新增；节点按项目注册，接口按项目角色校验（用户决定） |
+| cert_serial | `varchar(64)` | — | V5 新增；当前节点证书序列号 |
+| cert_expires_at | `timestamptz` | — | 节点证书到期时间（1 年，到期前 30 天续签） |
+| registered_at | `timestamptz` | — | V5 新增 |
+| last_seen | `timestamptz` | — | 最后一次上行消息时间；在线状态由它派生（90 秒未收到即离线） |
+| last_seq | `bigint` | not null default 0 | V5 新增；已处理的最大上报序号 |
+| revoked_at | `timestamptz` | — | V5 新增；注销时间 |
+
+索引：`node_project_idx (tenant_id, project_id, last_seen desc)`（V5）。
+
+### node_directory
+
+节点目录（任务 #14）：握手发生在租户上下文建立之前，而 `node` 表启用并强制行级安全，
+因此用这张不启用行级安全的映射表把 `node_id` 解析为 `tenant_id`，再建立上下文鉴权。
+只包含节点与租户标识，不含业务数据；注册时写入，V6 回填已有节点。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| node_id | `uuid` | primary key | 节点标识（与 `node.id` 相同） |
+| tenant_id | `uuid` | not null | 节点所属租户 |
+| created_at | `timestamptz` | not null default now() | — |
+
+索引：`node_directory_tenant_idx (tenant_id)`（V6）。
+
+### node_registration_token
+
+节点注册令牌（T1-08，架构 7.3）：24 小时有效、单次使用，只保存令牌摘要。
+不启用行级安全（注册请求尚无租户上下文），与 `invitation` 同理。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | 节点归属项目 |
+| token_hash | `varchar(64)` | not null unique | 令牌 SHA-256 摘要 |
+| mode | `varchar(16)` | not null | collect / migrate |
+| expires_at | `timestamptz` | not null | 生成时间 + 24 小时 |
+| used_at | `timestamptz` | — | 使用后写入，保证单次有效 |
+| created_by | `uuid` | not null | — |
+| created_at | `timestamptz` | not null default now() | — |
+
+### node_upload
+
+上报序号账本（T1-08，架构 9 断连续传）：同一节点同一序号只入账一次。
+启用并强制行级安全；每日清理早于 14 天的记录（节点本地队列保留 7 天），清理任务按 `node_directory` 中的租户逐个建立上下文。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| node_id | `uuid` | not null references node(id) | 与 seq 组成主键 |
+| tenant_id | `uuid` | not null | — |
+| seq | `bigint` | not null | 上报序号 |
+| kind | `varchar(32)` | not null | 消息类型（`NodeMessage.BodyCase` 名） |
+| received_at | `timestamptz` | not null default now() | — |
 
 ### application
 
@@ -138,7 +212,7 @@
 | method | `varchar(16)` | not null | — |
 | targets | `jsonb` | not null | — |
 | options | `jsonb` | not null default '{}' | — |
-| status | `varchar(16)` | not null | — |
+| status | `varchar(16)` | not null | 词表由 T2-07 定稿；T1-04 归档项目时把未结束的 `pending` / `running` 任务置为 `stopped`，已结束的任务不改动 |
 | percent | `int` | not null default 0 | — |
 | created_by | `uuid` | not null | — |
 | created_at | `timestamptz` | not null default now() | — |
@@ -367,19 +441,50 @@
 |---|---|---|---|
 | id | `uuid` | not null | — |
 | tenant_id | `uuid` | not null | — |
-| actor | `varchar(128)` | not null | — |
-| action | `varchar(64)` | not null | — |
-| target | `varchar(255)` | — | — |
-| detail | `jsonb` | — | — |
+| project_id | `uuid` | — | V4 新增；登录等与项目无关的操作为空，按项目查询与导出以此过滤 |
+| actor | `varchar(128)` | not null | 操作人用户标识 |
+| action | `varchar(64)` | not null | 动作，取值见 `AuditActions` |
+| target | `varchar(255)` | — | 操作对象（项目名、邮箱、用户标识等） |
+| detail | `jsonb` | — | 详情，键值随动作而定 |
 | created_at | `timestamptz` | not null default now() | — |
+
+索引：`audit_log_project_idx (tenant_id, project_id, created_at desc)`（V4）。
+
+写入与查询说明（T1-06）：
+
+- 不启用行级安全、也不在 MyBatis-Plus 租户插件拦截范围内，写入与查询都显式带 `tenant_id`。
+- 分区由 V4 迁移预建当月与下月，之后由 `AuditPartitionMaintainer` 每日 02:10 补建并清理（保留 ≥ 180 天）。
+- 写入失败只记录日志，不影响业务事务。
 
 ## 3. 特殊约束
 
 | 对象 | 说明 |
 |---|---|
 | `assessment_version_immutable` 触发器 | 禁止更新与删除定版快照；仅在会话参数 `cma.purge = on` 时允许（项目到期删除流程） |
-| 行级安全策略 `tenant_isolation` | 作用于全部业务表；`tenant`、`app_user`、`metric_1m`、`audit_log` 以外 |
-| 分区维护 | `metric_1m` 每天预建未来 3 天分区，采集周期结束 30 天后删除；`audit_log` 每月预建下月分区，保留 ≥ 180 天（T3-12、T1-06） |
+| 行级安全策略 `tenant_isolation` | 作用于全部业务表并启用 FORCE；`tenant`、`app_user`、`invitation`、`node_registration_token`、`node_directory`、`metric_1m`、`audit_log` 等原本就不启用 RLS 的表除外 |
+| 分区维护 | `metric_1m` 每天预建未来 3 天分区，采集周期结束 30 天后删除；`audit_log` 由 `AuditPartitionMaintainer` 每日 02:10 预建当月与下月分区，并删除上界早于「今天 − 180 天」的分区（T3-12、T1-06） |
+
+### 3.1 多租户隔离的执行方式（T1-02）
+
+| 层 | 机制 | 说明 |
+|---|---|---|
+| 应用层 | MyBatis-Plus 租户插件 | 自动为业务表追加 `tenant_id` 条件；默认拦截，只放行 `tenant`、`app_user`、`invitation`、`node_registration_token`、`node_directory` 与 `flyway_*`（无租户上下文的表由仓储显式带租户条件） |
+| 数据库层 | 行级安全（FORCE）+ 会话参数 | 连接取出时执行 `set_config('app.tenant_id', <租户>, false)`；无租户上下文时写入哨兵 `00000000-0000-0000-0000-000000000000`，策略比较不成立、查不到任何行。V6 起强制行级安全（`force row level security`），表属主同样受策略约束（任务 #14） |
+| 文件存储 | 对象路径前缀 | `{tenant_id}/{project_id}/`，读写前由 `ObjectPathGuard` 校验前缀，越界返回 `40301` |
+
+无租户上下文的路径（任务 #14，V6 启用 FORCE ROW LEVEL SECURITY 后逐项处理）：
+
+- 节点注册（免认证）：校验令牌后在事务开始前按令牌的租户与创建人建立 `TenantContext`，在同一事务内写 `node` 与 `node_directory`。
+- 节点握手：先从不启用行级安全的 `node_directory` 解析租户（同时校验证书 CN 与 `node_id`），再建立上下文调用 `node` 查询；握手前的查找才能看到该节点。
+- gRPC 流内后续消息：每条 `onNext` 回调都显式建立本节点的租户上下文并在结束后恢复，不依赖回调线程复用（避免落到哨兵租户被静默丢弃）。
+- 定时任务：节点状态推送按订阅的「租户 + 项目」建立上下文；账本清理按 `node_directory` 中的租户逐个建立上下文，单个租户失败只记录告警并继续其余租户。
+- 集成测试中直接操作 RLS 表（`NodeIT`、`PermissionIT`、`ProjectIT`、`TenantIsolationIT` 的造数与断言）同样通过 `TenantContext.runAs/callAs` 建立上下文。
+
+运维与限制：
+
+- 策略使用 `nullif(current_setting('app.tenant_id', true), '')::uuid`：未设置该会话参数的连接（例如 DBA 直接查询）看到 0 行而不是报错；需要查看某租户数据时先执行 `select set_config('app.tenant_id', '<租户 UUID>', false)`。
+- 超级用户与带 `BYPASSRLS` 属性的角色始终绕过行级安全：**数据库备份与恢复须使用超级用户**（如 `pg_dump`），否则导出的业务表为空。
+- 后续 Flyway 脚本如包含对业务表的回填 DML，需要在同一脚本内先建立 `app.tenant_id` 上下文或由超级用户执行；纯 DDL 不受行级安全影响。
 
 ## 4. ER 关系
 

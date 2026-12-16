@@ -65,6 +65,8 @@
          升级到 Boot 3.5.14 后已确认 ArchitectureTest 仍执行 2 个用例；升级 Boot 时须复核该数字。 -->
     <maven-surefire-plugin.version>3.4.0</maven-surefire-plugin.version>
     <maven-failsafe-plugin.version>3.4.0</maven-failsafe-plugin.version>
+    <!-- 覆盖率报告（T1-01）：验证第 4 章"领域层 ≥ 80%、其余 ≥ 60%"，只生成报告不阻断构建 -->
+    <jacoco.version>0.8.13</jacoco.version>
   </properties>
 
   <dependencyManagement>
@@ -142,5 +144,24 @@
         </plugin>
       </plugins>
     </pluginManagement>
+    <plugins>
+      <!-- 覆盖率报告：mvn verify 后各模块 target/site/jacoco/index.html；不设 check 门槛，由任务自检 -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>${jacoco.version}</version>
+        <executions>
+          <execution>
+            <id>prepare-agent</id>
+            <goals><goal>prepare-agent</goal></goals>
+          </execution>
+          <execution>
+            <id>report</id>
+            <phase>verify</phase>
+            <goals><goal>report</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
   </build>
 </project>

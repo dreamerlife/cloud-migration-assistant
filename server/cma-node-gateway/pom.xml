@@ -18,6 +18,10 @@
     <dependency><groupId>io.grpc</groupId><artifactId>grpc-protobuf</artifactId></dependency>
     <dependency><groupId>io.grpc</groupId><artifactId>grpc-stub</artifactId></dependency>
     <dependency><groupId>com.google.protobuf</groupId><artifactId>protobuf-java</artifactId></dependency>
+    <!-- 内置 CA 签发节点证书（T1-08）；版本由父 pom 管理 -->
+    <dependency><groupId>org.bouncycastle</groupId><artifactId>bcprov-jdk18on</artifactId></dependency>
+    <dependency><groupId>org.bouncycastle</groupId><artifactId>bcpkix-jdk18on</artifactId></dependency>
+    <dependency><groupId>org.bouncycastle</groupId><artifactId>bcutil-jdk18on</artifactId></dependency>
   </dependencies>
 
   <build>
@@ -51,6 +55,16 @@
             </goals>
           </execution>
         </executions>
+      </plugin>
+      <!-- 覆盖率不含 protobuf 生成代码（com.cma.node.v1），只统计手写代码（T1-08） -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <configuration>
+          <excludes>
+            <exclude>com/cma/node/v1/**</exclude>
+          </excludes>
+        </configuration>
       </plugin>
     </plugins>
   </build>

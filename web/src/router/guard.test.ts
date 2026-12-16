@@ -3,6 +3,15 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory } from 'vue-router'
 import { authGuard, createAppRouter } from './index'
 import { useSession } from '@/stores/session'
+import { makeProject } from '@/test/factories'
+import type { Role } from '@/types/role'
+
+function signIn(role: Role = 'PM') {
+  const session = useSession()
+  session.setToken('t')
+  session.setProjects([makeProject({ role })])
+  return session
+}
 
 describe('路由守卫', () => {
   beforeEach(() => {
@@ -20,17 +29,19 @@ describe('路由守卫', () => {
     const router = createAppRouter(createMemoryHistory())
     await router.push('/s/abc123')
     expect(router.currentRoute.value.name).toBe('survey-public')
+    await router.push('/invitations/token-1')
+    expect(router.currentRoute.value.name).toBe('invite')
   })
 
   it('已登录访问登录页回到 redirect 指定页', async () => {
-    useSession().setToken('t')
+    signIn()
     const router = createAppRouter(createMemoryHistory())
     await router.push('/login?redirect=/survey')
     expect(router.currentRoute.value.fullPath).toBe('/survey')
   })
 
   it('redirect 非法时回到首页', async () => {
-    useSession().setToken('t')
+    signIn()
     const router = createAppRouter(createMemoryHistory())
     await router.push('/login?redirect=//evil.com')
     expect(router.currentRoute.value.fullPath).toBe('/')
@@ -39,14 +50,37 @@ describe('路由守卫', () => {
   })
 
   it('已登录访问无权限菜单跳转使用说明', async () => {
-    const session = useSession()
-    session.setToken('t')
-    session.setRole('CUSTOMER')
+    const session = signIn('CUSTOMER')
     const router = createAppRouter(createMemoryHistory())
     await router.push('/discovery-tasks')
     expect(router.currentRoute.value.name).toBe('help')
+    // 客户只能查看已定版结果（PRD 2.1）
+    await router.push('/assessment')
+    expect(router.currentRoute.value.name).toBe('help')
+    session.hasFrozenVersion = true
     await router.push('/assessment')
     expect(router.currentRoute.value.name).toBe('assessment')
+  })
+
+  it('未选择项目时需要项目上下文的页面跳项目列表', async () => {
+    useSession().setToken('t')
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/project')
+    expect(router.currentRoute.value.name).toBe('projects')
+    // 不需要项目上下文的页面照常访问
+    await router.push('/help')
+    expect(router.currentRoute.value.name).toBe('help')
+  })
+
+  it('beforeGuard 在权限判断前执行', async () => {
+    const session = useSession()
+    session.setToken('t')
+    const router = createAppRouter(createMemoryHistory(), async () => {
+      session.setProjects([makeProject({ id: 'p9', role: 'ENGINEER' })])
+    })
+    await router.push('/discovery-tasks')
+    expect(router.currentRoute.value.name).toBe('discovery-tasks')
+    expect(session.projectId).toBe('p9')
   })
 
   it('authGuard 放行有权限访问', () => {
@@ -56,8 +90,13 @@ describe('路由守卫', () => {
       name: 'assessment',
       query: {}
     }
-    expect(authGuard(to, { isAuthenticated: true, can: () => true })).toBe(true)
-    expect(authGuard(to, { isAuthenticated: true, can: () => false })).toEqual({ name: 'help' })
-    expect(authGuard({ ...to, meta: { public: true } }, { isAuthenticated: false, can: () => false })).toBe(true)
+    expect(authGuard(to, { isAuthenticated: true, projectId: 'p1', can: () => true })).toBe(true)
+    expect(authGuard(to, { isAuthenticated: true, projectId: 'p1', can: () => false })).toEqual({ name: 'help' })
+    expect(
+      authGuard({ ...to, meta: { public: true } }, { isAuthenticated: false, projectId: '', can: () => false })
+    ).toBe(true)
+    expect(
+      authGuard({ ...to, meta: { requiresProject: true } }, { isAuthenticated: true, projectId: '', can: () => true })
+    ).toEqual({ name: 'projects' })
   })
 })

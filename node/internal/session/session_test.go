@@ -34,7 +34,9 @@ func fastOptions() Options {
 		MaxBackoff:       5 * time.Millisecond,
 		DialTimeout:      2 * time.Second,
 		HandshakeTimeout: 3 * time.Second,
-		Logf:             func(string, ...any) {},
+		// 测试证书有效期 24 小时，落在续签窗口内；与续签无关的用例统一关闭。
+		DisableCertRenewal: true,
+		Logf:               func(string, ...any) {},
 	}
 }
 
@@ -45,6 +47,7 @@ func TestSessionHandshakeHeartbeatAndAck(t *testing.T) {
 
 	ready := make(chan string, 1)
 	opts := fastOptions()
+	opts.DisableCertRenewal = true
 	opts.OnReady = func(protocol string) { ready <- protocol }
 	s := NewWithOptions(clientConfig(pki, addr, ""), "collect", opts)
 	go s.Run()
@@ -61,7 +64,7 @@ func TestSessionHandshakeHeartbeatAndAck(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("session did not become ready")
 	}
-	waitFor(t, 3*time.Second, func() bool { return s.LastAckedSeq() >= 1 }, "heartbeat ack")
+	waitFor(t, 3*time.Second, func() bool { return svc.heartbeat.Load() >= 1 }, "first heartbeat")
 	if s.ReadyCount() != 1 {
 		t.Fatalf("ready count = %d, want 1", s.ReadyCount())
 	}
@@ -70,8 +73,12 @@ func TestSessionHandshakeHeartbeatAndAck(t *testing.T) {
 		hello.GetVersion() != DefaultVersion || len(hello.GetProtocols()) != 1 || hello.GetProtocols()[0] != ProtocolV1 {
 		t.Fatalf("unexpected hello: %v", hello)
 	}
-	if svc.acks.Load() < 1 {
-		t.Fatalf("server acks = %d, want >= 1", svc.acks.Load())
+	// 心跳不带序号：控制台不应回复 Ack，也不应把心跳计入上报序号。
+	if svc.acks.Load() != 0 {
+		t.Fatalf("server acks = %d, want 0 for seq-less heartbeat", svc.acks.Load())
+	}
+	if s.LastAckedSeq() != 0 {
+		t.Fatalf("last acked seq = %d, want 0", s.LastAckedSeq())
 	}
 }
 
@@ -79,13 +86,15 @@ func TestSessionHeartbeatTicker(t *testing.T) {
 	pki := newTestPKI(t)
 	svc := &testNodeService{heartbeatSeconds: 1}
 	addr := startGRPCServer(t, pki, svc)
-	s := NewWithOptions(clientConfig(pki, addr, ""), "migrate", fastOptions())
+	opts := fastOptions()
+	opts.DisableCertRenewal = true
+	s := NewWithOptions(clientConfig(pki, addr, ""), "migrate", opts)
 	go s.Run()
 	defer func() {
 		s.Close()
 		s.Wait()
 	}()
-	waitFor(t, 5*time.Second, func() bool { return svc.acks.Load() >= 2 }, "periodic heartbeat ack")
+	waitFor(t, 5*time.Second, func() bool { return svc.heartbeat.Load() >= 2 }, "periodic heartbeat")
 	if got := svc.hello().GetMode(); got != nodev1.NodeMode_NODE_MODE_MIGRATE {
 		t.Fatalf("mode = %v, want migrate", got)
 	}
@@ -95,7 +104,9 @@ func TestSessionReconnectsAfterServerDrop(t *testing.T) {
 	pki := newTestPKI(t)
 	svc := &testNodeService{heartbeatSeconds: 30, dropAfterWelcome: 2}
 	addr := startGRPCServer(t, pki, svc)
-	s := NewWithOptions(clientConfig(pki, addr, ""), "collect", fastOptions())
+	opts := fastOptions()
+	opts.DisableCertRenewal = true
+	s := NewWithOptions(clientConfig(pki, addr, ""), "collect", opts)
 	go s.Run()
 	defer func() {
 		s.Close()
@@ -124,6 +135,7 @@ func TestSessionProxyMtls1000Reconnects(t *testing.T) {
 	target := "localhost:" + relayPort
 
 	opts := fastOptions()
+	opts.DisableCertRenewal = true
 	opts.InitialBackoff = time.Millisecond
 	opts.MaxBackoff = 4 * time.Millisecond
 	var readyMu sync.Mutex
@@ -144,7 +156,7 @@ func TestSessionProxyMtls1000Reconnects(t *testing.T) {
 	waitFor(t, 120*time.Second, func() bool {
 		return s.ReadyCount() >= drops+1 && svc.hellos.Load() >= drops+1
 	}, "1001 successful sessions through proxy")
-	waitFor(t, 3*time.Second, func() bool { return s.LastAckedSeq() >= 1 }, "heartbeat ack after final reconnect")
+	waitFor(t, 3*time.Second, func() bool { return svc.heartbeat.Load() >= 1 }, "heartbeat after final reconnect")
 
 	if got := s.ReadyCount(); got != drops+1 {
 		t.Fatalf("ready count = %d, want %d", got, drops+1)
@@ -417,11 +429,12 @@ func TestSessionBackoffResetsAfterReadyAndDisconnectCallback(t *testing.T) {
 	var gaps []time.Duration
 
 	opts := Options{
-		InitialBackoff:   50 * time.Millisecond,
-		MaxBackoff:       2 * time.Second,
-		DialTimeout:      2 * time.Second,
-		HandshakeTimeout: 3 * time.Second,
-		Logf:             func(string, ...any) {},
+		InitialBackoff:     50 * time.Millisecond,
+		MaxBackoff:         2 * time.Second,
+		DialTimeout:        2 * time.Second,
+		HandshakeTimeout:   3 * time.Second,
+		DisableCertRenewal: true,
+		Logf:               func(string, ...any) {},
 		OnDisconnect: func(error) {
 			disconnected.Add(1)
 			mu.Lock()

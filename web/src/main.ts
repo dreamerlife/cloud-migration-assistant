@@ -7,11 +7,14 @@ import './styles/global.scss'
 import App from './App.vue'
 import { router } from './router'
 import { vPerm } from './directives/perm'
+import { ElLoadingDirective } from 'element-plus/es/components/loading/index'
 import { setUnauthorizedHandler } from './api/http'
 
 const app = createApp(App)
 app.use(createPinia()).use(router)
 app.directive('perm', vPerm)
+// 组件按子路径自动导入，v-loading 需单独注册
+app.directive('loading', ElLoadingDirective)
 setUnauthorizedHandler(() => {
   const current = router.currentRoute.value
   if (current.name === 'login') return

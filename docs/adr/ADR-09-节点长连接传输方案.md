@@ -72,7 +72,7 @@
 | 应用层心跳间隔 | 30 秒（`Welcome.heartbeat_seconds`） | 已实现；同时用于活跃判定与维持 NAT/代理会话 |
 | 控制台离线判定 | 90 秒（3 × 心跳） | `NodeSession.isExpired` 已实现，落库在 T1-08 |
 | 负载均衡空闲超时 | ≥ 60 秒（推荐 60 ~ 120 秒；nginx 默认 10 分钟） | 必须大于心跳间隔并留出抖动余量，避免周期性断线 |
-| 节点 gRPC keepalive（HTTP/2 PING） | `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true` | 建议 T1-09 接入，用于更快发现半开连接；服务端需同步放行（见下） |
+| 节点 gRPC keepalive（HTTP/2 PING） | `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true` | **T1-09 已按此接入**，用于更快发现半开连接；服务端同步放行见下 |
 | 控制台 gRPC keepalive 放行 | `keepAliveTime=30s`、`keepAliveTimeout=10s`、`permitKeepAliveTime=10s`、`permitKeepAliveWithoutCalls=true` | net.devh 配置 `grpc.server.*`；`permitKeepAliveTime` 必须小于客户端 PING 间隔，避免 `too_many_pings` GOAWAY |
 | TCP keepalive | 负载均衡/代理与节点系统开启（如 `proxy_socket_keepalive on`） | 兜底层断开检测；系统默认 2 小时过长 |
 
@@ -85,7 +85,20 @@
 ## 影响
 
 - **T1-08（节点网关）**：在本任务的 `NodeConnectService`、`ProtocolNegotiator`、`NodeSession`、`NodeSessionRegistry` 与 `ClientCertificateInterceptor` 基础上接入注册令牌（24 小时单次）、内置 CA 签发/续签节点证书、心跳超时（90 秒）落库与按序号幂等写入；会话已按 `node_id` 单活跃流管理，可直接扩展持久化钩子。生产环境必须开启 `GRPC_TLS_ENABLED=true` 并挂载证书（`GRPC_TLS_*`），负载均衡使用 TCP 443 透传并保证空闲超时 ≥ 60 秒。
-- **T1-09（节点会话）**：沿用当前 `session` 的 Hello/Welcome、30 秒心跳、指数退避（1 s → 30 s，成功后重置）与 HTTP CONNECT 代理实现，补充任务下发/证书续签/本地队列；建议按上表接入 gRPC keepalive 参数，并依据部署环境负载均衡空闲超时调整（心跳间隔已由 `Welcome` 下发，可动态调整）。
+- **T1-09（节点会话）**：沿用当前 `session` 的 Hello/Welcome、30 秒心跳、指数退避（1 s → 30 s，成功后重置）与 HTTP CONNECT 代理实现，补充任务下发/证书续签/本地队列；建议按上表接入 gRPC keepalive 参数，并依据部署环境负载均衡空闲超时调整（心跳间隔已由 `Welcome` 下发，可动态调整）。**已完成**，实际落地内容与对本文档的修订见文末「变更记录」。
 - **协议**：本任务未改动 proto 字段；`docs/protocol/node-v1.md` 已补充会话流程、错误码语义与 `AgentReport`/`TaskControl` 字段表修正。
 - **部署**：`deploy/test/t0-06/` 仅为验证环境，不进入生产 compose；生产配置项已在 `docs/ops/configuration.md`、`deploy/compose/.env.example`、`deploy/helm/cma/values.yaml` 与 console 模板中登记（默认关闭，生产必须开启）。
 - **门禁结论**：**通过**，不需要评估 WebSocket over HTTPS 替代方案。
+
+## 变更记录
+
+### T1-09（2026-12-16）：序号语义、keepalive 接入、证书续签
+
+- **心跳不再携带序号**。`Heartbeat`、`Hello`、`CertRenewRequest` 一律 `seq = 0`，控制台不入上报账本、不回 `Ack`；只有业务上报携带序号且必须 `> 0`。
+  - 原因一（正确性）：原实现把序号放在 `runOnce()` 的局部变量里，重连后从 0 重新开始；控制台账本保留 14 天，重复序号会跳过业务处理但仍回 `Ack`，表现为**静默丢数据**。改为由调用方提供序号（`Session.Send(seq, body)`），并新增 `SeqSource` 接口，T1-10 接入本地 SQLite 队列后由持久实现分配，保证序号**跨连接、跨重启单调递增**；非法消息在校验阶段拒绝，不消耗序号。
+  - 原因二（容量）：心跳每 30 秒一条，14 天约 4 万行/节点，1000 节点约 6 GB 账本。
+  - 协议文档 `docs/protocol/node-v1.md` 已同步「序号语义（T1-09）」表格。
+- **gRPC keepalive 按第 5 节建议值接入**（本节原为「建议 T1-09 接入」）。节点 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`；控制台 `grpc.server.keep-alive-time=30s`、`keep-alive-timeout=10s`、`permit-keep-alive-time=10s`、`permit-keep-alive-without-calls=true`。**net.devh 默认 `permit-keep-alive-time` 为 5 分钟，必须显式放行到小于节点 PING 间隔**，否则节点 PING 被判 `too_many_pings` 而收到 GOAWAY。
+- **证书续签**：节点在已建立的流内提交 `CertRenewRequest`（`seq = 0`），握手成功后立即复查一次、此后每小时复查，同一连接只允许一个在途请求；收到响应后依次校验「证书与新私钥配对 → 由响应中的 CA 签发 → CN 等于自身节点标识」，任一步失败都不改动磁盘并在下一周期重试；写盘成功后**立即断开重连**用新证书重新握手（退避重置为 1 秒，不回调 `OnDisconnect`），以便当场验证新证书可用。响应中的 CA 与本地 CA 按 DER 去重合并，支持轮换期双信任。
+- **联调结论**：`deploy/test/t1-09/`（openssl 生成 CA 与服务端证书、mTLS、prod profile）实测注册后 2 秒上线、**控制台重启后 8 秒恢复连接**（任务完成标准 ≤ 60 秒）、心跳账本行数 0。联调中发现并修复了两个只影响显式配置 CA 的签发缺陷（EC 私钥算法名判断、issuer DN 编码），见 `docs/CHANGELOG.md`。
+- 未改动 proto 字段；重连退避（1 s → 30 s，成功后重置）与第 1 节的 1000 次压测结论不变。

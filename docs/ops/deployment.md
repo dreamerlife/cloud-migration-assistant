@@ -6,12 +6,12 @@
 
 | 组件 | 端口 | 说明 |
 |---|---|---|
-| web | 443 | Nginx 静态资源与 `/api` 反向代理 |
-| console | 8080（HTTP）、9090（gRPC） | 控制台服务 |
+| web | 443 | Nginx 静态资源与 `/api` 反向代理；`/api/` 已关闭缓冲并放宽读超时到 10 分钟，供节点状态推送（SSE）流式转发 |
+| console | 8080（HTTP）、9090（gRPC） | 控制台服务；9090 供采集节点长连接（mTLS），nginx 只反代 `/api`，须单独暴露或由负载均衡转发 |
 | PostgreSQL | 5432 | |
 | Redis | 6379 | |
 | MinIO | 9000 | 自建镜像 `ghcr.io/dreamerlife/minio`（ADR-15），以 UID 65532 运行，数据目录须归该用户 |
-| 采集节点 | 8443（Agent 接入） | 出向连接控制台 443 |
+| 采集节点 | 8443（Agent 接入） | 出向连接控制台 9090（gRPC，mTLS）；经负载均衡把 gRPC 终结在 443 时也可复用 443 |
 | db-sync（迁移执行节点子进程） | 18080（HTTP 状态接口） | 增量同步状态 `/health`、`/status`，默认仅绑定 `127.0.0.1`（`--status-port` 可配；T0-08，详见 [db-sync.md](db-sync.md)） |
 
 ## 2. SaaS 部署
@@ -22,6 +22,28 @@
 
 离线安装脚本会创建 `./data/minio` 并执行 `chown -R 65532:65532`。从旧版本（`minio/minio`，root 运行）升级时，先 `docker compose stop minio`，执行 `chown -R 65532:65532 ./data/minio` 后再启动。
 
-## 3. 节点安装
+## 2.2 私有化：节点 CA（T1-08）
 
-待 T1-12、T9-06。
+控制台用内置 CA 为采集节点签发 mTLS 客户端证书。**生产环境（`CMA_PROFILE=prod`）禁用自动生成**：未显式配置 CA 时控制台启动失败。
+
+- 离线安装脚本 `deploy/offline/install.sh` 首次安装时用 openssl 生成 CA 到 `./data/console/ca`（`ca.crt` / `ca.key`，私钥权限 600），已存在则沿用。
+- **CA 私钥必须纳入备份**，与数据库、对象存储同等级别。丢失后已注册节点无法续签，只能逐台注销后重新注册（每台都要交付工程师生成新令牌）。
+- **数据库备份与恢复使用超级用户**：业务表已启用 `FORCE ROW LEVEL SECURITY`（任务 #14，V6），普通账号（包括表属主）的 `pg_dump` 只能导出当前租户数据，未设置 `app.tenant_id` 时导出为空；`pg_dump` / `pg_restore` 请使用超级用户（或带 `BYPASSRLS` 的备份角色）。
+- 升级镜像时保留 `./data/console` 卷；compose 默认 `CMA_NODE_CA_CERT=/var/lib/cma/ca/ca.crt`、`CMA_NODE_CA_KEY=/var/lib/cma/ca/ca.key`，指向该卷内的 CA，可零中断升级。
+- 从「自动生成」升级到「显式配置」的既有部署：把 `CMA_NODE_CA_CERT` / `CMA_NODE_CA_KEY` 指向卷里已生成的 `ca.crt` / `ca.key` 即可，无需重新注册节点。
+- 手工生成命令见 [configuration.md](configuration.md) 的「节点 CA 与信任根」。
+
+## 2.3 私有化：`CMA_PROFILE` 必须为 `prod`
+
+compose 与 Helm 已默认 `CMA_PROFILE=prod`。若被改为 `dev` / `test` / `it`，`/v3/api-docs` 会**免认证公开全部接口清单**（`SecurityConfig` 只在这三个 profile 下放行），且 `application-prod.yml` 的 OpenAPI 关闭与 CA 自动生成禁用都不生效。
+
+## 3. 节点安装（T1-12）
+
+控制台「采集任务 → 采集节点」页由交付工程师生成注册命令（权限码 `TASK`），复制到客户服务器执行即可：
+
+1. 确认客户服务器能访问控制台的 gRPC 端口（默认 9090，mTLS）。私有化 compose 已暴露 `${CMA_NODE_GRPC_PORT:-9090}:9090`；把节点可达的地址写入 `CMA_NODE_PUBLIC_GRPC_ADDR`，页面生成命令时据此填 `--grpc-addr`。
+2. 在页面选择节点模式（采集 / 迁移）、填写节点名称，确认接入地址后生成命令。**注册令牌只显示一次，24 小时内单次有效。**
+3. 在客户服务器执行命令（私钥在节点生成，不经过控制台），随后启动节点：`cma-node --mode collect --config /etc/cma/node.yaml`。
+4. 节点上线后列表 5 秒内自动刷新（SSE）；注销节点会立即吊销证书并断开其长连接。
+
+节点二进制与离线安装包的分发待 T9-06。
