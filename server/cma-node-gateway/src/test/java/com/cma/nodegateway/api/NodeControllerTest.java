@@ -46,7 +46,7 @@ class NodeControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new NodeController(registration, management);
+        controller = new NodeController(registration, management, "console.example.com:9090");
         principal = new TenantAware() {
             @Override
             public UUID tenantId() {
@@ -107,6 +107,21 @@ class NodeControllerTest {
     }
 
     @Test
+    void registrationInfoReturnsConfiguredGrpcAddress() {
+        ApiResponse<NodeDtos.RegistrationInfoResponse> response = controller.registrationInfo(principal, PROJECT);
+
+        assertEquals("console.example.com:9090", response.data().grpcAddress());
+    }
+
+    @Test
+    void registrationInfoReturnsNullWhenNotConfigured() {
+        NodeController unconfigured = new NodeController(registration, management, "  ");
+
+        assertNull(unconfigured.registrationInfo(principal, PROJECT).data().grpcAddress(),
+                "未配置接入地址时返回 null，由前端提示手工填写");
+    }
+
+    @Test
     void revokeDelegatesToManagement() {
         ApiResponse<Void> response = controller.revoke(principal, PROJECT, NODE);
 
@@ -119,6 +134,7 @@ class NodeControllerTest {
         assertEquals(Permission.TASK, permissionOf("createToken"));
         assertEquals(Permission.TASK, permissionOf("revoke"));
         assertEquals(Permission.WORKBENCH, permissionOf("list"));
+        assertEquals(Permission.WORKBENCH, permissionOf("registrationInfo"));
     }
 
     private static Permission permissionOf(String method) throws Exception {

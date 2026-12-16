@@ -29,6 +29,9 @@ nodeGateway:
     autoGenerate: false
     directory: /var/lib/cma/ca
   sweepIntervalMs: 30000
+  # 节点接入地址（T1-12）：控制台生成注册命令时写入 --grpc-addr，须为节点可达的 host:port；
+  # 留空时由交付工程师在「采集节点」页手工填写。
+  publicGrpcAddress: ""
 
 # 托管服务，由所在云提供
 externalPostgres: { host: "", database: cma, existingSecret: cma-db }

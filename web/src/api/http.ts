@@ -219,8 +219,8 @@ export function resetRefreshRequest() {
 
 let refreshing: Promise<boolean> | null = null
 
-/** 访问令牌过期时用刷新令牌换新令牌；并发请求共用同一次刷新 */
-function refreshAccessToken(): Promise<boolean> {
+/** 访问令牌过期时用刷新令牌换新令牌；并发请求共用同一次刷新。SSE 等长连接在重连前也调用它 */
+export function refreshAccessToken(): Promise<boolean> {
   if (!refreshing) {
     const refreshToken = safeSession()?.refreshToken ?? ''
     refreshing = (refreshToken ? refreshRequest(refreshToken) : Promise.reject(new Error('缺少刷新令牌')))

@@ -196,6 +196,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["nodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/nodes": {
         parameters: {
             query?: never;
@@ -204,6 +220,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["list_2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/nodes/registration-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["registrationInfo"];
         put?: never;
         post?: never;
         delete?: never;
@@ -431,6 +463,10 @@ export interface components {
         AcceptInvitationRequest: {
             password: string;
         };
+        SseEmitter: {
+            /** Format: int64 */
+            timeout?: number | null;
+        };
         ApiResponseListProjectResponse: {
             /** Format: int32 */
             code?: number;
@@ -461,6 +497,15 @@ export interface components {
             /** Format: int64 */
             lastSeq?: number;
             revoked?: boolean;
+        };
+        ApiResponseRegistrationInfoResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["RegistrationInfoResponse"];
+        };
+        RegistrationInfoResponse: {
+            grpcAddress?: string;
         };
         ApiResponseListMemberResponse: {
             /** Format: int32 */
@@ -900,6 +945,28 @@ export interface operations {
             };
         };
     };
+    nodes: {
+        parameters: {
+            query: {
+                projectId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["SseEmitter"];
+                };
+            };
+        };
+    };
     list_2: {
         parameters: {
             query?: never;
@@ -918,6 +985,28 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseListNodeResponse"];
+                };
+            };
+        };
+    };
+    registrationInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseRegistrationInfoResponse"];
                 };
             };
         };

@@ -136,6 +136,18 @@ cma-node register \
 - 写盘成功后节点**立即断开重连**，用新证书重新握手（退避重置为 1 秒，约 1~2 秒恢复），以便当场验证新证书可用。
 - 响应中的 `caCertificatePem` 与本地现有 CA 合并去重后写盘，CA 轮换期间同时信任新旧两条链。
 
+## 节点接入与状态推送（T1-12）
+
+控制台「采集任务 → 采集节点」页据此生成可直接在客户服务器执行的注册命令，并把节点状态实时推给浏览器。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `CMA_NODE_PUBLIC_GRPC_ADDR` | （空） | 节点接入的 gRPC 地址 `host:port`，写入注册命令的 `--grpc-addr`；**必须是客户服务器可达的地址**（nginx 只反代 `/api`，gRPC 需单独暴露或由负载均衡转发）。留空时页面提示工程师手工填写 |
+| `CMA_NODE_STREAM_INTERVAL_MS` | `2000` | 节点状态推送的比对周期，须小于 5 秒（完成标准：节点上线后 5 秒内列表刷新） |
+| `CMA_NODE_STREAM_MAX_SUBSCRIBERS` | `20` | 单个项目的 SSE 并发订阅上限，超出返回 `40901` |
+
+推送内容与 `GET /api/v1/projects/{projectId}/nodes` 同构；单条连接最长 5 分钟，到期由前端自动重连。
+
 ## 节点网关 keepalive（T1-09）
 
 节点每 30 秒发送 HTTP/2 PING。net.devh 默认 `permit-keep-alive-time` 为 5 分钟，节点的 PING 会被判为 `too_many_pings` 并被 GOAWAY 断开，因此控制台必须显式放行：

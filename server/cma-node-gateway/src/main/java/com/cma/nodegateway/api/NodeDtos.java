@@ -42,6 +42,9 @@ public final class NodeDtos {
         }
     }
 
+    /** 节点接入信息（T1-12）：前端生成注册命令时使用；未配置接入地址时为 null */
+    public record RegistrationInfoResponse(String grpcAddress) {}
+
     /** 节点注册请求：令牌 + 节点名 + PKCS#10 CSR（PEM） */
     public record NodeRegistrationRequest(
             @NotBlank(message = "不能为空") String token,

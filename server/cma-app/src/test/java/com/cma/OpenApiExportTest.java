@@ -5,6 +5,7 @@ import com.cma.auth.app.InvitationAcceptService;
 import com.cma.config.OpenApiConfig;
 import com.cma.platform.audit.AuditQueryService;
 import com.cma.platform.audit.AuditService;
+import com.cma.nodegateway.api.NodeStatusStream;
 import com.cma.nodegateway.app.NodeManagementService;
 import com.cma.nodegateway.app.NodeRegistrationService;
 import com.cma.project.app.MemberService;
@@ -117,6 +118,11 @@ class OpenApiExportTest {
         @Bean
         NodeManagementService nodeManagementService() {
             return Mockito.mock(NodeManagementService.class);
+        }
+
+        @Bean
+        NodeStatusStream nodeStatusStream() {
+            return Mockito.mock(NodeStatusStream.class);
         }
     }
 

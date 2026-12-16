@@ -491,6 +491,33 @@
         }
       }
     },
+    "/api/v1/stream/nodes" : {
+      "get" : {
+        "tags" : [ "node-stream-controller" ],
+        "operationId" : "nodes",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SseEmitter"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/nodes" : {
       "get" : {
         "tags" : [ "node-controller" ],
@@ -511,6 +538,33 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResponseListNodeResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/nodes/registration-info" : {
+      "get" : {
+        "tags" : [ "node-controller" ],
+        "operationId" : "registrationInfo",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseRegistrationInfoResponse"
                 }
               }
             }
@@ -1080,6 +1134,15 @@
         },
         "required" : [ "password" ]
       },
+      "SseEmitter" : {
+        "type" : "object",
+        "properties" : {
+          "timeout" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int64"
+          }
+        }
+      },
       "ApiResponseListProjectResponse" : {
         "type" : "object",
         "properties" : {
@@ -1157,6 +1220,29 @@
           },
           "revoked" : {
             "type" : "boolean"
+          }
+        }
+      },
+      "ApiResponseRegistrationInfoResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/RegistrationInfoResponse"
+          }
+        }
+      },
+      "RegistrationInfoResponse" : {
+        "type" : "object",
+        "properties" : {
+          "grpcAddress" : {
+            "type" : "string"
           }
         }
       },

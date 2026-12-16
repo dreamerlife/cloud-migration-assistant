@@ -53,6 +53,12 @@ services:
       CMA_NODE_CA_DIR: "${CMA_NODE_CA_DIR:-/var/lib/cma/ca}"
       CMA_NODE_CA_AUTO_GENERATE: "${CMA_NODE_CA_AUTO_GENERATE:-false}"
       CMA_NODE_SWEEP_INTERVAL_MS: "${CMA_NODE_SWEEP_INTERVAL_MS:-30000}"
+      # 节点接入地址（T1-12）：控制台「采集节点」页生成注册命令时写入 --grpc-addr，
+      # 必须是客户服务器可达的 host:port；留空时由工程师在页面上手工填写。
+      CMA_NODE_PUBLIC_GRPC_ADDR: "${CMA_NODE_PUBLIC_GRPC_ADDR:-}"
+    ports:
+      # 节点长连接（gRPC，mTLS）；nginx 只反代 /api，因此必须单独暴露
+      - "${CMA_NODE_GRPC_PORT:-9090}:9090"
     volumes:
       - ./certs/node-tls:/etc/cma/node-tls:ro
       - ./data/console:/var/lib/cma    # 节点 CA 落盘位置，升级镜像后必须保留并纳入备份

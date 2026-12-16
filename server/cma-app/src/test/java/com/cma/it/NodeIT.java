@@ -6,6 +6,7 @@ import com.cma.node.v1.NodeMessage;
 import com.cma.nodegateway.app.NodeRegistryService;
 import com.cma.nodegateway.domain.NodeRecord;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
@@ -14,6 +15,7 @@ import org.bouncycastle.pkcs.PKCS10CertificationRequest;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -23,12 +25,20 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.StringWriter;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Security;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.nio.charset.StandardCharsets;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Duration;
 import java.time.Instant;
@@ -60,6 +70,8 @@ class NodeIT extends IntegrationTestBase {
 
     @Autowired
     private TestRestTemplate rest;
+    @LocalServerPort
+    private int port;
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
@@ -328,5 +340,86 @@ class NodeIT extends IntegrationTestBase {
         assertFalse(call(HttpMethod.GET, nodesPath(projectId), engineer.token(), null).getBody().path("data").get(0)
                 .path("online").asBoolean(), "超过 90 秒判定离线");
         assertEquals(tenantId, jdbc.queryForObject("select tenant_id from node where id = ?", UUID.class, nodeId));
+    }
+
+    @Test
+    void streamsNodeSnapshotAndGuardsAccess() throws Exception {
+        Account manager = account("stream");
+        String projectId = createProject(manager, "节点推送项目");
+        Account engineer = user(manager.tenantId(), "stream-engineer");
+        Account customer = user(manager.tenantId(), "stream-customer");
+        call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
+                Map.of("email", engineer.email(), "role", "ENGINEER"));
+        call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
+                Map.of("email", customer.email(), "role", "CUSTOMER"));
+        String token = createToken(projectId, engineer.token(), "collect");
+        String nodeId = register(token, "采集节点-1", csr()).getBody().path("data").path("nodeId").asText();
+
+        String streamPath = "/api/v1/stream/nodes?projectId=" + projectId;
+        HttpClient client = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY)
+                .connectTimeout(Duration.ofSeconds(5)).build();
+
+        HttpResponse<String> forbidden = client.send(streamRequest(streamPath, customer.token()),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, forbidden.statusCode(), forbidden.body());
+        assertEquals(40301, new ObjectMapper().readTree(forbidden.body()).path("code").asInt(), "客户不可订阅");
+
+        HttpResponse<String> anonymous = client.send(streamRequest(streamPath, null),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, anonymous.statusCode(), anonymous.body());
+        assertEquals(40101, new ObjectMapper().readTree(anonymous.body()).path("code").asInt());
+
+        HttpResponse<InputStream> response = client.send(streamRequest(streamPath, engineer.token()),
+                HttpResponse.BodyHandlers.ofInputStream());
+        try (InputStream body = response.body()) {
+            assertEquals(200, response.statusCode());
+            assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("text/event-stream"));
+            BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
+            String data = null;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.startsWith("data:")) {
+                    data = line.substring("data:".length()).trim();
+                    break;
+                }
+            }
+            assertNotNull(data, "订阅后应立即收到一次快照");
+            JsonNode nodes = new ObjectMapper().readTree(data);
+            assertEquals(1, nodes.size());
+            assertEquals(nodeId, nodes.get(0).path("id").asText());
+            assertEquals("采集节点-1", nodes.get(0).path("name").asText());
+        }
+    }
+
+    @Test
+    void exposesRegistrationInfoToWorkbenchRoles() {
+        Account manager = account("reginfo");
+        String projectId = createProject(manager, "接入信息项目");
+        Account engineer = user(manager.tenantId(), "reginfo-engineer");
+        Account customer = user(manager.tenantId(), "reginfo-customer");
+        call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
+                Map.of("email", engineer.email(), "role", "ENGINEER"));
+        call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
+                Map.of("email", customer.email(), "role", "CUSTOMER"));
+
+        ResponseEntity<JsonNode> res = call(HttpMethod.GET, nodesPath(projectId) + "/registration-info",
+                engineer.token(), null);
+
+        assertEquals(HttpStatus.OK, res.getStatusCode(), String.valueOf(res.getBody()));
+        assertTrue(res.getBody().path("data").isObject());
+        assertEquals(40301, call(HttpMethod.GET, nodesPath(projectId) + "/registration-info", customer.token(), null)
+                .getBody().path("code").asInt(), "客户不可查看接入信息");
+    }
+
+    private HttpRequest streamRequest(String path, String token) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .version(HttpClient.Version.HTTP_1_1)
+                .header("Accept", "text/event-stream, application/json")
+                .timeout(Duration.ofSeconds(10))
+                .GET();
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        return builder.build();
     }
 }

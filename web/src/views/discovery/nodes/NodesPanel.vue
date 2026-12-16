@@ -1,0 +1,295 @@
+<!-- 采集节点：注册命令、节点列表与在线状态（T1-12，架构 7.3）· @spec QDS-FE v1.1.0 -->
+<template>
+  <div>
+    <div class="flex-cb mb-3">
+      <div class="flex-c gap-2">
+        <el-tag :type="stateTagType" size="small">{{ stateLabel }}</el-tag>
+        <span class="hint">节点上线后列表 5 秒内自动刷新</span>
+      </div>
+      <div class="flex-c gap-2">
+        <el-button :loading="loading" @click="reload">刷新</el-button>
+        <el-button v-perm="'TASK'" type="primary" @click="openRegister">生成注册命令</el-button>
+      </div>
+    </div>
+
+    <el-table v-loading="loading" :data="nodes">
+      <el-table-column prop="name" label="节点名称" min-width="160" />
+      <el-table-column label="模式" width="100">
+        <template #default="{ row }">{{ NODE_MODE_NAME[row.mode] ?? row.mode }}</template>
+      </el-table-column>
+      <el-table-column label="版本" width="110">
+        <template #default="{ row }">{{ row.version || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="在线状态" width="120">
+        <template #default="{ row }">
+          <el-tag v-if="row.revoked" type="info" size="small">已注销</el-tag>
+          <el-tag v-else :type="row.online ? 'success' : 'warning'" size="small">
+            {{ row.online ? '在线' : '离线' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="最后心跳" min-width="180">
+        <template #default="{ row }">{{ formatTime(row.lastSeen) }}</template>
+      </el-table-column>
+      <el-table-column label="证书到期" min-width="180">
+        <template #default="{ row }">{{ formatTime(row.certExpiresAt) }}</template>
+      </el-table-column>
+      <el-table-column prop="lastSeq" label="最后序号" width="110" />
+      <el-table-column label="操作" width="100" align="right">
+        <template #default="{ row }">
+          <el-button
+            v-perm="'TASK'"
+            link
+            type="danger"
+            :disabled="row.revoked || !session.can('TASK')"
+            :title="row.revoked ? '节点已注销' : session.can('TASK') ? '' : DENIED_TITLE"
+            @click="revoke(row)"
+          >
+            注销
+          </el-button>
+        </template>
+      </el-table-column>
+      <template #empty>
+        <el-empty description="暂无节点" />
+      </template>
+    </el-table>
+
+    <!-- ========== 生成注册命令 ========== -->
+    <el-dialog v-model="dialogVisible" title="生成注册命令" width="680px">
+      <el-form :model="form" label-width="120px">
+        <el-form-item label="节点模式">
+          <el-radio-group v-model="form.mode" :disabled="!!result">
+            <el-radio-button value="collect">采集</el-radio-button>
+            <el-radio-button value="migrate">迁移</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="节点名称" :error="fieldErrors.name">
+          <el-input
+            v-model="form.name"
+            maxlength="64"
+            placeholder="例如 web-01"
+            :disabled="!!result"
+          />
+        </el-form-item>
+        <el-form-item label="节点接入地址" :error="fieldErrors.grpcAddress">
+          <el-input
+            v-model="form.grpcAddress"
+            placeholder="host:port，例如 console.example.com:9090"
+            :disabled="!!result"
+          />
+          <div v-if="!infoLoaded" class="hint">正在读取控制台配置的接入地址…</div>
+          <div v-else-if="!configuredAddress" class="hint warn">
+            控制台未配置 cma.node-gateway.public-grpc-address，请手工填写节点可达的 gRPC 地址
+          </div>
+        </el-form-item>
+      </el-form>
+
+      <template v-if="result">
+        <el-alert
+          type="warning"
+          :closable="false"
+          title="注册令牌只显示一次，请立即复制到客户服务器执行；24 小时内单次有效"
+        />
+        <el-input :model-value="command" type="textarea" :rows="8" readonly class="mt-2" />
+        <div class="flex-c gap-2 mt-2">
+          <el-button type="primary" @click="copy(command)">复制命令</el-button>
+          <span class="hint">令牌有效期至 {{ formatTime(result.expiresAt) }}</span>
+        </div>
+        <p class="hint mt-2">
+          注册成功后启动节点：<code>cma-node --mode {{ form.mode }} --config /etc/cma/node.yaml</code>
+        </p>
+      </template>
+
+      <template #footer>
+        <el-button @click="closeRegister">{{ result ? '完成' : '取消' }}</el-button>
+        <el-button v-if="!result" type="primary" :loading="creating" @click="create">生成</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+  import { ElMessage } from 'element-plus/es/components/message/index'
+  import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+  import { nodeApi, NODE_MODE_NAME, type NodeInfo, type NodeMode, type RegistrationToken } from '@/api/nodes'
+  import { subscribeNodeStream, type StreamState } from '@/api/stream'
+  import { DENIED_TITLE } from '@/directives/perm'
+  import { useSession } from '@/stores/session'
+
+  const session = useSession()
+
+  const nodes = ref<NodeInfo[]>([])
+  const loading = ref(false)
+  const streamState = ref<StreamState>('connecting')
+
+  const STATE_LABEL: Record<StreamState, string> = {
+    connecting: '正在连接实时推送',
+    open: '实时推送已连接',
+    reconnecting: '实时推送重连中',
+    closed: '实时推送已断开'
+  }
+  const stateLabel = computed(() => STATE_LABEL[streamState.value])
+  const stateTagType = computed(() =>
+    streamState.value === 'open' ? 'success' : streamState.value === 'closed' ? 'danger' : 'info'
+  )
+
+  async function reload() {
+    if (!session.projectId) {
+      nodes.value = []
+      return
+    }
+    loading.value = true
+    try {
+      nodes.value = await nodeApi.list(session.projectId)
+    } finally {
+      loading.value = false
+    }
+  }
+
+  // ---------- 实时推送 ----------
+  let stopStream: (() => void) | null = null
+
+  function stopSubscription() {
+    stopStream?.()
+    stopStream = null
+  }
+
+  function startSubscription(projectId: string) {
+    stopSubscription()
+    streamState.value = 'connecting'
+    stopStream = subscribeNodeStream(projectId, (list) => (nodes.value = list), {
+      onStateChange: (state) => (streamState.value = state)
+    })
+  }
+
+  watch(
+    () => session.projectId,
+    (projectId) => {
+      if (!projectId) {
+        stopSubscription()
+        nodes.value = []
+        return
+      }
+      void reload()
+      startSubscription(projectId)
+    },
+    { immediate: true }
+  )
+
+  onBeforeUnmount(stopSubscription)
+
+  // ---------- 注册命令 ----------
+  const dialogVisible = ref(false)
+  const creating = ref(false)
+  const infoLoaded = ref(false)
+  const configuredAddress = ref('')
+  const result = ref<RegistrationToken | null>(null)
+  const fieldErrors = ref<Record<string, string>>({})
+  const form = reactive<{ mode: NodeMode; name: string; grpcAddress: string }>({
+    mode: 'collect',
+    name: '',
+    grpcAddress: ''
+  })
+
+  const command = computed(() => {
+    if (!result.value) return ''
+    const console = typeof window === 'undefined' ? '' : window.location.origin
+    return [
+      'cma-node register \\',
+      `  --token ${result.value.token} \\`,
+      `  --console ${console} \\`,
+      `  --grpc-addr ${form.grpcAddress.trim()} \\`,
+      `  --name ${form.name.trim()} \\`,
+      '  --config /etc/cma/node.yaml \\',
+      '  --data-dir /var/lib/cma'
+    ].join('\n')
+  })
+
+  async function openRegister() {
+    form.mode = 'collect'
+    form.name = ''
+    form.grpcAddress = ''
+    fieldErrors.value = {}
+    result.value = null
+    infoLoaded.value = false
+    configuredAddress.value = ''
+    dialogVisible.value = true
+    if (!session.projectId) return
+    try {
+      const info = await nodeApi.registrationInfo(session.projectId)
+      configuredAddress.value = info.grpcAddress ?? ''
+      form.grpcAddress = configuredAddress.value
+    } catch {
+      // 读取失败时由工程师手工填写
+    } finally {
+      infoLoaded.value = true
+    }
+  }
+
+  function closeRegister() {
+    dialogVisible.value = false
+    result.value = null
+  }
+
+  async function create() {
+    if (!session.projectId || creating.value) return
+    const errors: Record<string, string> = {}
+    if (!form.name.trim()) errors.name = '请填写节点名称'
+    if (!form.grpcAddress.trim()) errors.grpcAddress = '请填写节点接入地址'
+    fieldErrors.value = errors
+    if (Object.keys(errors).length) return
+
+    creating.value = true
+    try {
+      result.value = await nodeApi.createToken(session.projectId, form.mode)
+    } catch (error) {
+      ElMessage.error(error instanceof Error ? error.message : '生成注册命令失败')
+    } finally {
+      creating.value = false
+    }
+  }
+
+  async function revoke(row: NodeInfo) {
+    if (!session.projectId || row.revoked) return
+    const confirmed = await ElMessageBox.confirm(`确认注销节点 ${row.name}？注销后其证书立即失效且连接断开。`, '注销节点', {
+      type: 'warning'
+    })
+      .then(() => true)
+      .catch(() => false)
+    if (!confirmed) return
+    try {
+      await nodeApi.revoke(session.projectId, row.id)
+      ElMessage.success('节点已注销')
+      await reload()
+    } catch {
+      // 错误提示由请求层统一给出
+    }
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard?.writeText(text)
+      ElMessage.success('已复制')
+    } catch {
+      ElMessage.error('复制失败')
+    }
+  }
+
+  function formatTime(value: string | null): string {
+    if (!value) return '—'
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  }
+</script>
+
+<style scoped lang="scss">
+  .hint {
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+
+  .warn {
+    color: var(--el-color-warning);
+  }
+</style>

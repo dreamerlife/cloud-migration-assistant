@@ -7,6 +7,7 @@ import com.cma.common.TenantAware;
 import com.cma.nodegateway.app.NodeManagementService;
 import com.cma.nodegateway.app.NodeRegistrationService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,10 +30,25 @@ public class NodeController {
 
     private final NodeRegistrationService registration;
     private final NodeManagementService management;
+    private final String publicGrpcAddress;
 
-    public NodeController(NodeRegistrationService registration, NodeManagementService management) {
+    public NodeController(NodeRegistrationService registration, NodeManagementService management,
+                          @Value("${cma.node-gateway.public-grpc-address:}") String publicGrpcAddress) {
         this.registration = registration;
         this.management = management;
+        this.publicGrpcAddress = publicGrpcAddress == null || publicGrpcAddress.isBlank()
+                ? null : publicGrpcAddress.trim();
+    }
+
+    /**
+     * 节点接入信息（T1-12）：控制台对外暴露的 gRPC 握手地址（host:port），
+     * 前端据此生成可直接在客户服务器执行的注册命令；未配置时返回 null，由前端提示手工填写。
+     */
+    @GetMapping("/registration-info")
+    @RequirePerm(Permission.WORKBENCH)
+    public ApiResponse<NodeDtos.RegistrationInfoResponse> registrationInfo(
+            @AuthenticationPrincipal TenantAware principal, @PathVariable UUID projectId) {
+        return ApiResponse.ok(new NodeDtos.RegistrationInfoResponse(publicGrpcAddress));
     }
 
     /** 生成注册令牌：24 小时有效、单次使用，明文只返回一次 */
