@@ -48,7 +48,7 @@ log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 
 cleanup() {
   if [ "${KEEP_CONTAINERS}" = "1" ]; then
-    log "KEEP_CONTAINERS=1，保留容器（项目 $PROJECT）"
+    log "KEEP_CONTAINERS=1，保留容器（项目 ${PROJECT}）"
     return
   fi
   log "停止并清理容器..."

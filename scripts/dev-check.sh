@@ -81,7 +81,7 @@ check_java() {
   if [ "$m" = "$REQ_JAVA_MAJOR" ]; then
     ok java "$v"
   else
-    bad java "${v:-无法识别}（需要 JDK $REQ_JAVA_MAJOR）"; hint "$JAVA_HINT"
+    bad java "${v:-无法识别}（需要 JDK ${REQ_JAVA_MAJOR}）"; hint "$JAVA_HINT"
   fi
 
   if [ -z "${JAVA_HOME:-}" ]; then
@@ -94,7 +94,7 @@ check_java() {
     if [ "$m" = "$REQ_JAVA_MAJOR" ]; then
       ok JAVA_HOME "$JAVA_HOME"
     else
-      bad JAVA_HOME "指向 JDK ${v:-无法识别}（需要 $REQ_JAVA_MAJOR）"; hint "$JAVA_HINT"
+      bad JAVA_HOME "指向 JDK ${v:-无法识别}（需要 ${REQ_JAVA_MAJOR}）"; hint "$JAVA_HINT"
     fi
   fi
 }
@@ -109,14 +109,14 @@ check_maven() {
   if [ -n "$v" ] && ver_ge "$v" "$MIN_MAVEN"; then
     ok maven "$v"
   else
-    bad maven "${v:-无法识别}（需要 >= $MIN_MAVEN）"
+    bad maven "${v:-无法识别}（需要 >= ${MIN_MAVEN}）"
   fi
   jv=$(printf '%s\n' "$out" | grep -i 'Java version' | head -n 1 | extract)
   m=$(java_major "${jv:-0}")
   if [ "$m" = "$REQ_JAVA_MAJOR" ]; then
     ok "maven -> java" "$jv"
   else
-    bad "maven -> java" "Maven 使用 JDK ${jv:-无法识别}（需要 $REQ_JAVA_MAJOR）"; hint "$JAVA_HINT"
+    bad "maven -> java" "Maven 使用 JDK ${jv:-无法识别}（需要 ${REQ_JAVA_MAJOR}）"; hint "$JAVA_HINT"
   fi
 }
 
@@ -129,7 +129,7 @@ check_go() {
   if [ -n "$v" ] && ver_ge "$v" "$MIN_GO"; then
     ok go "$v"
   else
-    bad go "${v:-无法识别}（需要 >= $MIN_GO）"
+    bad go "${v:-无法识别}（需要 >= ${MIN_GO}）"
   fi
 }
 
@@ -142,7 +142,7 @@ check_node() {
   if [ -n "$v" ] && ver_ge "$v" "$MIN_NODE"; then
     ok node "$v"
   else
-    bad node "${v:-无法识别}（需要 >= $MIN_NODE）"
+    bad node "${v:-无法识别}（需要 >= ${MIN_NODE}）"
   fi
   if has npm; then
     v=$(npm -v 2>&1 | head -n 1 | extract)
@@ -161,7 +161,7 @@ check_docker() {
   if [ -n "$v" ] && ver_ge "$v" "$MIN_DOCKER"; then
     ok docker "$v"
   else
-    bad docker "${v:-无法识别}（需要 >= $MIN_DOCKER）"
+    bad docker "${v:-无法识别}（需要 >= ${MIN_DOCKER}）"
   fi
   if with_timeout 10 docker info >/dev/null 2>&1; then
     ok "docker daemon" "运行中"
