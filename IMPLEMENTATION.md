@@ -4,11 +4,11 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档版本 | V1.3 |
+| 文档版本 | V1.4 |
 | 发布日期 | 2026-12-16 |
 | 负责人 | 郑鑫 |
-| 修订 | V1.1：新增第 6 章文档交付，通用完成定义与委派模板加入文档要求；V1.2（2026-12-15）：第 9 章补充按迭代批次提 PR 与触发 CI 的协作流程（每迭代 2 个 PR：任务批次汇总 PR + 迭代收尾报告 PR）；V1.3（2026-12-16）：按迭代 0 评审决定调整 T3/T7 相关任务与人天（约 +7.5 人天），写入 T0-07/T0-09/T0-10 门禁补齐要求；依据更新为 PRD V1.5、架构 V1.4 |
-| 依据 | PRD V1.5（`docs/REQUIREMENTS.md`）、架构 V1.4（`docs/ARCHITECTURE.md`）、项目骨架（已通过构建） |
+| 修订 | V1.1：新增第 6 章文档交付，通用完成定义与委派模板加入文档要求；V1.2（2026-12-15）：第 9 章补充按迭代批次提 PR 与触发 CI 的协作流程；V1.3（2026-12-16）：按迭代 0 评审决定调整 T3/T7 相关任务与人天（约 +7.5 人天），写入 T0-07/T0-09/T0-10 门禁补齐要求；V1.4（2026-12-16）：按迭代 1 评审与文档规则调整——实施计划/任务进展/迭代报告/CHANGELOG 移至仓库根目录（本文件、`iterations/`、`CHANGELOG.md`），`docs/` 只保留工程技术文档；**每个迭代只提 1 个 PR**（任务与迭代报告同一 PR）；T2-07 完成标准补入迭代 1 退出标准「节点收到测试任务」端到端验收；依据更新为 PRD V1.5、架构 V1.5 |
+| 依据 | PRD V1.5（`docs/REQUIREMENTS.md`）、架构 V1.5（`docs/ARCHITECTURE.md`）、项目骨架（已通过构建） |
 
 ---
 
@@ -121,7 +121,7 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 | T2-04 | 节点 | 跳板机：一级或多级 ProxyJump，每级独立凭据 | `node/internal/collectors/linux` | D-05 | T2-03 | 二级跳板机后的主机采集成功 | 2 |
 | T2-05 | 节点 | Windows 采集器：WinRM（5985 / 5986）采集 3.2.1 对应项；连接失败归类"WinRM 未开启"；提供 PowerShell 开启脚本与组策略文档 | `node/internal/collectors/windows`、`deploy/scripts` | D-06 | T2-02 | Windows Server 2012 R2 / 2016 / 2019 / 2022 采集成功 | 4 |
 | T2-06 | 节点 | 失败处理：按凭据错误、网络不可达、连接超时、权限不足、WinRM 未开启、系统不支持归类；只重试失败主机；中断后从中断处继续 | `node/internal/executor` | D-08 | T2-03 | 六类失败各造 1 例，分类全部正确 | 2 |
-| T2-07 | 后端 | 采集任务：创建（解析 IP / CIDR / 主机名，单任务 ≤ 500）、下发、状态与进度、失败明细、重试失败主机 | `cma-discovery` | D-01、D-08 | T1-08 | 任务状态与节点上报一致；超过 500 个地址时返回校验错误 | 3 |
+| T2-07 | 后端 | 采集任务：创建（解析 IP / CIDR / 主机名，单任务 ≤ 500）、下发、状态与进度、失败明细、重试失败主机 | `cma-discovery` | D-01、D-08 | T1-08 | 任务状态与节点上报一致；超过 500 个地址时返回校验错误；补验迭代 1 退出标准：节点在线并能收到测试任务（创建任务 → 下发 → 节点收到并回报） | 3 |
 | T2-08 | 后端 | 主机合并：按 IP，IP 为空按主机名；字段按 Agent > 无代理 > 云 API > 导入清单取值并记录来源；保存每个来源的原始快照 | `cma-discovery` | D-04 | T2-07 | 同一主机三个来源合并为一条记录，字段来源正确（单元测试） | 3 |
 | T2-09 | 后端 | 中间件与数据库识别：3.2.5 的 10 种类型与版本；主机角色推断（数据库、缓存、文件、Web、应用） | `cma-discovery` | D-10 | T2-08 | 10 种类型各 1 个样例全部识别正确 | 2 |
 | T2-10 | 前端 | 采集任务页：列表、新建任务（无代理 SSH / WinRM、目标、凭据录入、跳板机、采集项、性能采集周期）、任务详情（失败明细与原因、重试） | `web/src/views/discovery/tasks` | D-01、D-05、D-06、D-08 | T2-07 | 与原型交互一致；遵循 QDS-FE 第 5 章 | 4 |
@@ -305,37 +305,42 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 
 ## 6. 文档交付
 
-文档骨架已建立在 `docs/` 下（索引见 `docs/README.md`），开发过程中随代码一起更新，不在迭代末集中补写。
+文档分为两类，开发过程中随代码一起更新，不在迭代末集中补写：
+
+- **项目与过程文档（仓库根目录）**：`README.md`（项目说明）、`CHANGELOG.md`（版本变更）、`IMPLEMENTATION.md`（本实施计划与附录 B 任务进展）、`iterations/`（迭代交付报告与模板）。
+- **工程技术文档（`docs/`，索引见 `docs/README.md`）**：`docs/REQUIREMENTS.md`、`docs/ARCHITECTURE.md`、`docs/UI-RULES.md`、`docs/adr/`、`docs/api/`、`docs/database/`、`docs/protocol/`、`docs/ops/`、`docs/delivery/`。
 
 ### 6.1 文档清单
 
-| 文档 | 初始状态 | 更新触发 |
+| 文档 | 位置 | 更新触发 |
 |---|---|---|
-| `database/schema.md`、`changelog.md` | 已按 V1 脚本生成 22 张表 | 每个 Flyway 脚本 |
-| `api/README.md`、`errors.md` | 已写约定与 18 个错误码 | 新增错误码 |
-| `api/endpoints.md` | 已列 16 组接口，状态均为"计划" | 接口实现或变更 |
-| `api/openapi.json` | 无 | 每个迭代结束从 `/v3/api-docs` 导出 |
-| `protocol/node-v1.md` | 已按 proto 生成 | 每次 proto 变更 |
-| `adr/` | 已登记 ADR-01 ~ 08，ADR-09 ~ 13 待迭代 0 验证 | 每个技术决策 |
-| `ops/configuration.md` | 已按 `application.yml` 生成 | 新增环境变量 |
-| `ops/deployment.md` | 组件端口表 | 新增组件或端口；T9-05、T9-06 完成全文 |
-| `iterations/iteration-N.md` | 模板 `template.md` | 每个迭代结束 |
-| `CHANGELOG.md` | 已记录骨架 | 每个合并请求 |
+| `database/schema.md`、`database/changelog.md` | `docs/database/` | 每个 Flyway 脚本 |
+| `api/README.md`、`api/errors.md` | `docs/api/` | 新增错误码 |
+| `api/endpoints.md` | `docs/api/` | 接口实现或变更 |
+| `api/openapi.json`、`web/src/api/generated/schema.d.ts` | `docs/api/`、`web/` | 每个迭代结束执行 `make openapi` 导出 |
+| `protocol/node-v1.md` | `docs/protocol/` | 每次 proto 变更 |
+| `adr/` | `docs/adr/` | 每个技术决策 |
+| `ops/configuration.md` | `docs/ops/` | 新增环境变量 |
+| `ops/deployment.md` | `docs/ops/` | 新增组件、端口或部署要求；T9-05、T9-06 完成全文 |
+| `UI-RULES.md` | `docs/` | 随 QDS-FE 设计规范更新 |
+| `IMPLEMENTATION.md`（含附录 B 任务进展） | 仓库根目录 | 每个任务完成后更新附录 B；规则调整时修订版本 |
+| `iterations/iteration-N.md`（模板 `iterations/template.md`） | 仓库根目录 `iterations/` | 每个迭代结束，随迭代分支同一 PR 提交 |
+| `CHANGELOG.md` | 仓库根目录 | 每个合并请求 |
 
 ### 6.2 各迭代文档产出
 
 | 迭代 | 必须产出的文档 |
 |---|---|
-| 0 | ADR-09 ~ 13；`api/errors.md` 定稿；`ops/configuration.md` 补齐；迭代报告 |
-| 1 | `database`（账号、成员、节点、审计分区相关脚本）；`api/endpoints.md` 认证、项目与成员、节点、审计；`protocol` 会话流程定稿；迭代报告 |
-| 2 | `database`（采集任务、主机、快照）；`api` 采集任务、凭据、主机；命令白名单清单 `docs/delivery/whitelist.md`；迭代报告 |
-| 3 | `database`（指标分区、统计值）；`api` 清单导入、Agent、性能；`protocol` Agent 上报；sudoers 片段；迭代报告 |
-| 4 | `database`（应用、依赖、评估、风险、规则参数）；`api` 应用与依赖、评估、风险；云产品映射核对记录；迭代报告 |
-| 5 | `database`（调整、定版、问卷）；`api` 调整、定版、波次、问卷；迭代报告 |
-| 6 | `api` 报告、AI 助手、工作台；报告模板说明 `docs/delivery/report-template.md`；迭代报告 |
-| 7 | `database`（迁移任务、差异）；`api` 数据迁移；`protocol` 迁移任务与进度；`ops/deployment.md` 迁移执行节点；迭代报告 |
-| 8 | `api` 数据库迁移前置检查；数据库源端准备手册 `docs/delivery/db-prerequisites.md`；迭代报告 |
-| 9 | `ops/deployment.md` 全文；`docs/delivery/` 安全审批材料；`api/openapi.json` 1.0.0；`CHANGELOG.md` 1.0.0；验收报告 |
+| 0 | ADR-09 ~ 13；`docs/api/errors.md` 定稿；`docs/ops/configuration.md` 补齐；`iterations/iteration-0.md` |
+| 1 | `docs/database/`（账号、成员、节点、审计分区相关脚本与 FORCE RLS）；`docs/api/endpoints.md` 认证、项目与成员、节点、审计；`docs/protocol/node-v1.md` 会话流程定稿；`iterations/iteration-1.md` |
+| 2 | `docs/database/`（采集任务、主机、快照）；`docs/api/` 采集任务、凭据、主机；命令白名单清单 `docs/delivery/whitelist.md`；`iterations/iteration-2.md` |
+| 3 | `docs/database/`（指标分区、统计值）；`docs/api/` 清单导入、Agent、性能；`docs/protocol/node-v1.md` Agent 上报；sudoers 片段；`iterations/iteration-3.md` |
+| 4 | `docs/database/`（应用、依赖、评估、风险、规则参数）；`docs/api/` 应用与依赖、评估、风险；云产品映射核对记录；`iterations/iteration-4.md` |
+| 5 | `docs/database/`（调整、定版、问卷）；`docs/api/` 调整、定版、波次、问卷；`iterations/iteration-5.md` |
+| 6 | `docs/api/` 报告、AI 助手、工作台；报告模板说明 `docs/delivery/report-template.md`；`iterations/iteration-6.md` |
+| 7 | `docs/database/`（迁移任务、差异）；`docs/api/` 数据迁移；`docs/protocol/node-v1.md` 迁移任务与进度；`docs/ops/deployment.md` 迁移执行节点；`iterations/iteration-7.md` |
+| 8 | `docs/api/` 数据库迁移前置检查；数据库源端准备手册 `docs/delivery/db-prerequisites.md`；`iterations/iteration-8.md` |
+| 9 | `docs/ops/deployment.md` 全文；`docs/delivery/` 安全审批材料；`docs/api/openapi.json` 1.0.0；`CHANGELOG.md` 1.0.0；验收报告 `iterations/iteration-9.md` |
 
 迭代退出标准增加一条：上表所列文档已更新并通过评审。
 
@@ -382,22 +387,22 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 需求：<需求编号>（docs/REQUIREMENTS.md 对应章节）
 代码位置：<代码位置>
 依赖：<已完成的依赖任务>
-完成标准：<完成标准>，并满足 docs/IMPLEMENTATION.md 第 4 章
-文档：按第 6 章更新 docs/ 下对应文档，并在 CHANGELOG.md 记录
-约束：不改动 docs/ 下文档；技术选型按成熟通用技术；新页面遵循 docs/UI-RULES.md
+完成标准：<完成标准>，并满足 IMPLEMENTATION.md 第 4 章
+文档：按第 6 章更新对应文档（工程技术文档在 docs/，过程文档在仓库根目录 CHANGELOG.md、IMPLEMENTATION.md、iterations/）
+约束：不改动 docs/REQUIREMENTS.md、docs/ARCHITECTURE.md（需要修订时写入汇报）；技术选型按成熟通用技术；新页面遵循 docs/UI-RULES.md
 汇报：改动的文件、新增的测试与结果、更新的文档、未解决的问题
 ```
 
-每个任务完成后在本文档附录 B 记录状态；每个迭代结束按 `docs/iterations/template.md` 输出迭代报告。
+每个任务完成后在本文档附录 B 记录状态；每个迭代结束按 `iterations/template.md` 在迭代分支上输出 `iterations/iteration-N.md`，与任务提交在同一个 PR 中合并。
 
-**按迭代批次提交与合并（每个迭代 2 个 PR / 2 次 PR CI）**：
+**按迭代批次提交与合并（每个迭代 1 个 PR / 1 次 PR CI）**：
 
 1. 迭代开始从 `main` 建迭代分支 `feat/iter-N`，该迭代的全部任务共用此分支。
-2. 迭代内每个任务：在迭代分支上本地提交，按第 4 章完成本地检查与验证（lint、相关模块测试、Trivy 等），**不推送、不开 PR、不触发远程 CI**；更新对应代码、文档、`CHANGELOG.md` 与附录 B 任务行（PR 号在批次 PR 创建后统一补写）。
-3. 迭代全部任务完成后：推送迭代分支并创建 1 个任务批次汇总 PR（标题写明迭代、任务与需求编号，如 `feat(iter-1, E-01): 迭代 1 平台底座（T1-01 ~ T1-12）`），等待 CI 通过后 squash 合并，并等 main 的 CI 到 `ci-ok`。
-4. 第 2 个 PR：按第 4.6 节/章节 4 的迭代收尾要求输出 `docs/iterations/iteration-N.md` 等，单独提 PR 合并。
+2. 迭代内每个任务：在迭代分支上本地提交，按第 4 章完成本地检查与验证（lint、相关模块测试、Trivy 等），**不推送、不开 PR、不触发远程 CI**；更新对应代码、文档、`CHANGELOG.md` 与附录 B 任务行。
+3. 迭代全部任务完成后：在**同一迭代分支**上输出 `iterations/iteration-N.md` 迭代报告、更新附录 B 与 `CHANGELOG.md`，执行 `make openapi` 导出并完成本地全量检查；随后 `git push -u origin feat/iter-N` → 创建 **1 个迭代 PR**（包含本迭代全部任务与迭代报告；标题写明迭代、任务与需求编号，如 `feat(iter-2, D-01): 迭代 2 资源发现（T2-01 ~ T2-12）`）→ `gh pr checks --watch` → 通过后 `gh pr merge --squash --delete-branch` → 等合并后 main 的 CI 到 `ci-ok` → `git switch main && git pull`。
+4. 附录 B 与迭代报告中的 PR 号在 PR 创建后补写并推送到同一迭代分支，不另开 PR。
 5. 若某个任务需要提前合入以解除关键路径阻塞，先征得用户同意后再单独提 PR。
-6. CI 触发条件与分支保护不变：每个 PR 触发 1 次 PR CI；PR 合并到 main 后仍各触发 1 次 main CI（用于 edge 镜像与 main 健康检查）。
+6. CI 触发条件与分支保护不变：每个 PR 触发 1 次 PR CI；PR 合并到 main 后仍触发 1 次 main 推送 CI（用于 edge 镜像与 main 健康检查）。
 
 ---
 
@@ -485,7 +490,7 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 | T0-09 | 已完成 | 2026-12-15 | rclone v1.76.1 固定并校验 SHA256；实跑 11 个代表性组合（本地/NFSv4/SMB/SFTP 文件、MinIO S3 源→目标）：本地/NFS 文件属性与 MinIO 对象元数据全部保留，SMB/SFTP 权限位/属主/符号链接与对象存储类需在 rclone 后补属性同步步骤（ADR-12 门禁：通过，补齐方案已封装）；64 条 PRD 3.10.1 组合清单与支持矩阵见 ADR-12 附件，真实四家云与 NFSv3/Windows 待复核；Go 32 用例覆盖率 95.3%；PR #13 |
 | T0-10 | 已完成 | 2026-12-15 | 四云 D-02 接口清单/权限策略 JSON/限流值（ADR-13 及附件，查询日期 2026-12-15）；`cloud` 统一 Provider/模型/能力声明/限流/重试 3 次/分页/脱敏与四云适配（mock 单测覆盖率 `cloud` 95.2%、各云 84.5%–88.3%）；2026-12-15 只读 AK 实测阿里云 cn-hangzhou、华为云 cn-north-1、腾讯云 ap-guangzhou、天翼云长沙42 资源池 200000002401 接口可达与签名通过（空资源项与腾讯监控数据待有资源复核）；缺失项（腾讯 COS 桶统计、天翼 ZOS 桶统计、内存/磁盘指标需 Agent 等）按门禁由主机内采集或客户导入补齐并列入 ADR-13 待 PRD 标注清单；Trivy HIGH/CRITICAL 0 漏洞；PR #12 |
 | T1-01 | 已完成 | 2026-12-16 | `cma-auth` 登录（BCrypt）、访问令牌（HS256 JWT，15 分钟）、刷新令牌（不透明随机串，Redis 7 天，刷新时轮换）、退出、当前用户；连续 5 次失败锁定 15 分钟（V2 脚本 `app_user.failed_attempts` + V1 `locked_until`，到期自动解锁）；跨租户同邮箱登录须指定 `tenantId`；单元测试 60 个（cma-auth 覆盖率 domain 100%、app 100%、api 100%、infra 67.7%），集成测试 `AuthIT` 12 个，`mvn -B clean verify` 通过，Checkstyle 通过，Trivy HIGH/CRITICAL 0；`cma-platform` 新增全局 `UuidTypeHandler`（MyBatis 未内置 UUID 处理器）；父 pom 接入 JaCoCo 报告；已执行 `make openapi` 导出 4 个认证接口与前端类型；新增环境变量 `CMA_JWT_SECRET`（必填）；PR #19 |
-| T1-02 | 已完成 | 2026-12-16 | `TenantContextFilter` 认证后写入租户上下文并在请求结束清理；MyBatis-Plus 租户插件自动追加 `tenant_id`（默认拦截，只放行 `tenant` / `app_user` / `flyway_*`，无上下文用哨兵租户）；`TenantAwareDataSource` 连接取出时 `set_config('app.tenant_id', …)`；`ObjectPathGuard` 校验对象路径前缀 `{tenant}/{project}/`（越界 `40301`）；单元测试 cma-platform 新增 21 个（tenant 100%、persistence 70.5%），集成测试 `TenantIsolationIT` 4 个：会话参数、插件过滤、行级安全对非属主角色生效、遍历全部 GET 接口读不到对方租户数据；`mvn -B clean verify` 通过、Checkstyle 通过。**决策与落地（2026-12-16，任务 #14）**：用户决定启用 FORCE ROW LEVEL SECURITY；V6 迁移新增不启用 RLS 的 `node_directory` 并对 18 张业务表重建 `tenant_isolation` 策略与启用 FORCE，节点注册/握手/gRPC 回调/定时任务与集成测试逐项建立租户上下文；详见 `docs/database/schema.md` 3.1 与 `docs/CHANGELOG.md`；PR #19 |
+| T1-02 | 已完成 | 2026-12-16 | `TenantContextFilter` 认证后写入租户上下文并在请求结束清理；MyBatis-Plus 租户插件自动追加 `tenant_id`（默认拦截，只放行 `tenant` / `app_user` / `flyway_*`，无上下文用哨兵租户）；`TenantAwareDataSource` 连接取出时 `set_config('app.tenant_id', …)`；`ObjectPathGuard` 校验对象路径前缀 `{tenant}/{project}/`（越界 `40301`）；单元测试 cma-platform 新增 21 个（tenant 100%、persistence 70.5%），集成测试 `TenantIsolationIT` 4 个：会话参数、插件过滤、行级安全对非属主角色生效、遍历全部 GET 接口读不到对方租户数据；`mvn -B clean verify` 通过、Checkstyle 通过。**决策与落地（2026-12-16，任务 #14）**：用户决定启用 FORCE ROW LEVEL SECURITY；V6 迁移新增不启用 RLS 的 `node_directory` 并对 18 张业务表重建 `tenant_isolation` 策略与启用 FORCE，节点注册/握手/gRPC 回调/定时任务与集成测试逐项建立租户上下文；详见 `docs/database/schema.md` 3.1 与 `CHANGELOG.md`；PR #19 |
 | T1-03 | 已完成 | 2026-12-16 | `cma-common` 新增权限码注解 `@RequirePerm`、项目角色端口 `ProjectRoleResolver`、请求内角色上下文 `ProjectRoleContext`、客户数据范围 `CustomerScope`（客户读取未定版数据返回 `40303`）；`cma-auth` 新增 `PermissionInterceptor`（方法级/类级注解、路径变量→查询参数→`X-Project-Id` 依次解析项目、缺失或非成员 `40301`、格式非法 `40001`、未认证 `40101`）与注册配置；`cma-project` 新增 `MyBatisProjectRoleResolver`（按 `member` 表查项目角色）；单元测试 cma-common 8 个、cma-auth 12 个、cma-project 3 个（覆盖率 cma-common 81.2%、cma-auth 81.4%、cma-project 100%），集成测试 `PermissionIT` 5 个：PRD 2.1 权限表与 `Permission` 枚举一致性、4 角色 × 8 权限码逐接口放行/拒绝、非成员全拒、项目上下文三种来源与非法标识、未认证 `40101`；`mvn -B -pl cma-app -am verify` 通过、Checkstyle 通过。**说明**：`CustomerScope.requireFrozen()` 由后续评估/报告查询在读取未定版数据前调用，本任务只提供机制与测试；PR #19 |
 | T1-04 | 已完成 | 2026-12-16 | `cma-project` 项目创建（创建人自动成为项目经理）、列表（只返回本人参与的项目并带出角色）、详情、编辑、归档、取消归档；领域层 `Project`（字段与日期校验、归档状态迁移）与 `Cloud`（aliyun / huawei / tencent / ctyun）；`cma-common` 新增 `ProjectStatus`、`ProjectStatusResolver`、`@AllowArchivedWrite`；`cma-auth` 新增 `ArchivedProjectInterceptor`（带项目上下文的写请求在已归档项目上统一返回 `40302`），项目标识解析抽取为 `ProjectIdResolver`；归档通过 `ActiveTaskStopper` 端口把未结束的采集任务置为 `stopped`；`cma-platform` 新增 `StringArrayTypeHandler` 与 `PlatformConfig`（UTC 时钟）；单元测试 cma-project 46 个（domain 91.8%、app 97.5%、infra 98.8%、api 由 `ProjectControllerTest` 覆盖）、cma-auth 新增 9 个、cma-platform 新增 5 个，集成测试 `ProjectIT` 9 个：创建人成为项目经理、列表只含本人项目、参数校验 `40001`、详情需成员、仅项目经理可编辑、归档后写接口 `40302` 且取消归档后恢复、归档停止进行中的采集任务、跨租户不可见；`mvn -B clean verify` 通过、Checkstyle 通过；已执行 `make openapi` 导出 6 个项目接口与前端类型。**用户决定（2026-12-16）**：采集任务状态词表保持正向白名单（只把 `pending` / `running` 置为 `stopped`），T2-07 定稿后改一行 SQL 补齐。理由：正向白名单失败模式是「漏停」——归档后任务仍在跑，但归档项目 API 层已只读（`40302`），影响可控且可人工补停；反向黑名单（非终态即停）失败模式是「误停已完成任务」、破坏数据语义，更危险。**遗留**：节点上报侧尚未拒绝已归档项目的写入，归档后仍在运行的采集任务可继续入账，待 T2 接入采集任务时一并处理。**说明**：数据保留期调整（PJ-06，P1）未纳入本任务；PR #19 |
 | T1-05 | 已完成 | 2026-12-16 | `cma-project` 成员列表、按账号邀请（租户内已有账号直接加入）、按邮箱邀请客户（新建账号 + 7 天有效的一次性令牌 + 邀请邮件）、修改角色、移除成员，项目至少保留一名项目经理（`40901`）；Flyway `V3__member_invitation.sql` 新增 `invitation` 表（只存令牌摘要，不启用行级安全）；`cma-common` 新增 `Invitation`、`InvitationRepository`、`TokenDigests`；`cma-auth` 新增 `InvitationAcceptService` 与 `POST /api/v1/auth/invitations/{token}/accept`（设置密码并直接返回令牌）；`cma-platform` 新增 `MailSender` / `MailConfig`（未配置 SMTP 时只记录日志并返回邀请链接）；单元测试 cma-common 6、cma-auth 8、cma-platform 4、cma-project 27，集成测试 `MemberIT` 8 个：账号邀请、客户邮箱邀请并接受邀请后只能看到被邀请项目、令牌一次性有效、重复邀请 `40901`、按邮箱邀请服务方角色 `40001`、非项目经理 `40301`、保留至少一名项目经理、移除后权限失效、归档项目写接口 `40302`；`mvn -B clean verify` 通过、Checkstyle 通过；已执行 `make openapi`。**说明**：邀请令牌有效期 7 天、密码至少 8 位为本期取值（PRD 未规定）；邮件未配置时由项目经理手工转发邀请链接；PR #19 |

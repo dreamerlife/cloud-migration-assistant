@@ -28,7 +28,7 @@
 
 - 离线安装脚本 `deploy/offline/install.sh` 首次安装时用 openssl 生成 CA 到 `./data/console/ca`（`ca.crt` / `ca.key`，私钥权限 600），已存在则沿用。
 - **CA 私钥必须纳入备份**，与数据库、对象存储同等级别。丢失后已注册节点无法续签，只能逐台注销后重新注册（每台都要交付工程师生成新令牌）。
-- **数据库备份与恢复使用超级用户**：业务表已启用 `FORCE ROW LEVEL SECURITY`（任务 #14，V6），普通账号（包括表属主）的 `pg_dump` 只能导出当前租户数据，未设置 `app.tenant_id` 时导出为空；`pg_dump` / `pg_restore` 请使用超级用户（或带 `BYPASSRLS` 的备份角色）。
+- **数据库备份与恢复使用超级用户**：业务表已启用 `FORCE ROW LEVEL SECURITY`（任务 #14，V6），普通账号（包括表属主）的 `pg_dump` 只能导出当前租户数据，未设置 `app.tenant_id` 时导出为空；`pg_dump` / `pg_restore` 请使用超级用户（或带 `BYPASSRLS` 的备份角色），见 2.4 数据库账号拆分。
 - 升级镜像时保留 `./data/console` 卷；compose 默认 `CMA_NODE_CA_CERT=/var/lib/cma/ca/ca.crt`、`CMA_NODE_CA_KEY=/var/lib/cma/ca/ca.key`，指向该卷内的 CA，可零中断升级。
 - 从「自动生成」升级到「显式配置」的既有部署：把 `CMA_NODE_CA_CERT` / `CMA_NODE_CA_KEY` 指向卷里已生成的 `ca.crt` / `ca.key` 即可，无需重新注册节点。
 - 手工生成命令见 [configuration.md](configuration.md) 的「节点 CA 与信任根」。
@@ -36,6 +36,22 @@
 ## 2.3 私有化：`CMA_PROFILE` 必须为 `prod`
 
 compose 与 Helm 已默认 `CMA_PROFILE=prod`。若被改为 `dev` / `test` / `it`，`/v3/api-docs` 会**免认证公开全部接口清单**（`SecurityConfig` 只在这三个 profile 下放行），且 `application-prod.yml` 的 OpenAPI 关闭与 CA 自动生成禁用都不生效。
+
+## 2.4 私有化：数据库账号拆分（FORCE RLS，任务 #14）
+
+业务表启用 `FORCE ROW LEVEL SECURITY` 后，表属主也必须遵守租户策略；控制台不能再使用超级用户连接数据库，否则数据库层隔离不会生效。compose 与离线包已拆分为两个账号：
+
+- **PostgreSQL 超级用户**：`POSTGRES_USER=cma`（密码 `DB_PASSWORD`），仅用于初始化、运维与备份恢复（`pg_dump` / `pg_restore`）。
+- **应用账号**：`DB_APP_USER`（默认 `cma_app`，密码 `DB_APP_PASSWORD`，留空时沿用 `DB_PASSWORD`），由 `deploy/compose/initdb/01-app-role.sh` 幂等创建为 **非超级用户、无 `BYPASSRLS`**，拥有 `public` 模式与业务表；控制台以该账号执行 Flyway 与业务读写，新建表属主即应用账号。
+- **新装**：`docker compose up -d` 首次初始化数据卷时自动执行上述脚本。
+- **升级既有数据卷**：`deploy/offline/install.sh` 会先启动 PostgreSQL 并再次执行上述脚本，把 `cma` 名下的表、分区、序列、视图与函数所有权转给 `cma_app` 后再启动其余服务；手工执行等价命令：
+
+```bash
+docker compose exec -T postgres sh /docker-entrypoint-initdb.d/01-app-role.sh
+```
+
+- **本地开发**：`deploy/compose/docker-compose.infra.yml` 同步创建 `cma_app`（密码 `cma`），控制台默认 `DB_USER=cma_app`；旧本地 `pgdata` 卷需执行同一脚本或删除卷重建。
+- **SaaS / 托管数据库**：由 DBA 预置非超级用户表属主账号（不授予 `SUPERUSER` / `BYPASSRLS`），迁移与备份使用独立高权限账号；`.env.example` 已增加 `DB_APP_USER`、`DB_APP_PASSWORD`。
 
 ## 3. 节点安装（T1-12）
 

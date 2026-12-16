@@ -8,6 +8,24 @@ for f in images/*.tar; do docker load -i "$f"; done
 # MinIO 镜像以非 root（UID 65532）运行，数据目录须归该用户（ADR-15）
 mkdir -p data/minio && chown -R 65532:65532 data/minio
 
+# 数据库应用账号（任务 #14 收尾）：应用使用非超级用户表属主（默认 cma_app），
+# 超级用户 cma 只用于初始化、运维与备份恢复。先启动 PostgreSQL 并执行幂等脚本：
+# 新库由入口脚本创建角色与 schema；既有数据卷升级时把既有对象所有权转给应用账号。
+docker compose up -d postgres
+ready=0
+for _ in $(seq 1 60); do
+  if docker compose exec -T postgres pg_isready -U cma -d cma >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+if [ "$ready" -ne 1 ]; then
+  echo 'PostgreSQL 未就绪' >&2
+  exit 1
+fi
+docker compose exec -T postgres sh /docker-entrypoint-initdb.d/01-app-role.sh
+
 # 节点 CA（T1-08）：生产环境禁用自动生成（application-prod.yml），首次安装时生成并落盘。
 # CA 私钥丢失后已注册节点无法续签、只能全部注销重新注册，必须纳入备份。
 CA_DIR=data/console/ca

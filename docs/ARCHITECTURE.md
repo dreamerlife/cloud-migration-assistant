@@ -5,7 +5,7 @@
 | 项 | 内容 |
 |---|---|
 | 产品名称 | 云迁移助手 |
-| 文档版本 | V1.4 |
+| 文档版本 | V1.5 |
 | 发布日期 | 2026-12-16 |
 | 负责人 | 郑鑫 |
 | 需求依据 | 《云迁移助手 产品需求文档》V1.5（`REQUIREMENTS.md`） |
@@ -20,6 +20,7 @@
 | V1.2 | 2026-12-11 | 郑鑫 | 与 PRD V1.4 对齐：迁移执行节点独立镜像、数据库前置检查；定稿 |
 | V1.3 | 2026-12-15 | 郑鑫 | 写回迭代 0 实施决定：实施补充设计决定 5 处、Go 1.26、GitHub Actions CI、MinIO 自建镜像、OpenAPI 生成方式；补登记 ADR-09、ADR-14 ~ ADR-16 |
 | V1.4 | 2026-12-16 | 郑鑫 | 按迭代 0 技术验证评审写回：Agent 短连接采集按内核能力分档与回退标记（ADR-10）、rclone 固定版本与属性同步步骤（ADR-12）、云 API 缺失项经能力上报与主机内采集/客户导入补齐（ADR-13）；需求依据更新为 PRD V1.5 |
+| V1.5 | 2026-12-16 | 郑鑫 | 按迭代 1 评审修订 5.4 多租户隔离：FORCE ROW LEVEL SECURITY、`node_directory` 与无租户上下文路径（节点注册/握手/gRPC 回调/定时任务）、非超级用户应用账号与备份恢复约束；10.1 仓库目录同步根目录管理与报告文档布局 |
 
 ---
 
@@ -300,11 +301,14 @@ Agent 采集能力分档（ADR-10）：主机 Agent 统一采用 `/proc/net` + s
 
 | 层 | 措施 |
 |---|---|
-| 应用层 | 请求进入时解析租户写入上下文；MyBatis-Plus 租户插件自动追加 `tenant_id` 条件 |
-| 数据库层 | 业务表启用行级安全，策略为 `tenant_id = current_setting('app.tenant_id')`；连接取出后先设置该参数 |
+| 应用层 | 请求进入时解析租户写入上下文（`TenantContext`）；MyBatis-Plus 租户插件自动追加 `tenant_id` 条件；无租户上下文或未启用行级安全的表由仓储显式带租户条件 |
+| 数据库层 | 业务表启用并强制行级安全（`FORCE ROW LEVEL SECURITY`，V6），策略为 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`；连接取出后由 `TenantAwareDataSource` 执行 `set_config('app.tenant_id', …)`，无租户上下文写入哨兵租户；表属主同样受策略约束，应用数据库账号必须是非超级用户且不带 `BYPASSRLS`（默认 `cma_app`），超级用户（默认 `cma`）仅用于初始化与备份恢复；未设置会话参数的查询看到 0 行而不是报错 |
+| 无租户上下文路径 | 节点注册：校验令牌后在事务开始前按令牌租户建立上下文，再在同一事务内写 `node` 与 `node_directory`；节点握手：先从不启用 RLS 的 `node_directory` 按 `node_id` 解析租户，再建立上下文查询 `node`；gRPC 流内每条回调、SSE 节点推送（按订阅租户）与账本清理（按 `node_directory` 中的租户）均显式建立并恢复上下文 |
 | 文件存储 | 对象路径前缀为 `{tenant_id}/{project_id}/`，读取时校验前缀 |
-| 节点 | 节点证书中包含租户标识，控制台按证书确定租户，节点无法上报到其他租户 |
+| 节点 | 节点证书 CN 为 `node_id`；控制台先经 `node_directory` 解析节点所属租户并建立上下文后鉴权与处理上报，节点无法上报到其他租户 |
 | 模型调用 | 调用日志按租户存储；SaaS 版不在提示词中混入其他租户数据 |
+
+运维约束：数据库备份与恢复必须使用超级用户（或带 `BYPASSRLS` 的备份角色），普通账号（包括表属主）的 `pg_dump` 只能导出当前租户数据；未设置 `app.tenant_id` 的 DBA 查询看到 0 行，需要时先执行 `select set_config('app.tenant_id', '<租户 UUID>', false)`；后续 Flyway 脚本若包含对业务表的回填 DML，需在同一脚本内先建立 `app.tenant_id` 上下文或由超级用户执行。
 
 ---
 
@@ -399,6 +403,7 @@ public interface CloudProvider {
 | 高可用 | 两台控制台服务器 + 客户提供的 PostgreSQL 主从 | 每台 8 vCPU、16 GB 内存 |
 
 - 交付物：离线镜像包、安装脚本、升级脚本、规格目录离线更新包。
+- 数据库账号：应用使用非超级用户表属主账号（默认 `cma_app`），超级用户（默认 `cma`）仅用于初始化、运维与备份恢复；私有化 compose 由 `initdb/01-app-role.sh` 幂等创建应用账号并在升级时转移既有对象所有权，SaaS/托管数据库须由 DBA 按同样口径预置账号。
 - 模型：在配置中填写客户内网 DeepSeek 或通义千问服务的地址与密钥；未填写时助手为规则问答。
 - 文件存储默认使用随包部署的 MinIO（使用项目基于官方源码自建的镜像 `ghcr.io/<owner>/minio`，ADR-15），可改为客户已有的 S3 兼容存储。
 
@@ -452,6 +457,10 @@ public interface CloudProvider {
 
 ```
 cloud-migration-assistant/
+├── README.md                    # 项目说明
+├── CHANGELOG.md                 # 版本变更记录
+├── IMPLEMENTATION.md            # 一期实施计划与任务进展（附录 B）
+├── iterations/                  # 迭代交付报告与模板
 ├── web/                         # 前端（Vue 3 + QDS-FE）
 │   ├── src/
 │   │   ├── api/                 # 由 OpenAPI 生成的请求与类型
@@ -501,7 +510,7 @@ cloud-migration-assistant/
 │   ├── images/                  # 自建镜像构建（MinIO，ADR-15）
 │   ├── offline/                 # 离线包构建脚本
 │   └── test/                    # 技术验证环境（不进入生产部署）
-├── docs/                        # PRD、架构、接口文档、使用说明
+├── docs/                        # 工程技术文档（PRD、架构、接口、数据库、协议、ADR、运维、交付材料、界面规则）
 └── .github/workflows/           # GitHub Actions 流水线（ADR-14）
 ```
 
@@ -523,8 +532,8 @@ cma-cloud-* ──► cma-cloud-api
 | 项 | 规则 |
 |---|---|
 | 版本号 | 语义化版本 `主.次.修订`；一期发布为 1.0.0 |
-| 分支 | `main` 保持可发布；功能分支 `feat/<需求编号>-<描述>`（如 `feat/E-12-override`）；修复分支 `fix/<描述>`；发布分支 `release/<版本>` |
-| 合并 | 合并请求需 1 人评审，流水线全部通过 |
+| 分支 | `main` 保持可发布；迭代分支 `feat/iter-N`（全部迭代任务与迭代报告共用，每迭代只提 1 个 PR）；必要时的独立任务分支 `feat/<任务编号>-<描述>`（如 `feat/T4-06-sixr`）；修复分支 `fix/<描述>`；发布分支 `release/<版本>` |
+| 合并 | 合并请求需 1 人评审，流水线全部通过（分支保护必需检查 `ci-ok`） |
 | 提交信息 | Conventional Commits，关联需求编号 |
 | 兼容 | 控制台兼容当前与上一个版本的节点；节点升级由控制台推送 |
 

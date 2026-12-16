@@ -33,7 +33,8 @@ nodeGateway:
   # 留空时由交付工程师在「采集节点」页手工填写。
   publicGrpcAddress: ""
 
-# 托管服务，由所在云提供
+# 托管服务，由所在云提供；externalPostgres 密钥 cma-db 的 username 须为非超级用户表属主应用账号（FORCE RLS 生效前提），
+# 密码与迁移/备份用的超级用户账号分离（见 docs/ops/deployment.md 2.4）
 externalPostgres: { host: "", database: cma, existingSecret: cma-db }
 externalRedis: { host: "", existingSecret: cma-redis }
 objectStorage: { endpoint: "", bucket: cma, existingSecret: cma-oss }

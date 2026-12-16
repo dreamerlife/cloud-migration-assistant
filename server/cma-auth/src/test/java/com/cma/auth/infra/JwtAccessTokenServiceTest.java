@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,7 +58,11 @@ class JwtAccessTokenServiceTest {
     void tamperedTokenRejected() {
         JwtAccessTokenService jwt = service(SECRET, Duration.ofMinutes(15));
         String token = jwt.issue(PRINCIPAL);
-        String tampered = token.substring(0, token.length() - 2) + (token.endsWith("A") ? "B" : "A") + token.charAt(token.length() - 1);
+        // 篡改签名段首字符：必然改变签名数据位，避免末位 base64url 填充位导致篡改无效或原位等于新字符
+        int signatureStart = token.lastIndexOf('.') + 1;
+        char replacement = token.charAt(signatureStart) == 'A' ? 'B' : 'A';
+        String tampered = token.substring(0, signatureStart) + replacement + token.substring(signatureStart + 1);
+        assertNotEquals(token, tampered);
         assertTrue(jwt.parse(tampered).isEmpty());
     }
 

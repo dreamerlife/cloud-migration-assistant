@@ -100,5 +100,5 @@
   - 协议文档 `docs/protocol/node-v1.md` 已同步「序号语义（T1-09）」表格。
 - **gRPC keepalive 按第 5 节建议值接入**（本节原为「建议 T1-09 接入」）。节点 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`；控制台 `grpc.server.keep-alive-time=30s`、`keep-alive-timeout=10s`、`permit-keep-alive-time=10s`、`permit-keep-alive-without-calls=true`。**net.devh 默认 `permit-keep-alive-time` 为 5 分钟，必须显式放行到小于节点 PING 间隔**，否则节点 PING 被判 `too_many_pings` 而收到 GOAWAY。
 - **证书续签**：节点在已建立的流内提交 `CertRenewRequest`（`seq = 0`），握手成功后立即复查一次、此后每小时复查，同一连接只允许一个在途请求；收到响应后依次校验「证书与新私钥配对 → 由响应中的 CA 签发 → CN 等于自身节点标识」，任一步失败都不改动磁盘并在下一周期重试；写盘成功后**立即断开重连**用新证书重新握手（退避重置为 1 秒，不回调 `OnDisconnect`），以便当场验证新证书可用。响应中的 CA 与本地 CA 按 DER 去重合并，支持轮换期双信任。
-- **联调结论**：`deploy/test/t1-09/`（openssl 生成 CA 与服务端证书、mTLS、prod profile）实测注册后 2 秒上线、**控制台重启后 8 秒恢复连接**（任务完成标准 ≤ 60 秒）、心跳账本行数 0。联调中发现并修复了两个只影响显式配置 CA 的签发缺陷（EC 私钥算法名判断、issuer DN 编码），见 `docs/CHANGELOG.md`。
+- **联调结论**：`deploy/test/t1-09/`（openssl 生成 CA 与服务端证书、mTLS、prod profile）实测注册后 2 秒上线、**控制台重启后 8 秒恢复连接**（任务完成标准 ≤ 60 秒）、心跳账本行数 0。联调中发现并修复了两个只影响显式配置 CA 的签发缺陷（EC 私钥算法名判断、issuer DN 编码），见 `CHANGELOG.md`。
 - 未改动 proto 字段；重连退避（1 s → 30 s，成功后重置）与第 1 节的 1000 次压测结论不变。
