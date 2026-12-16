@@ -44,7 +44,15 @@ services:
       GRPC_TLS_CERT: "${GRPC_TLS_CERT:-/etc/cma/node-tls/tls.crt}"
       GRPC_TLS_KEY: "${GRPC_TLS_KEY:-/etc/cma/node-tls/tls.key}"
       GRPC_TLS_CA: "${GRPC_TLS_CA:-/etc/cma/node-tls/ca.crt}"
-    volumes: [./certs/node-tls:/etc/cma/node-tls:ro]
+      # 内置节点 CA（T1-08）：未显式配置时自动生成到 CMA_NODE_CA_DIR；生产环境应挂载同一份 CA 并备份私钥
+      CMA_NODE_CA_CERT: "${CMA_NODE_CA_CERT:-}"
+      CMA_NODE_CA_KEY: "${CMA_NODE_CA_KEY:-}"
+      CMA_NODE_CA_DIR: "${CMA_NODE_CA_DIR:-/var/lib/cma/ca}"
+      CMA_NODE_CA_AUTO_GENERATE: "${CMA_NODE_CA_AUTO_GENERATE:-true}"
+      CMA_NODE_SWEEP_INTERVAL_MS: "${CMA_NODE_SWEEP_INTERVAL_MS:-30000}"
+    volumes:
+      - ./certs/node-tls:/etc/cma/node-tls:ro
+      - ./data/console:/var/lib/cma    # 自动生成的节点 CA 落在该卷，升级镜像后仍需保留
   web:
     image: cma/web:${CMA_VERSION}
     restart: always

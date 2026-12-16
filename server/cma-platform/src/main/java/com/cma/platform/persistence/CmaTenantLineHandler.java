@@ -23,10 +23,11 @@ public class CmaTenantLineHandler implements TenantLineHandler {
      * 不带租户条件的表：
      * tenant 本身；app_user 在登录时尚未建立租户上下文，租户条件由仓储显式追加；
      * invitation 同理（接受邀请发生在登录之前，令牌摘要全库唯一）；
+     * node_registration_token 同理（节点注册发生在建立 mTLS 长连接之前，令牌摘要全库唯一）；
      * Flyway 的迁移记录表不属于业务数据。
      */
     private static final Set<String> IGNORED_TABLES =
-            Set.of("tenant", "app_user", "invitation", "flyway_schema_history");
+            Set.of("tenant", "app_user", "invitation", "node_registration_token", "flyway_schema_history");
 
     @Override
     public Expression getTenantId() {

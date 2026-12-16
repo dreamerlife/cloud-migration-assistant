@@ -9,7 +9,9 @@ import com.cma.node.v1.NodeMode;
 import com.cma.node.v1.NodeServiceGrpc;
 import com.cma.node.v1.Welcome;
 import com.cma.nodegateway.TestTls;
+import com.cma.nodegateway.app.NodeRegistryService;
 import com.cma.nodegateway.app.NodeSessionRegistry;
+import com.cma.nodegateway.domain.NodeRecord;
 import com.cma.nodegateway.domain.NodeSession;
 import com.cma.nodegateway.domain.ProtocolNegotiator;
 import com.cma.nodegateway.infra.NodeGatewayConfiguration;
@@ -24,9 +26,13 @@ import io.grpc.stub.StreamObserver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -40,7 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-/** T0-06：gRPC 双向流经 mTLS 的端到端验证（协议协商、心跳、Ack、重连替换）。 */
+/** T0-06、T1-08：gRPC 双向流经 mTLS 的端到端验证（协议协商、心跳、Ack、重连替换）。 */
 class NodeConnectServiceMtlsTest {
 
     private static final long TIMEOUT_SECONDS = 5;
@@ -54,8 +60,13 @@ class NodeConnectServiceMtlsTest {
         registry = new NodeSessionRegistry();
         NodeGatewayProperties properties = new NodeGatewayProperties();
         properties.setHeartbeatSeconds(30);
+        NodeRegistryService nodeRegistry = Mockito.mock(NodeRegistryService.class);
+        NodeRecord registered = new NodeRecord(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "collect",
+                "node-1", null, "serial", Instant.now().plus(Duration.ofDays(365)), Instant.now(), null, 0, null);
+        Mockito.when(nodeRegistry.authenticate(Mockito.anyString(), Mockito.anyString())).thenReturn(registered);
+        Mockito.when(nodeRegistry.accept(Mockito.any(), Mockito.any())).thenReturn(true);
         NodeConnectService service = new NodeConnectService(registry,
-                new ProtocolNegotiator(List.of(ProtocolNegotiator.V1)), properties);
+                new ProtocolNegotiator(List.of(ProtocolNegotiator.V1)), nodeRegistry, properties);
         NettyServerBuilder builder = NettyServerBuilder.forPort(0);
         NodeGatewayConfiguration.applyTls(builder, TestTls.serverCert(), TestTls.serverKey(), TestTls.ca());
         server = builder.addService(service)

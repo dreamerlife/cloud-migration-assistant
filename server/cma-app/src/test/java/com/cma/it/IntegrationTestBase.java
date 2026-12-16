@@ -43,5 +43,7 @@ public abstract class IntegrationTestBase {
         registry.add("cma.storage.access-key", MINIO::getUserName);
         registry.add("cma.storage.secret-key", MINIO::getPassword);
         registry.add("cma.storage.bucket", () -> "cma-it");
+        // 内置 CA 的自动生成目录：放在临时目录，避免污染工作区
+        registry.add("cma.node-gateway.ca.directory", () -> System.getProperty("java.io.tmpdir") + "/cma-it-ca");
     }
 }

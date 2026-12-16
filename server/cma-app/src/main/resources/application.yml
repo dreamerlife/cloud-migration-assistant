@@ -67,11 +67,17 @@ cma:
     archived-days: 180
   node-gateway:
     heartbeat-seconds: 30                 # Welcome 下发给节点的心跳间隔，控制台 90 秒未收到判定离线
+    sweep-interval-ms: ${CMA_NODE_SWEEP_INTERVAL_MS:30000}  # 离线会话清理周期
     tls:
       enabled: ${GRPC_TLS_ENABLED:false}  # 生产环境必须为 true（mTLS，ADR-09）
       certificate-chain: ${GRPC_TLS_CERT:}
       private-key: ${GRPC_TLS_KEY:}
       trust-store: ${GRPC_TLS_CA:}
+    ca:                                   # 内置 CA：签发节点证书（1 年，到期前 30 天续签）
+      certificate: ${CMA_NODE_CA_CERT:}   # 显式配置时直接加载；留空则自动生成
+      private-key: ${CMA_NODE_CA_KEY:}
+      directory: ${CMA_NODE_CA_DIR:./data/ca}
+      auto-generate: ${CMA_NODE_CA_AUTO_GENERATE:true}
 
 management:
   endpoints:

@@ -5,6 +5,8 @@ import com.cma.auth.app.InvitationAcceptService;
 import com.cma.config.OpenApiConfig;
 import com.cma.platform.audit.AuditQueryService;
 import com.cma.platform.audit.AuditService;
+import com.cma.nodegateway.app.NodeManagementService;
+import com.cma.nodegateway.app.NodeRegistrationService;
 import com.cma.project.app.MemberService;
 import com.cma.project.app.ProjectService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -105,6 +107,16 @@ class OpenApiExportTest {
         @Bean
         AuditService auditService() {
             return Mockito.mock(AuditService.class);
+        }
+
+        @Bean
+        NodeRegistrationService nodeRegistrationService() {
+            return Mockito.mock(NodeRegistrationService.class);
+        }
+
+        @Bean
+        NodeManagementService nodeManagementService() {
+            return Mockito.mock(NodeManagementService.class);
         }
     }
 

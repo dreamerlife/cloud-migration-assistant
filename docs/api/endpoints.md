@@ -39,14 +39,25 @@
 
 ## 节点
 
-计划任务：T1-08、T1-12
+计划任务：T1-12（节点状态 SSE 推送）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| POST | `/nodes/registration-tokens` | 生成注册令牌 | VIEW | 计划 |
-| GET | `/nodes` | 节点列表 | WORKBENCH | 计划 |
-| DELETE | `/nodes/{nodeId}` | 注销节点 | VIEW | 计划 |
+| POST | `/projects/{projectId}/nodes/registration-tokens` | 生成注册令牌（24 小时有效、单次使用） | TASK | 已实现（T1-08） |
+| GET | `/projects/{projectId}/nodes` | 节点列表（模式、版本、在线状态、最后心跳） | WORKBENCH | 已实现（T1-08） |
+| DELETE | `/projects/{projectId}/nodes/{nodeId}` | 注销节点并断开长连接 | TASK | 已实现（T1-08） |
+| POST | `/nodes/register` | 节点注册：令牌 + CSR 换 mTLS 证书 | 免认证（令牌鉴权） | 已实现（T1-08） |
 | GET | `/stream/nodes` | 节点状态推送（SSE） | WORKBENCH | 计划 |
+
+节点按项目注册（用户决定：`node` 表增加 `project_id`），因此接口挂在项目路径下按项目角色校验。
+权限码从迭代 0 文档的 `VIEW` 调整为 `TASK`（仅交付工程师）：注册令牌等于授予一台服务器接入控制台的权限，
+PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
+
+生成注册令牌请求体 `{ "mode": "collect" | "migrate" }`，返回 `{ token, mode, expiresAt }`；明文令牌只返回一次，仓储只保存 SHA-256 摘要。
+
+节点注册请求体 `{ "token", "name", "csrPem" }`（`csrPem` 为节点生成的 PKCS#10 CSR，私钥不离开节点），返回 `{ nodeId, mode, certificatePem, caCertificatePem, expiresAt }`。令牌无效、已使用或已过期统一返回 `40001`。证书由内置 CA 签发，CN 为节点标识，有效期 1 年；节点在到期前 30 天通过已建立的 mTLS 流提交 `CertRenewRequest` 续签。
+
+节点列表项为 `{ id, projectId, mode, name, version, online, lastSeen, registeredAt, certExpiresAt, lastSeq, revoked }`；`online` 由 `lastSeen` 派生（90 秒未收到上行消息即离线），不单独持久化。
 
 ## 审计
 

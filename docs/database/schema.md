@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V4 |
+| 当前版本 | V5 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用行级安全，策略 `tenant_id = current_setting('app.tenant_id')::uuid`（架构 5.4） |
@@ -20,6 +20,8 @@
 | [`project`](#project) | 项目（PJ-01、PJ-02、PJ-06） | — |
 | [`member`](#member) | 项目成员与角色（PJ-03） | — |
 | [`node`](#node) | 采集节点与迁移执行节点 | — |
+| [`node_registration_token`](#node_registration_token) | 节点注册令牌（24 小时、单次） | — |
+| [`node_upload`](#node_upload) | 上报序号账本（按序号幂等） | — |
 | [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
@@ -126,9 +128,46 @@
 | tenant_id | `uuid` | not null | — |
 | mode | `varchar(16)` | not null | collect / migrate |
 | name | `varchar(64)` | not null | — |
-| version | `varchar(32)` | — | — |
-| cert_expires_at | `timestamptz` | — | — |
-| last_seen | `timestamptz` | — | — |
+| version | `varchar(32)` | — | 握手时由节点上报 |
+| project_id | `uuid` | references project(id) | V5 新增；节点按项目注册，接口按项目角色校验（用户决定） |
+| cert_serial | `varchar(64)` | — | V5 新增；当前节点证书序列号 |
+| cert_expires_at | `timestamptz` | — | 节点证书到期时间（1 年，到期前 30 天续签） |
+| registered_at | `timestamptz` | — | V5 新增 |
+| last_seen | `timestamptz` | — | 最后一次上行消息时间；在线状态由它派生（90 秒未收到即离线） |
+| last_seq | `bigint` | not null default 0 | V5 新增；已处理的最大上报序号 |
+| revoked_at | `timestamptz` | — | V5 新增；注销时间 |
+
+索引：`node_project_idx (tenant_id, project_id, last_seen desc)`（V5）。
+
+### node_registration_token
+
+节点注册令牌（T1-08，架构 7.3）：24 小时有效、单次使用，只保存令牌摘要。
+不启用行级安全（注册请求尚无租户上下文），与 `invitation` 同理。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | 节点归属项目 |
+| token_hash | `varchar(64)` | not null unique | 令牌 SHA-256 摘要 |
+| mode | `varchar(16)` | not null | collect / migrate |
+| expires_at | `timestamptz` | not null | 生成时间 + 24 小时 |
+| used_at | `timestamptz` | — | 使用后写入，保证单次有效 |
+| created_by | `uuid` | not null | — |
+| created_at | `timestamptz` | not null default now() | — |
+
+### node_upload
+
+上报序号账本（T1-08，架构 9 断连续传）：同一节点同一序号只入账一次。
+启用行级安全；每日清理早于 14 天的记录（节点本地队列保留 7 天）。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| node_id | `uuid` | not null references node(id) | 与 seq 组成主键 |
+| tenant_id | `uuid` | not null | — |
+| seq | `bigint` | not null | 上报序号 |
+| kind | `varchar(32)` | not null | 消息类型（`NodeMessage.BodyCase` 名） |
+| received_at | `timestamptz` | not null default now() | — |
 
 ### application
 

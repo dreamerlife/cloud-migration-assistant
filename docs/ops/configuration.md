@@ -35,8 +35,22 @@
 | `GRPC_TLS_CERT` | （空） | gRPC 服务端证书链（PEM 文件路径，PKCS#8 私钥对应），启用时必填 |
 | `GRPC_TLS_KEY` | （空） | gRPC 服务端私钥（PEM 文件路径），启用时必填 |
 | `GRPC_TLS_CA` | （空） | 签发节点客户端证书的 CA（PEM 文件路径），启用时必填；用于校验节点证书 |
+| `CMA_NODE_SWEEP_INTERVAL_MS` | `30000` | 离线会话清理周期（毫秒）；超过 90 秒未收到上行消息的会话会被关闭（T1-08） |
+| `CMA_NODE_CA_CERT` | （空） | 内置节点 CA 证书（PEM 文件路径）；与 `CMA_NODE_CA_KEY` 同时设置时直接加载，否则按 `CMA_NODE_CA_AUTO_GENERATE` 处理（T1-08） |
+| `CMA_NODE_CA_KEY` | （空） | 内置节点 CA 私钥（PEM 文件路径，PKCS#8）；**生产环境必须显式配置并备份**，丢失后已签发的节点证书无法续签（T1-08） |
+| `CMA_NODE_CA_DIR` | `./data/ca` | 未显式配置 CA 时自动生成的存放目录（`ca.crt` / `ca.key`） |
+| `CMA_NODE_CA_AUTO_GENERATE` | `true` | 未显式配置 CA 时是否自动生成自签 CA（EC P-256，有效期 10 年）；设为 `false` 且未配置 CA 时控制台启动失败 |
 
-固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒。
+### 节点 CA 与信任根（T1-08，架构 7.3）
+
+控制台内置 CA 负责为节点签发客户端证书：节点在 `POST /api/v1/nodes/register` 提交 CSR，**私钥不离开节点**，控制台签发有效期 1 年的证书（CN = 节点标识，扩展密钥用法仅 `clientAuth`，SAN URI `urn:cma:node:{节点标识}`），到期前 30 天在 gRPC 流内用 `CertRenewRequest` / `CertRenewResponse` 续签。
+
+- **节点侧信任根**：节点应使用注册响应中的 `caCertificatePem` 作为 `ca` 配置项（校验服务端证书），不要另外内置 CA 证书。
+- **服务端证书**：建议由同一 CA 签发，使节点只需信任一个根；也可使用客户现有 CA 签发的服务端证书，此时节点仍需信任内置 CA（`caCertificatePem`）与该服务端 CA 两条链。
+- **多副本部署必须显式配置 CA**：自动生成的 CA 落在容器本地目录，各副本各生成一份，会导致 A 副本签发的节点证书在 B 副本上校验失败、节点在负载均衡后随机握手失败。Helm 与多副本 compose 必须把同一份 CA 证书与私钥挂载到全部副本（`CMA_NODE_CA_CERT` / `CMA_NODE_CA_KEY`）。单副本私有化部署可依赖自动生成，但生成后必须立即备份 `ca.key`——**CA 私钥丢失后已注册节点无法续签，只能全部注销重新注册**。
+- 自动生成时启动日志会输出 `warn` 级别提示（含目录绝对路径），生产环境不应忽略。
+
+固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒、节点注册令牌有效期 24 小时且单次使用、上报序号账本保留 14 天（每日 03:20 清理）。
 
 认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。
 
@@ -46,14 +60,16 @@
 
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
-| `node_id` | （空，必填） | 节点标识，握手 `Hello` 中上报；由注册流程分配（T1-08） |
+| `node_id` | （空，必填） | 节点标识，握手 `Hello` 中上报；由注册流程分配，必须与客户端证书 CN 一致，否则握手返回 `40301`（T1-08） |
 | `console` | （空，必填） | 控制台地址 `host:443`；经负载均衡对外 443 |
-| `cert` / `key` / `ca` | （空，必填） | 节点客户端证书、私钥与 CA（PEM 文件路径）；证书由控制台签发（T1-08） |
+| `cert` / `key` / `ca` | （空，必填） | 节点客户端证书、私钥与 CA（PEM 文件路径）；证书由控制台内置 CA 签发，`ca` 建议直接使用注册响应中的 `caCertificatePem`（T1-08） |
 | `https_proxy` | （空） | 出网 HTTP CONNECT 代理 `http://[user:pass@]host:port`；设置后经 CONNECT 隧道建立 mTLS，支持 Basic 认证。未配置该项时回退读取环境变量 `HTTPS_PROXY` / `https_proxy`（配置项优先） |
 | `data_dir` | `/var/lib/cma` | 本地数据目录（SQLite 缓存、凭据保险箱） |
 | `agent_listen` | `:8443` | Agent 接入监听地址 |
 
 节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。
+
+节点注册流程（T1-08）：交付工程师在控制台「采集节点」页生成注册令牌（24 小时有效、单次使用，权限码 `TASK`）→ 节点用令牌调用 `POST /api/v1/nodes/register` 提交名称与 CSR → 控制台返回节点标识、客户端证书与 CA 证书 → 节点把三者写入 `node.yaml` 后以 mTLS 建立 `NodeService.Connect` 长连接。证书到期前 30 天由节点在长连接内自动续签，无需重新注册。
 
 ## 云 API 采集环境变量（T0-10，ADR-13）
 

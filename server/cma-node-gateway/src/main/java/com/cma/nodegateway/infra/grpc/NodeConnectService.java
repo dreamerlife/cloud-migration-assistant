@@ -1,12 +1,19 @@
 package com.cma.nodegateway.infra.grpc;
 
+import com.cma.common.BizException;
+import com.cma.common.ErrorCode;
+import com.cma.common.TenantContext;
 import com.cma.node.v1.Ack;
+import com.cma.node.v1.CertRenewResponse;
 import com.cma.node.v1.ConsoleMessage;
 import com.cma.node.v1.Hello;
 import com.cma.node.v1.NodeMessage;
 import com.cma.node.v1.NodeServiceGrpc;
 import com.cma.node.v1.Welcome;
+import com.cma.nodegateway.app.NodeRegistryService;
 import com.cma.nodegateway.app.NodeSessionRegistry;
+import com.cma.nodegateway.domain.NodeCertificateAuthority;
+import com.cma.nodegateway.domain.NodeRecord;
 import com.cma.nodegateway.domain.NodeSession;
 import com.cma.nodegateway.domain.ProtocolNegotiator;
 import io.grpc.Status;
@@ -18,20 +25,23 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * NodeService.Connect 双向流服务端（T0-06）：Hello/Welcome 协议协商、心跳应答、序号 Ack、
- * 单节点单活跃流（重连时替换并关闭旧流）。任务下发与持久化在后续任务接入。
+ * NodeService.Connect 双向流服务端（T0-06、T1-08）：
+ * Hello/Welcome 协议协商、mTLS 证书与节点标识一致性校验、心跳落库、按序号幂等接收上报、
+ * 单节点单活跃流（重连时替换并关闭旧流）、证书续签。
  */
 @GrpcService
 public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
 
     private final NodeSessionRegistry registry;
     private final ProtocolNegotiator negotiator;
+    private final NodeRegistryService nodeRegistry;
     private final int heartbeatSeconds;
 
     public NodeConnectService(NodeSessionRegistry registry, ProtocolNegotiator negotiator,
-            NodeGatewayProperties properties) {
+            NodeRegistryService nodeRegistry, NodeGatewayProperties properties) {
         this.registry = registry;
         this.negotiator = negotiator;
+        this.nodeRegistry = nodeRegistry;
         this.heartbeatSeconds = properties.getHeartbeatSeconds();
     }
 
@@ -66,6 +76,7 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
 
         private final StreamObserver<ConsoleMessage> observer;
         private NodeSession session;
+        private NodeRecord node;
         private NodeSessionRegistry.Entry entry;
         private boolean finished;
 
@@ -91,13 +102,21 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
             if (message.hasHeartbeat()) {
                 session.onHeartbeat(now, message.getHeartbeat().getRunningTasks());
             }
-            if (message.getSeq() > 0) {
-                session.acknowledge(message.getSeq());
-                if (!sendLocked(ConsoleMessage.newBuilder()
-                        .setAck(Ack.newBuilder().setSeq(message.getSeq()))
-                        .build())) {
-                    return;
+            try {
+                nodeRegistry.touch(node, node.version());
+                if (message.hasCertRenewRequest()) {
+                    handleRenew(message.getCertRenewRequest().getCsrPem());
+                } else if (nodeRegistry.accept(node, message)) {
+                    session.acknowledge(message.getSeq());
                 }
+            } catch (BizException e) {
+                failLocked(statusOf(e).withDescription(e.getMessage()));
+                return;
+            }
+            if (message.getSeq() > 0) {
+                sendLocked(ConsoleMessage.newBuilder()
+                        .setAck(Ack.newBuilder().setSeq(message.getSeq()))
+                        .build());
             }
         }
 
@@ -117,11 +136,27 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
                         "unsupported protocol; server supports " + negotiator.supported()));
                 return;
             }
+            NodeRecord registered;
+            try {
+                registered = nodeRegistry.authenticate(ClientCertificateInterceptor.CLIENT_COMMON_NAME.get(),
+                        hello.getNodeId());
+            } catch (BizException e) {
+                failLocked(statusOf(e).withDescription(e.getMessage()));
+                return;
+            }
             NodeSession newSession = new NodeSession(hello.getNodeId(), hello.getMode().name(),
                     hello.getVersion(), protocol.get(), Instant.now());
             NodeSessionRegistry.Registration registration = registry.register(newSession, this::supersede);
             this.session = newSession;
+            this.node = registered.withVersion(hello.getVersion());
             this.entry = registration.current();
+            TenantContext.set(registered.tenantId().toString(), registered.id().toString());
+            try {
+                nodeRegistry.touch(registered, hello.getVersion());
+            } catch (BizException e) {
+                failLocked(statusOf(e).withDescription(e.getMessage()));
+                return;
+            }
             registration.replaced().ifPresent(previous -> {
                 try {
                     previous.closer().run();
@@ -135,6 +170,16 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
                             .setHeartbeatSeconds(heartbeatSeconds))
                     .build();
             sendLocked(welcome);
+        }
+
+        private void handleRenew(String csrPem) {
+            NodeCertificateAuthority.IssuedCertificate certificate = nodeRegistry.renew(node, csrPem);
+            sendLocked(ConsoleMessage.newBuilder()
+                    .setCertRenewResponse(CertRenewResponse.newBuilder()
+                            .setCertificatePem(certificate.certificatePem())
+                            .setCaCertificatePem(nodeRegistry.caCertificatePem())
+                            .setExpiresAt(certificate.expiresAt().getEpochSecond()))
+                    .build());
         }
 
         @Override
@@ -168,9 +213,9 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
             unregisterLocked();
         }
 
-        /** 同一节点建立新连接时关闭旧流。 */
+        /** 同一节点建立新连接或会话超时清理时关闭旧流。 */
         private synchronized void supersede() {
-            failLocked(Status.ABORTED.withDescription("superseded by a new connection"));
+            failLocked(Status.ABORTED.withDescription("connection closed by console"));
         }
 
         private void failLocked(Status status) {
@@ -204,6 +249,18 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
             if (session != null && entry != null) {
                 registry.unregister(session.getNodeId(), entry);
             }
+            TenantContext.clear();
         }
+    }
+
+    private static Status statusOf(BizException e) {
+        ErrorCode code = e.errorCode();
+        return switch (code) {
+            case UNAUTHORIZED -> Status.UNAUTHENTICATED;
+            case FORBIDDEN -> Status.PERMISSION_DENIED;
+            case NOT_FOUND -> Status.NOT_FOUND;
+            case BAD_REQUEST -> Status.INVALID_ARGUMENT;
+            default -> Status.INTERNAL;
+        };
     }
 }

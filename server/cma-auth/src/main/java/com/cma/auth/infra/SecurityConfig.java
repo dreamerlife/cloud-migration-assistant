@@ -42,7 +42,9 @@ public class SecurityConfig {
                             .requestMatchers("/api/v1/public/**").permitAll()
                             .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout")
                             .permitAll()
-                            .requestMatchers("/api/v1/auth/invitations/**").permitAll();
+                            .requestMatchers("/api/v1/auth/invitations/**").permitAll()
+                            // 节点注册：免认证，由 24 小时单次有效的注册令牌鉴权（T1-08）
+                            .requestMatchers("/api/v1/nodes/register").permitAll();
                     if (openApiPublic) {
                         a.requestMatchers("/v3/api-docs", "/v3/api-docs/**").permitAll();
                     }

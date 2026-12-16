@@ -44,6 +44,7 @@
 | connection_batch | `ConnectionBatch` | 6 | — |
 | audit_batch | `AuditBatch` | 7 | — |
 | migration_progress | `MigrationProgress` | 8 | — |
+| cert_renew_request | `CertRenewRequest` | 9 | 证书续签（T1-08）：提交 CSR，私钥不离开节点 |
 | seq | `uint64` | 15 | 断连续传序号，控制台按序号幂等写入；`seq = 0` 不要求确认 |
 
 ### ConsoleMessage
@@ -55,6 +56,18 @@
 | migration_task | `MigrationTask` | 3 | — |
 | task_control | `TaskControl` | 4 | — |
 | ack | `Ack` | 5 | — |
+| cert_renew_response | `CertRenewResponse` | 6 | 证书续签结果（T1-08） |
+
+### CertRenewRequest / CertRenewResponse
+
+节点在证书到期前 30 天，通过已建立的 mTLS 流提交 CSR；控制台用内置 CA 签发新证书（有效期 1 年）。
+
+| 消息 | 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|---|
+| CertRenewRequest | csr_pem | `string` | 1 | PKCS#10 CSR（PEM） |
+| CertRenewResponse | certificate_pem | `string` | 1 | 节点证书（PEM） |
+| CertRenewResponse | ca_certificate_pem | `string` | 2 | CA 证书链（PEM），便于节点轮换 CA |
+| CertRenewResponse | expires_at | `int64` | 3 | 证书到期时间（Unix 秒） |
 
 ### Hello
 

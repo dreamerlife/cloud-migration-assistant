@@ -18,6 +18,14 @@ nodeGateway:
   tls:
     enabled: false
     existingSecret: cma-node-tls   # 密钥含 tls.crt、tls.key、ca.crt（节点 mTLS，ADR-09）
+  ca:
+    # 内置节点 CA（T1-08）。控制台多副本时必须由全部副本共用同一份 CA：
+    # 各副本各自自动生成会导致节点证书在部分副本上校验失败、握手随机失败。
+    # 留空 existingSecret 且 autoGenerate=false 时控制台启动失败（生产环境请保持 false）。
+    existingSecret: cma-node-ca   # 密钥含 ca.crt、ca.key
+    autoGenerate: false
+    directory: /var/lib/cma/ca
+  sweepIntervalMs: 30000
 
 # 托管服务，由所在云提供
 externalPostgres: { host: "", database: cma, existingSecret: cma-db }
