@@ -4,7 +4,7 @@
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `CMA_PROFILE` | `dev` | Spring 配置环境 |
+| `CMA_PROFILE` | `dev` | Spring 配置环境：`dev` / `test` / `prod`；`prod` 关闭 OpenAPI 描述（`application-prod.yml`） |
 | `CMA_DEPLOY_MODE` | `saas` | 部署形态：`saas` / `private` |
 | `DB_HOST` | `localhost` | PostgreSQL 地址 |
 | `DB_PORT` | `5432` | PostgreSQL 端口 |
@@ -28,7 +28,7 @@
 | `GRPC_TLS_KEY` | （空） | gRPC 服务端私钥（PEM 文件路径），启用时必填 |
 | `GRPC_TLS_CA` | （空） | 签发节点客户端证书的 CA（PEM 文件路径），启用时必填；用于校验节点证书 |
 
-固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证，其他环境须认证）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒。
+固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒。
 
 ## 节点配置（`/etc/cma/node.yaml`）
 

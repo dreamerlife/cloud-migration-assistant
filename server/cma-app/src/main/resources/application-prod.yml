@@ -1,0 +1,4 @@
+# 生产环境配置（T0-05 收尾决定，2026-12-16）：关闭 OpenAPI 描述接口，避免暴露接口清单
+springdoc:
+  api-docs:
+    enabled: false

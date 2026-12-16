@@ -9,7 +9,7 @@ set -u
 REQ_JAVA_MAJOR=21
 MIN_MAVEN=3.9.0
 MIN_GO=1.26.0
-MIN_NODE=20.0.0
+MIN_NODE=22.0.0
 MIN_PROTOC=21.0     # protoc 3.21.x 记为 21，22 起版本号不再带 "3." 前缀
 MIN_DOCKER=24.0.0
 

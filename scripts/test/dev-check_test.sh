@@ -40,7 +40,7 @@ make_stubs() {
   stub "$d/jdk/bin" java 'echo "openjdk version \"${JAVA_HOME_V:-21.0.5}\" 2024-10-15" >&2'
   stub "$d/bin" mvn 'echo "Apache Maven ${MVN_V:-3.9.9} (8e8579a9)"; echo "Maven home: /opt/maven"; echo "Java version: ${MVN_JAVA_V:-21.0.5}, vendor: Eclipse Adoptium, runtime: /jdk"'
   stub "$d/bin" go 'echo "go version go${GO_V:-1.26.4} darwin/arm64"'
-  stub "$d/bin" node 'echo "v${NODE_V:-20.11.1}"'
+  stub "$d/bin" node 'echo "v${NODE_V:-22.11.1}"'
   stub "$d/bin" npm 'if [ -n "${NPM_BROKEN:-}" ]; then echo "error" >&2; exit 1; fi; echo "10.2.4"'
   stub "$d/bin" docker 'if [ "$1" = "--version" ]; then echo "Docker version ${DOCKER_V:-27.3.1}, build ce12230"; else exit ${DOCKER_INFO_RC:-0}; fi'
   stub "$d/bin" protoc 'echo "libprotoc ${PROTOC_V:-29.3}"'
@@ -82,6 +82,7 @@ run_case "Maven 3.8 不通过"        1 "[FAIL] maven"                      "" M
 run_case "Go 1.22 不通过"          1 "[FAIL] go"                         "" GO_V=1.22.9
 run_case "Go 1.26 通过"            0 "[ OK ] go"                         "" GO_V=1.26.0
 run_case "Node 18 不通过"          1 "[FAIL] node"                       "" NODE_V=18.19.0
+run_case "Node 20 不通过"          1 "[FAIL] node"                       "" NODE_V=20.11.1
 run_case "未安装 Node"             1 "[FAIL] node"                       node
 run_case "Docker 未安装"           1 "[FAIL] docker"                     docker
 run_case "Docker 守护进程未运行"   0 "[WARN] docker daemon"              "" DOCKER_INFO_RC=1
