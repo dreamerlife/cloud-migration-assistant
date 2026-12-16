@@ -48,3 +48,7 @@
 - 修复首次 lint 发现的 ESLint 2 处、Checkstyle 4 处、golangci-lint 2 处问题（T0-02）
 - 固定 maven-surefire-plugin 3.4.0，使 ArchUnit 测试实际执行（skeleton-build）
 - 修复显式配置的节点 CA 无法签发证书（T1-08）：`signatureAlgorithm` 只比较 `getAlgorithm()` 是否为 `"EC"`，而经 `JcaPEMKeyConverter` 从 PEM 读回的 EC 私钥 algorithm 为 `"ECDSA"`，会误选 RSA 签名算法并抛 `InvalidKeyException: Supplied key (BCECPrivateKey) is not a RSAPrivateKey instance`。自动生成的 CA 因直接持有内存 `KeyPair`（algorithm 为 `"EC"`）不受影响，**显式配置 CA 的部署（即多副本生产环境要求的方式）必然签发失败**。改为按 `ECPrivateKey` / `RSAKey` 接口判断，并在构造阶段校验 CA 私钥类型，不支持的类型启动即失败而不是等到签发节点证书才报错
+- 部署安全加固（T1-08 收尾，2026-12-16 用户决定）：
+  - **生产环境禁用节点 CA 自动生成**：`application-prod.yml` 增加 `cma.node-gateway.ca.auto-generate: false`，未显式配置 CA 时控制台启动失败，把「备份 CA 私钥」变成部署前置条件（环境变量优先级更高，可覆盖）。离线安装脚本 `deploy/offline/install.sh` 首次安装时用 openssl 生成 CA 到 `./data/console/ca`（私钥权限 600）并提示备份，已存在则沿用；compose 默认把 `CMA_NODE_CA_CERT` / `CMA_NODE_CA_KEY` 指向该卷，既有「自动生成」部署可零中断升级。
+  - **修复部署默认跑 `dev` profile**：`CMA_PROFILE` 未设置时默认 `dev`，而 `SecurityConfig` 只在 `dev` / `test` / `it` 下对 `/v3/api-docs` 放行，导致 compose 与 Helm 部署都**免认证公开全部接口清单**，且 `application-prod.yml` 的 OpenAPI 关闭与 CA 自动生成禁用均不生效。compose 与 Helm 已改为默认 `CMA_PROFILE=prod`（Helm 新增 `profile` 值）。
+  - 文档：`docs/ops/configuration.md`（`CMA_PROFILE` 安全说明、CA 生产策略与 openssl 生成命令）、`docs/ops/deployment.md`（新增 2.2 节点 CA、2.3 `CMA_PROFILE` 必须为 prod）

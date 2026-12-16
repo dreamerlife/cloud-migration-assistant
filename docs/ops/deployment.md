@@ -22,6 +22,20 @@
 
 离线安装脚本会创建 `./data/minio` 并执行 `chown -R 65532:65532`。从旧版本（`minio/minio`，root 运行）升级时，先 `docker compose stop minio`，执行 `chown -R 65532:65532 ./data/minio` 后再启动。
 
+## 2.2 私有化：节点 CA（T1-08）
+
+控制台用内置 CA 为采集节点签发 mTLS 客户端证书。**生产环境（`CMA_PROFILE=prod`）禁用自动生成**：未显式配置 CA 时控制台启动失败。
+
+- 离线安装脚本 `deploy/offline/install.sh` 首次安装时用 openssl 生成 CA 到 `./data/console/ca`（`ca.crt` / `ca.key`，私钥权限 600），已存在则沿用。
+- **CA 私钥必须纳入备份**，与数据库、对象存储同等级别。丢失后已注册节点无法续签，只能逐台注销后重新注册（每台都要交付工程师生成新令牌）。
+- 升级镜像时保留 `./data/console` 卷；compose 默认 `CMA_NODE_CA_CERT=/var/lib/cma/ca/ca.crt`、`CMA_NODE_CA_KEY=/var/lib/cma/ca/ca.key`，指向该卷内的 CA，可零中断升级。
+- 从「自动生成」升级到「显式配置」的既有部署：把 `CMA_NODE_CA_CERT` / `CMA_NODE_CA_KEY` 指向卷里已生成的 `ca.crt` / `ca.key` 即可，无需重新注册节点。
+- 手工生成命令见 [configuration.md](configuration.md) 的「节点 CA 与信任根」。
+
+## 2.3 私有化：`CMA_PROFILE` 必须为 `prod`
+
+compose 与 Helm 已默认 `CMA_PROFILE=prod`。若被改为 `dev` / `test` / `it`，`/v3/api-docs` 会**免认证公开全部接口清单**（`SecurityConfig` 只在这三个 profile 下放行），且 `application-prod.yml` 的 OpenAPI 关闭与 CA 自动生成禁用都不生效。
+
 ## 3. 节点安装
 
 待 T1-12、T9-06。

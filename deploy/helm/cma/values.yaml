@@ -2,6 +2,9 @@ image:
   registry: registry.example.com/cma
   tag: 1.0.0
 
+# Spring 配置环境；生产必须为 prod（dev 会让 /v3/api-docs 免认证公开全部接口清单）
+profile: prod
+
 web:
   replicas: 2
 

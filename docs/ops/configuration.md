@@ -4,7 +4,7 @@
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `CMA_PROFILE` | `dev` | Spring 配置环境：`dev` / `test` / `prod`；`prod` 关闭 OpenAPI 描述（`application-prod.yml`） |
+| `CMA_PROFILE` | `dev` | Spring 配置环境：`dev` / `test` / `it` / `prod`。**部署时必须设为 `prod`**：`dev` / `test` / `it` 下 `/v3/api-docs` 免认证公开全部接口清单（`SecurityConfig.OPENAPI_PROFILES`），且 `prod` 关闭 OpenAPI 描述（`application-prod.yml`）。compose 与 Helm 已默认 `prod`；未设置时默认 `dev`，等于把接口清单公开暴露 |
 | `CMA_DEPLOY_MODE` | `saas` | 部署形态：`saas` / `private` |
 | `CMA_JWT_SECRET` | （无） | 访问令牌 HS256 签名密钥，至少 32 字节；**必填**，缺失或过短时控制台启动失败（T1-01） |
 | `DB_HOST` | `localhost` | PostgreSQL 地址 |
@@ -36,10 +36,10 @@
 | `GRPC_TLS_KEY` | （空） | gRPC 服务端私钥（PEM 文件路径），启用时必填 |
 | `GRPC_TLS_CA` | （空） | 签发节点客户端证书的 CA（PEM 文件路径），启用时必填；用于校验节点证书 |
 | `CMA_NODE_SWEEP_INTERVAL_MS` | `30000` | 离线会话清理周期（毫秒）；超过 90 秒未收到上行消息的会话会被关闭（T1-08） |
-| `CMA_NODE_CA_CERT` | （空） | 内置节点 CA 证书（PEM 文件路径）；与 `CMA_NODE_CA_KEY` 同时设置时直接加载，否则按 `CMA_NODE_CA_AUTO_GENERATE` 处理（T1-08） |
-| `CMA_NODE_CA_KEY` | （空） | 内置节点 CA 私钥（PEM 文件路径，PKCS#8）；**生产环境必须显式配置并备份**，丢失后已签发的节点证书无法续签（T1-08） |
+| `CMA_NODE_CA_CERT` | （空） | 内置节点 CA 证书（PEM 文件路径）；与 `CMA_NODE_CA_KEY` 同时设置时直接加载（T1-08） |
+| `CMA_NODE_CA_KEY` | （空） | 内置节点 CA 私钥（PEM 文件路径）；**生产环境必须显式配置并备份**，丢失后已签发的节点证书无法续签 |
 | `CMA_NODE_CA_DIR` | `./data/ca` | 未显式配置 CA 时自动生成的存放目录（`ca.crt` / `ca.key`） |
-| `CMA_NODE_CA_AUTO_GENERATE` | `true` | 未显式配置 CA 时是否自动生成自签 CA（EC P-256，有效期 10 年）；设为 `false` 且未配置 CA 时控制台启动失败 |
+| `CMA_NODE_CA_AUTO_GENERATE` | `true`（`prod` 环境为 `false`） | 未显式配置 CA 时是否自动生成自签 CA（EC P-256，有效期 10 年）。`application-prod.yml` 已设为 `false`：生产环境缺失 CA 即启动失败，把「备份 CA 私钥」变成部署前置条件；环境变量优先级高于该文件，可显式覆盖 |
 
 ### 节点 CA 与信任根（T1-08，架构 7.3）
 
@@ -47,8 +47,21 @@
 
 - **节点侧信任根**：节点应使用注册响应中的 `caCertificatePem` 作为 `ca` 配置项（校验服务端证书），不要另外内置 CA 证书。
 - **服务端证书**：建议由同一 CA 签发，使节点只需信任一个根；也可使用客户现有 CA 签发的服务端证书，此时节点仍需信任内置 CA（`caCertificatePem`）与该服务端 CA 两条链。
-- **多副本部署必须显式配置 CA**：自动生成的 CA 落在容器本地目录，各副本各生成一份，会导致 A 副本签发的节点证书在 B 副本上校验失败、节点在负载均衡后随机握手失败。Helm 与多副本 compose 必须把同一份 CA 证书与私钥挂载到全部副本（`CMA_NODE_CA_CERT` / `CMA_NODE_CA_KEY`）。单副本私有化部署可依赖自动生成，但生成后必须立即备份 `ca.key`——**CA 私钥丢失后已注册节点无法续签，只能全部注销重新注册**。
-- 自动生成时启动日志会输出 `warn` 级别提示（含目录绝对路径），生产环境不应忽略。
+- **多副本部署必须显式配置 CA**：自动生成的 CA 落在容器本地目录，各副本各生成一份，会导致 A 副本签发的节点证书在 B 副本上校验失败、节点在负载均衡后随机握手失败。Helm 与多副本 compose 必须把同一份 CA 证书与私钥挂载到全部副本（`CMA_NODE_CA_CERT` / `CMA_NODE_CA_KEY`）。
+- **生产环境禁用自动生成**：`prod` 环境下 `auto-generate` 默认 `false`，未配置 CA 时控制台启动失败。自动生成的 CA 私钥只落在容器数据卷里，一旦卷丢失，**已注册节点无法续签，只能逐台注销后重新注册**（每台都要交付工程师生成新令牌）。私有化安装脚本 `deploy/offline/install.sh` 首次安装时用 openssl 生成 CA 并提示备份；compose 把 CA 放在 `./data/console/ca`（容器内 `/var/lib/cma/ca`），升级镜像后必须保留。
+- **CA 私钥必须纳入备份范围**，与数据库、对象存储同等级别。
+- 离线安装生成 CA 的命令（脚本内已封装，可手工执行）：
+
+```bash
+CA_DIR=data/console/ca
+mkdir -p "$CA_DIR"
+openssl ecparam -name prime256v1 -genkey -noout -out "$CA_DIR/ca.key"
+openssl req -new -x509 -key "$CA_DIR/ca.key" -out "$CA_DIR/ca.crt" -days 3650 \
+  -subj "/CN=CMA Node CA/O=Cloud Migration Assistant" \
+  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
+chmod 600 "$CA_DIR/ca.key"
+```
 
 固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒、节点注册令牌有效期 24 小时且单次使用、上报序号账本保留 14 天（每日 03:20 清理）。
 

@@ -22,6 +22,8 @@ services:
     depends_on: [postgres, redis, minio]
     environment:
       CMA_DEPLOY_MODE: private
+      # 必须为 prod：默认的 dev 会让 /v3/api-docs 免认证公开全部接口清单（SecurityConfig 只在 dev/test/it 放行）
+      CMA_PROFILE: "${CMA_PROFILE:-prod}"
       CMA_JWT_SECRET: "${CMA_JWT_SECRET:?必须设置访问令牌签名密钥，至少 32 字节}"
       DB_HOST: postgres
       DB_PASSWORD: "${DB_PASSWORD}"
@@ -44,15 +46,16 @@ services:
       GRPC_TLS_CERT: "${GRPC_TLS_CERT:-/etc/cma/node-tls/tls.crt}"
       GRPC_TLS_KEY: "${GRPC_TLS_KEY:-/etc/cma/node-tls/tls.key}"
       GRPC_TLS_CA: "${GRPC_TLS_CA:-/etc/cma/node-tls/ca.crt}"
-      # 内置节点 CA（T1-08）：未显式配置时自动生成到 CMA_NODE_CA_DIR；生产环境应挂载同一份 CA 并备份私钥
-      CMA_NODE_CA_CERT: "${CMA_NODE_CA_CERT:-}"
-      CMA_NODE_CA_KEY: "${CMA_NODE_CA_KEY:-}"
+      # 内置节点 CA（T1-08）：指向数据卷里的 CA；install.sh 首次安装时生成。
+      # 生产环境禁用自动生成（application-prod.yml），CA 私钥丢失后已注册节点无法续签。
+      CMA_NODE_CA_CERT: "${CMA_NODE_CA_CERT:-/var/lib/cma/ca/ca.crt}"
+      CMA_NODE_CA_KEY: "${CMA_NODE_CA_KEY:-/var/lib/cma/ca/ca.key}"
       CMA_NODE_CA_DIR: "${CMA_NODE_CA_DIR:-/var/lib/cma/ca}"
-      CMA_NODE_CA_AUTO_GENERATE: "${CMA_NODE_CA_AUTO_GENERATE:-true}"
+      CMA_NODE_CA_AUTO_GENERATE: "${CMA_NODE_CA_AUTO_GENERATE:-false}"
       CMA_NODE_SWEEP_INTERVAL_MS: "${CMA_NODE_SWEEP_INTERVAL_MS:-30000}"
     volumes:
       - ./certs/node-tls:/etc/cma/node-tls:ro
-      - ./data/console:/var/lib/cma    # 自动生成的节点 CA 落在该卷，升级镜像后仍需保留
+      - ./data/console:/var/lib/cma    # 节点 CA 落盘位置，升级镜像后必须保留并纳入备份
   web:
     image: cma/web:${CMA_VERSION}
     restart: always

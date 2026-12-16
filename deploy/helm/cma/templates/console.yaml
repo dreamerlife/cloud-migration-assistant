@@ -14,6 +14,8 @@ spec:
           ports: [{ containerPort: 8080 }, { containerPort: 9090 }]
           env:
             - { name: CMA_DEPLOY_MODE, value: saas }
+            # 必须为 prod：默认的 dev 会让 /v3/api-docs 免认证公开全部接口清单
+            - { name: CMA_PROFILE, value: "{{ .Values.profile }}" }
             - name: CMA_JWT_SECRET
               valueFrom: { secretKeyRef: { name: "{{ .Values.auth.existingSecret }}", key: jwt-secret } }
             - { name: DB_HOST, value: "{{ .Values.externalPostgres.host }}" }
