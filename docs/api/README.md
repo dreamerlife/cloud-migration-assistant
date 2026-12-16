@@ -1,6 +1,6 @@
 # API 文档
 
-> 机器可读描述以控制台运行时生成的 OpenAPI 为准：`GET /v3/api-docs`（JSON；`dev`/`test`/`it` 环境免认证，其他环境须认证），导出到 `docs/api/openapi.json`。本目录记录约定、错误码与接口清单。
+> 机器可读描述以控制台运行时生成的 OpenAPI 为准：`GET /v3/api-docs`（JSON；`dev`/`test`/`it` 环境免认证，其他环境须认证；`prod` 环境默认关闭，见 `application-prod.yml`），导出到 `docs/api/openapi.json`。本目录记录约定、错误码与接口清单。
 
 ## 1. 约定
 
@@ -29,7 +29,7 @@
 
 ## 3. OpenAPI 与前端类型
 
-- 控制台服务 `cma-app` 使用 springdoc-openapi 2.8.x 自动扫描 `@RestController` 生成 `/v3/api-docs`，元数据见 `OpenApiConfig`；安全放行规则见 `SecurityConfig`（仅 `dev`、`test`、`it` 环境免认证）。技术决策见 ADR-16。
+- 控制台服务 `cma-app` 使用 springdoc-openapi 2.8.x 自动扫描 `@RestController` 生成 `/v3/api-docs`，元数据见 `OpenApiConfig`；安全放行规则见 `SecurityConfig`（仅 `dev`、`test`、`it` 环境免认证）；`prod` 环境由 `application-prod.yml` 设置 `springdoc.api-docs.enabled=false` 关闭 `/v3/api-docs`。技术决策见 ADR-16。
 - 后端接口变化后，在仓库根目录执行一条命令同时刷新 OpenAPI 与前端类型：
 
 ```bash

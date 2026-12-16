@@ -24,7 +24,7 @@
 | JDK | 21（必须是 21，不接受 22 及以上） | `brew install --cask temurin@21` |
 | Maven | ≥ 3.9 | `brew install maven` |
 | Go | ≥ 1.26 | `brew install go` |
-| Node.js | ≥ 20（含 npm） | `brew install node@20` |
+| Node.js | ≥ 22（含 npm） | `brew install node@22` |
 | Docker | ≥ 24，守护进程运行中 | Docker Desktop 或 `brew install colima docker` |
 | protoc | ≥ 3.21 | `brew install protobuf` |
 | protoc-gen-go / protoc-gen-go-grpc | 最新 | `go install google.golang.org/protobuf/cmd/protoc-gen-go@latest`<br>`go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest` |
@@ -80,7 +80,7 @@ make verify      # 全部构建与测试
 | 组件 | 前置 | 命令 |
 |---|---|---|
 | 依赖服务 | Docker | `make infra`（PostgreSQL 15、Redis 7、MinIO） |
-| 前端 | Node.js 20+ | `cd web && npm install && npm run dev` |
+| 前端 | Node.js 22+ | `cd web && npm install && npm run dev` |
 | 控制台服务 | JDK 21、Maven 3.9 | `cd server && mvn -pl cma-app -am spring-boot:run` |
 | 节点 | Go 1.26 | `cd node && go run ./cmd/cma-node --mode=collect` |
 | 协议代码 | protoc、protoc-gen-go、protoc-gen-go-grpc | Go：`make proto`（`make node`、`make lint`、`make verify` 自动执行）；Java：`mvn` 构建时由 protobuf-maven-plugin 生成。生成代码不入库 |

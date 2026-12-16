@@ -13,7 +13,7 @@
 ## 决策
 
 - `cma-app` 引入 `springdoc-openapi-starter-webmvc-api` 2.8.17（对应 Spring Boot 3.5），提供 `GET /v3/api-docs`；接口描述由 springdoc 从 `@RestController` 自动扫描，元数据在 `cma-app` 的 `OpenApiConfig` 中定义。
-- `SecurityConfig` 仅在 `dev`、`test`、`it` 环境免认证放行 `/v3/api-docs`、`/v3/api-docs/**`；其他环境（如 `prod`）沿用认证要求。
+- `SecurityConfig` 仅在 `dev`、`test`、`it` 环境免认证放行 `/v3/api-docs`、`/v3/api-docs/**`；其他环境（如 `prod`）沿用认证要求。`prod` 环境另在 `application-prod.yml` 中设置 `springdoc.api-docs.enabled=false`（2026-12-16 评审决定，生产关闭 OpenAPI 描述）。
 - 根目录 `make openapi` 一条命令完成导出与生成：
   1. `cma-app` 的 `OpenApiExportTest` 以轻量 Spring 上下文启动（仅扫描控制器与 `OpenApiConfig`，排除数据源、Flyway、Redis、Security 自动配置），通过随机端口请求 `/v3/api-docs` 并写出 `docs/api/openapi.json`；
   2. `web` 执行 `npm run gen:api`，由 `openapi-typescript` 将 `docs/api/openapi.json` 生成为 `web/src/api/generated/schema.d.ts`。
@@ -38,4 +38,4 @@
 ## 影响
 
 - 新增接口时无需手写 OpenAPI 注解即可被扫描；需要补充说明时使用 springdoc/swagger 注解。
-- 生产环境访问 `/v3/api-docs` 需登录，且随 `CMA_PROFILE` 判断；如需在 `prod` 完全关闭可用 `springdoc.api-docs.enabled=false` 配置。
+- 生产环境（`CMA_PROFILE=prod`）已关闭 `/v3/api-docs`（`application-prod.yml` 中 `springdoc.api-docs.enabled=false`）；`make openapi` 通过 `OpenApiExportTest` 显式启用导出，不受影响。
