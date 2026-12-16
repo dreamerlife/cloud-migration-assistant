@@ -43,6 +43,8 @@
 
 - 前端采集节点管理（T1-12，架构 7.3）：采集任务页新增「采集节点」页签——生成注册命令（选择节点模式、填写节点名称与节点接入地址，生成 24 小时单次有效的令牌后给出可直接复制执行的 `cma-node register` 命令与启动命令）、节点列表（模式、版本、在线状态、最后心跳、证书到期、最后序号、注销）与实时刷新。控制台新增 `GET /api/v1/stream/nodes?projectId=…`（SSE，权限码 `WORKBENCH`）：订阅时立即下发一次快照，之后每 2 秒比对、有变化才推送，保证节点上线后 5 秒内列表刷新；无变化时每 15 秒发注释帧保活；单条连接最长 5 分钟由前端自动重连，单个项目并发订阅上限 20（超出 `40901`）。新增 `GET /api/v1/projects/{projectId}/nodes/registration-info` 返回节点可达的 gRPC 地址（配置项 `cma.node-gateway.public-grpc-address`），前端据此填 `--grpc-addr`，未配置时提示工程师手工填写；新增环境变量 `CMA_NODE_PUBLIC_GRPC_ADDR`、`CMA_NODE_STREAM_INTERVAL_MS`、`CMA_NODE_STREAM_MAX_SUBSCRIBERS`，compose 暴露节点 gRPC 端口、Helm 同步。前端用 `fetch` + `ReadableStream` 自行解析 SSE 帧（`EventSource` 不能自定义请求头，令牌只能放进 URL），断线按指数退避重连，401 时先刷新令牌再重连。**注意**：推送映射不声明 `produces`（响应类型由 `SseEmitter` 设为 `text/event-stream`），客户端 `Accept` 须同时包含 `application/json`，否则业务错误响应会因内容协商失败变成 406。测试：Vitest 新增 21 个用例（节点接口、SSE 帧解析与重连、节点面板组件），覆盖率 96.4%；服务端新增 `NodeStatusStreamTest` 8 个、`NodeStreamControllerTest` 2 个、`NodeControllerTest` 2 个，`NodeIT` 新增 2 个（订阅即收快照、客户与未登录被拒、接入信息权限）
 
+- 迭代 1 交付报告（`docs/iterations/iteration-1.md`）：汇总 T1-01 ~ T1-12 与收尾安全任务 #14 的完成情况、文档更新、测试结果（后端单元 407 / 集成 77、前端 98 用例、Go 200 个测试函数、db-sync 54、脚本 22）、退出标准达成情况（角色权限与节点在线展示已验证；节点「收到测试任务」的任务下发链路归入迭代 2 T2-07 验收）、遗留问题与下迭代调整、待用户评审事项；批次 PR #19（CI run 49756862577）与 main CI（run 49758596005）通过
+
 ### 安全
 
 - 升级节点 Go 依赖 `golang.org/x/net` v0.62.0 → v0.64.0（同步 `golang.org/x/sys` v0.49.0 → v0.50.0、`golang.org/x/text` v0.43.0 → v0.44.0、`golang.org/x/sync` v0.24.0 → v0.25.0），修复 Trivy 检出的 CVE-2026-97044、CVE-2026-97047（HIGH）；`go test ./...` 通过
