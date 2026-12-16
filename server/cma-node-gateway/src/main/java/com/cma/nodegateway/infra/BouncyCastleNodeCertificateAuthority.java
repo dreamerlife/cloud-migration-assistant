@@ -80,15 +80,15 @@ public class BouncyCastleNodeCertificateAuthority implements NodeCertificateAuth
             if (properties.configured()) {
                 this.caCertificate = readCertificate(properties.certificatePath());
                 this.caPrivateKey = readPrivateKey(properties.privateKeyPath());
-                log.info("loaded node CA from {}", properties.certificatePath());
+                log.info("loaded node CA from {} (subject {})", properties.certificatePath(), caSubject());
             } else if (properties.autoGenerate()) {
                 KeyPair keyPair = generateKeyPair();
                 Instant now = Instant.now();
                 this.caCertificate = selfSign(keyPair, now);
                 this.caPrivateKey = keyPair.getPrivate();
                 persist(properties.directoryPath(), keyPair, this.caCertificate);
-                log.warn("generated a new node CA in {}; back up the private key before production use",
-                        properties.directoryPath().toAbsolutePath());
+                log.warn("generated a new node CA in {} (subject {}); back up the private key before production use",
+                        properties.directoryPath().toAbsolutePath(), caSubject());
             } else {
                 throw new IllegalStateException("cma.node-gateway.ca.certificate and private-key are required"
                         + " when auto-generate is disabled");
@@ -112,9 +112,14 @@ public class BouncyCastleNodeCertificateAuthority implements NodeCertificateAuth
         Instant notAfter = now.plus(CERTIFICATE_TTL);
         BigInteger serial = new BigInteger(1, randomBytes());
         try {
+            // 发行者必须用 CA 证书主题的原始 DER，不能经字符串往返：
+            // new X500Principal(caCertificate.getSubjectX500Principal().getName()) 会把 UTF8String 重新编码成
+            // PrintableString，导致签发证书的 RawIssuer 与 CA 的 RawSubject 字节不一致。
+            // 节点侧（Go）只发送 RawIssuer 与服务端 acceptable CAs 字节匹配的客户端证书，编码不一致时
+            // 节点不会发送证书，服务端返回 tls: certificate required。显式配置 openssl 生成的 CA 必然命中。
             JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
-                    new X500Principal(caCertificate.getSubjectX500Principal().getName()), serial,
-                    Date.from(notBefore), Date.from(notAfter), new X500Principal("CN=" + commonName), publicKey);
+                    caSubjectName(), serial, Date.from(notBefore), Date.from(notAfter),
+                    X500Name.getInstance(new X500Principal("CN=" + commonName).getEncoded()), publicKey);
             builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(false));
             builder.addExtension(Extension.keyUsage, true,
                     new KeyUsage(KeyUsage.digitalSignature | KeyUsage.keyEncipherment));
@@ -272,8 +277,16 @@ public class BouncyCastleNodeCertificateAuthority implements NodeCertificateAuth
         return bytes;
     }
 
-    /** CA 主体名，供启动日志与文档核对 */
-    public X500Name caSubject() {
-        return new X500Name(caCertificate.getSubjectX500Principal().getName());
+    /** CA 主体名（RFC 2253 形式），供启动日志与文档核对 */
+    public String caSubject() {
+        return caCertificate.getSubjectX500Principal().getName();
+    }
+
+    /**
+     * CA 证书主题的原始 DER 形式。不能用 {@code new X500Name(getSubjectX500Principal().getName())}：
+     * 字符串往返会把 UTF8String 重新编码成 PrintableString。
+     */
+    private X500Name caSubjectName() {
+        return X500Name.getInstance(caCertificate.getSubjectX500Principal().getEncoded());
     }
 }

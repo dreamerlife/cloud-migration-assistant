@@ -40,6 +40,14 @@ spring:
 grpc:
   server:
     port: 9090                            # 经负载均衡对外暴露为 443
+    # 节点侧每 30 秒发 HTTP/2 PING（ADR-09 第 5 节、T1-09）。
+    # net.devh 默认 permit-keep-alive-time 为 5 分钟，节点 30 秒的 PING 会被判为 too_many_pings 并被 GOAWAY 断开，
+    # 因此必须显式放行；permit-keep-alive-time 必须小于节点的 PING 间隔。
+    enable-keep-alive: true
+    keep-alive-time: 30s
+    keep-alive-timeout: 10s
+    permit-keep-alive-time: 10s
+    permit-keep-alive-without-calls: true
 
 mybatis-plus:
   # MyBatis 未内置 UUID 类型处理器，uuid 列需全局注册（T1-01）

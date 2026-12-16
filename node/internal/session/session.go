@@ -1,9 +1,10 @@
 // Package session 维护与控制台的 gRPC 双向流（架构 3.3、ADR-09）：mTLS、HTTP CONNECT 代理、
-// 协议协商、30 秒心跳、断线指数退避重连。
+// 协议协商、30 秒心跳、断线指数退避重连、证书续签。
 package session
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -19,6 +20,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 
 	"cma/node/internal/config"
 	nodev1 "cma/node/internal/pb/nodev1"
@@ -35,7 +37,19 @@ const (
 	defaultMaxBackoff       = 30 * time.Second
 	defaultDialTimeout      = 10 * time.Second
 	defaultHandshakeTimeout = 10 * time.Second
+
+	// keepalive 参数（ADR-09 第 5 节）：用于发现半开连接。
+	// 控制台侧 permit-keep-alive-time 必须小于这里的 Time，否则会被判定 too_many_pings。
+	defaultKeepaliveTime    = 30 * time.Second
+	defaultKeepaliveTimeout = 10 * time.Second
+
+	// renewCheckInterval 长连接存续期间复查证书到期时间的周期。
+	defaultRenewCheckInterval = time.Hour
 )
+
+// errCertRenewed 证书续签写盘成功后的主动重连信号：立即用新证书重新握手，
+// 不退避、不回调 OnDisconnect（这是预期内的重连，不是故障）。
+var errCertRenewed = errors.New("certificate renewed")
 
 // Options 会话参数；零值使用默认值，主要供测试与后续任务覆写。
 type Options struct {
@@ -46,12 +60,18 @@ type Options struct {
 	MaxBackoff       time.Duration
 	DialTimeout      time.Duration
 	HandshakeTimeout time.Duration
+	// SeqSource 分配上报序号；为 nil 时使用进程内实现。T1-10 接入本地队列后由持久实现替换。
+	SeqSource SeqSource
+	// DisableCertRenewal 关闭证书续签；仅用于测试。生产节点必须保持开启。
+	DisableCertRenewal bool
 	// OnReady 收到 Welcome 并完成协议协商后回调。
 	OnReady func(protocol string)
 	// OnDisconnect 已建立的连接断开或出错时回调（停止会话导致的中断不回调）。
 	OnDisconnect func(err error)
 	// OnMessage 收到非握手消息（Ack 等）时回调。
 	OnMessage func(*nodev1.ConsoleMessage)
+	// OnCertRenewed 证书续签写盘成功后回调，参数为新证书到期时间。
+	OnCertRenewed func(expiresAt time.Time)
 	// Logf 记录重连日志；为 nil 时使用 log.Printf。
 	Logf func(format string, args ...any)
 }
@@ -60,6 +80,7 @@ type Session struct {
 	cfg  *config.Config
 	mode string
 	opts Options
+	seq  SeqSource
 
 	stop      chan struct{}
 	done      chan struct{}
@@ -67,6 +88,11 @@ type Session struct {
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
+
+	// sendMu 串行化 stream.Send（gRPC 允许一个 goroutine 发送、另一个接收，但不允许并发发送）
+	// 与当前流指针；连接未建立时 stream 为 nil。
+	sendMu sync.Mutex
+	stream nodev1.NodeService_ConnectClient
 
 	readyCount atomic.Uint64
 	lastAcked  atomic.Uint64
@@ -103,6 +129,9 @@ func NewWithOptions(cfg *config.Config, mode string, opts Options) *Session {
 	if opts.HandshakeTimeout <= 0 {
 		opts.HandshakeTimeout = defaultHandshakeTimeout
 	}
+	if opts.SeqSource == nil {
+		opts.SeqSource = NewMemorySeq()
+	}
 	if opts.Logf == nil {
 		opts.Logf = log.Printf
 	}
@@ -110,6 +139,7 @@ func NewWithOptions(cfg *config.Config, mode string, opts Options) *Session {
 		cfg:  cfg,
 		mode: mode,
 		opts: opts,
+		seq:  opts.SeqSource,
 		stop: make(chan struct{}),
 		done: make(chan struct{}),
 	}
@@ -124,6 +154,11 @@ func (s *Session) Run() {
 			return
 		}
 		ready, err := s.runOnce()
+		if errors.Is(err, errCertRenewed) {
+			// 续签成功：立即用新证书重新握手，不退避、不算断线。
+			backoff = s.opts.InitialBackoff
+			continue
+		}
 		if err != nil && !s.stopped() && !errors.Is(err, context.Canceled) {
 			if ready && s.opts.OnDisconnect != nil {
 				s.opts.OnDisconnect(err)
@@ -233,6 +268,11 @@ func (s *Session) runOnce() (bool, error) {
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
 		grpc.WithContextDialer(dial),
 		grpc.WithNoProxy(),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{
+			Time:                defaultKeepaliveTime,
+			Timeout:             defaultKeepaliveTimeout,
+			PermitWithoutStream: true,
+		}),
 	)
 	if err != nil {
 		return false, fmt.Errorf("create client: %w", err)
@@ -243,6 +283,8 @@ func (s *Session) runOnce() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("open stream: %w", err)
 	}
+	s.setStream(stream)
+	defer s.setStream(nil)
 	hello := &nodev1.NodeMessage{Body: &nodev1.NodeMessage_Hello{Hello: &nodev1.Hello{
 		NodeId:    s.opts.NodeID,
 		Mode:      nodeMode(s.mode),
@@ -315,11 +357,10 @@ func (s *Session) runOnce() (bool, error) {
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	var seq uint64
+
+	// 心跳不带序号（seq = 0）：控制台不入账本、不回复 Ack，序号空间留给断连续传的业务上报。
 	sendHeartbeat := func() error {
-		seq++
-		return stream.Send(&nodev1.NodeMessage{
-			Seq: seq,
+		return s.send(&nodev1.NodeMessage{
 			Body: &nodev1.NodeMessage_Heartbeat{Heartbeat: &nodev1.Heartbeat{
 				Ts:           time.Now().Unix(),
 				RunningTasks: 0,
@@ -330,6 +371,37 @@ func (s *Session) runOnce() (bool, error) {
 		return true, fmt.Errorf("send heartbeat: %w", err)
 	}
 
+	// 续签：握手成功后立即复查一次，此后每 renewCheckInterval 复查。
+	// 同一连接上同时只允许一个在途续签请求；写盘成功后返回 errCertRenewed 触发立即重连。
+	var pendingKey *ecdsa.PrivateKey
+	requestRenew := func() {
+		if s.opts.DisableCertRenewal || pendingKey != nil {
+			return
+		}
+		expiresAt, err := certificateExpiry(s.cfg.CertFile)
+		if err != nil {
+			s.opts.Logf("session: read certificate expiry: %v", err)
+			return
+		}
+		if !shouldRenew(expiresAt, time.Now()) {
+			return
+		}
+		key, msg, err := newRenewRequest(s.opts.NodeID)
+		if err != nil {
+			s.opts.Logf("session: build renew request: %v", err)
+			return
+		}
+		if err := s.send(msg); err != nil {
+			s.opts.Logf("session: send renew request: %v", err)
+			return
+		}
+		pendingKey = key
+	}
+	requestRenew()
+
+	renewTicker := time.NewTicker(defaultRenewCheckInterval)
+	defer renewTicker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -339,9 +411,31 @@ func (s *Session) runOnce() (bool, error) {
 			if err := sendHeartbeat(); err != nil {
 				return true, fmt.Errorf("send heartbeat: %w", err)
 			}
+		case <-renewTicker.C:
+			requestRenew()
 		case r := <-recvCh:
 			if r.err != nil {
 				return true, fmt.Errorf("stream closed: %w", r.err)
+			}
+			if renew := r.msg.GetCertRenewResponse(); renew != nil {
+				if pendingKey == nil {
+					s.opts.Logf("session: unexpected cert renew response, ignored")
+					continue
+				}
+				target := renewTarget{certFile: s.cfg.CertFile, keyFile: s.cfg.KeyFile, caFile: s.cfg.CAFile}
+				if err := applyRenewal(target, pendingKey, renew); err != nil {
+					// 写盘失败时磁盘上仍是可用的旧证书，保持连接并在下一个周期重试。
+					s.opts.Logf("session: apply renewed certificate: %v", err)
+					pendingKey = nil
+					continue
+				}
+				expiresAt := time.Unix(renew.GetExpiresAt(), 0)
+				if s.opts.OnCertRenewed != nil {
+					s.opts.OnCertRenewed(expiresAt)
+				}
+				s.opts.Logf("session: certificate renewed, expires %s, reconnecting",
+					expiresAt.UTC().Format(time.RFC3339))
+				return true, errCertRenewed
 			}
 			if ack := r.msg.GetAck(); ack != nil {
 				if ack.GetSeq() > s.lastAcked.Load() {
@@ -354,6 +448,45 @@ func (s *Session) runOnce() (bool, error) {
 		}
 	}
 }
+
+// setStream 登记或清空当前流；清空后 Send 返回未连接错误。
+func (s *Session) setStream(stream nodev1.NodeService_ConnectClient) {
+	s.sendMu.Lock()
+	s.stream = stream
+	s.sendMu.Unlock()
+}
+
+// send 串行化发送；连接未建立或已断开时返回错误。
+func (s *Session) send(msg *nodev1.NodeMessage) error {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	if s.stream == nil {
+		return errors.New("session is not connected")
+	}
+	return s.stream.Send(msg)
+}
+
+// Send 发送一条业务上报消息。序号由调用方提供：本地队列在入队时持久化分配（T1-10），
+// 保证序号跨连接、跨重启单调递增，控制台据此按 (node_id, seq) 幂等入账。
+// 调用方应在收到对应 Ack 后才从本地队列删除该消息。
+func (s *Session) Send(seq uint64, body *nodev1.NodeMessage) error {
+	if body == nil {
+		return errors.New("message is required")
+	}
+	if seq == 0 {
+		return errors.New("upload sequence number must be greater than zero")
+	}
+	if body.GetHello() != nil {
+		return errors.New("hello must not carry a sequence number")
+	}
+	if body.GetHeartbeat() != nil || body.GetCertRenewRequest() != nil {
+		return errors.New("heartbeat and certificate renewal must not carry a sequence number")
+	}
+	return s.send(&nodev1.NodeMessage{Seq: seq, Body: body.GetBody()})
+}
+
+// NextSeq 分配下一个上报序号，供本地队列在入队时取号（T1-10）。
+func (s *Session) NextSeq() uint64 { return s.seq.Next() }
 
 func (s *Session) tlsConfig() (*tls.Config, error) {
 	if s.cfg.CertFile == "" || s.cfg.KeyFile == "" || s.cfg.CAFile == "" {

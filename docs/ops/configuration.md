@@ -63,7 +63,7 @@ openssl req -new -x509 -key "$CA_DIR/ca.key" -out "$CA_DIR/ca.crt" -days 3650 \
 chmod 600 "$CA_DIR/ca.key"
 ```
 
-固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒、节点注册令牌有效期 24 小时且单次使用、上报序号账本保留 14 天（每日 03:20 清理）。
+固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒、节点注册令牌有效期 24 小时且单次使用、证书续签窗口 30 天、上报序号账本保留 14 天（每日 03:20 清理）。
 
 认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。
 
@@ -80,9 +80,59 @@ chmod 600 "$CA_DIR/ca.key"
 | `data_dir` | `/var/lib/cma` | 本地数据目录（SQLite 缓存、凭据保险箱） |
 | `agent_listen` | `:8443` | Agent 接入监听地址 |
 
-节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。
+节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。节点 gRPC keepalive 固定为 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`（ADR-09 第 5 节），用于发现半开连接；控制台侧对应放行配置见下文「节点网关 keepalive」。
 
-节点注册流程（T1-08）：交付工程师在控制台「采集节点」页生成注册令牌（24 小时有效、单次使用，权限码 `TASK`）→ 节点用令牌调用 `POST /api/v1/nodes/register` 提交名称与 CSR → 控制台返回节点标识、客户端证书与 CA 证书 → 节点把三者写入 `node.yaml` 后以 mTLS 建立 `NodeService.Connect` 长连接。证书到期前 30 天由节点在长连接内自动续签，无需重新注册。
+### 节点注册命令（T1-09）
+
+```bash
+cma-node register \
+  --token <注册令牌> \
+  --console console.example.com:443 \
+  --name web-01 \
+  --config /etc/cma/node.yaml \
+  --data-dir /var/lib/cma
+```
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `--token` | （必填） | 控制台「采集节点」页生成的注册令牌（24 小时有效、单次使用） |
+| `--console` | （必填） | 控制台地址，接受 `host`、`host:port` 或 `https://host[:port]` |
+| `--grpc-addr` | 由 `--console` 推导 | 写入配置的 gRPC 握手地址 `host:port`；REST 与 gRPC 端口不同的部署须显式指定 |
+| `--name` | （必填） | 节点名称，最长 64 字符 |
+| `--config` | `/etc/cma/node.yaml` | 节点配置文件路径 |
+| `--data-dir` | `/var/lib/cma` | 证书与数据目录，产出 `node.crt` / `node.key` / `ca.crt` |
+| `--proxy` | （空） | 出网 HTTP CONNECT 代理；留空回退读取 `HTTPS_PROXY` / `https_proxy` |
+| `--bootstrap-ca` | （空） | 校验控制台服务端证书的 CA（PEM）；留空使用系统根证书 |
+| `--insecure` | `false` | 跳过控制台服务端证书校验，**仅限自签证书的私有化部署** |
+| `--timeout` | `30s` | 注册请求超时 |
+
+注册流程：节点在本地生成 EC P-256 密钥对与 CSR → 用令牌调用 `POST /api/v1/nodes/register` → 控制台返回节点标识、客户端证书与 CA 证书 → 节点把三者与 `node.yaml` 写入本地。**私钥始终不离开节点**，文件权限 600。
+
+- 令牌经明文 HTTP 提交时会输出告警；生产环境应通过 HTTPS 访问控制台。
+- 令牌无效、已使用或已过期统一返回 `40001`，控制台不区分具体原因。
+- 注册成功后请立即备份 `--data-dir`，并启动节点：`cma-node --mode collect --config /etc/cma/node.yaml`。
+
+### 证书续签（T1-09）
+
+证书有效期 1 年，节点在到期前 30 天内自动在已建立的 mTLS 流内提交 `CertRenewRequest` 续签，无需重新注册，也无需人工干预。
+
+- 节点生成**新的**密钥对与 CSR，收到 `CertRenewResponse` 后依次校验：证书与新私钥配对、证书由响应中的 CA 签发、证书 CN 等于自身节点标识；任一步失败都不改动磁盘上的现有证书，保持连接并在下一小时重试。
+- 写盘成功后节点**立即断开重连**，用新证书重新握手（退避重置为 1 秒，约 1~2 秒恢复），以便当场验证新证书可用。
+- 响应中的 `caCertificatePem` 与本地现有 CA 合并去重后写盘，CA 轮换期间同时信任新旧两条链。
+
+## 节点网关 keepalive（T1-09）
+
+节点每 30 秒发送 HTTP/2 PING。net.devh 默认 `permit-keep-alive-time` 为 5 分钟，节点的 PING 会被判为 `too_many_pings` 并被 GOAWAY 断开，因此控制台必须显式放行：
+
+```yaml
+grpc:
+  server:
+    enable-keep-alive: true
+    keep-alive-time: 30s
+    keep-alive-timeout: 10s
+    permit-keep-alive-time: 10s       # 必须小于节点的 PING 间隔（30s）
+    permit-keep-alive-without-calls: true
+```
 
 ## 云 API 采集环境变量（T0-10，ADR-13）
 

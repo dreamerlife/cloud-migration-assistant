@@ -1,0 +1,59 @@
+# T1-09 联调环境（验证用，不属于生产部署 compose，见 deploy/compose）。
+# 拓扑：宿主机上的 cma-node → 127.0.0.1:19090（gRPC mTLS）→ 控制台容器 9090
+#       宿主机上的 cma-node register → 127.0.0.1:18080（REST）→ 控制台容器 8080
+name: cma-t109
+services:
+  postgres:
+    image: postgres:15
+    environment: { POSTGRES_DB: cma, POSTGRES_USER: cma, POSTGRES_PASSWORD: cma }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cma -d cma"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  minio:
+    image: ghcr.io/dreamerlife/minio:RELEASE.2025-10-15T17-29-55Z
+    command: server /data
+    environment: { MINIO_ROOT_USER: cma, MINIO_ROOT_PASSWORD: cma-secret }
+
+  console:
+    image: cma-t109-console:local
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio: { condition: service_started }
+    ports:
+      - "18080:8080"
+      - "19090:9090"
+    environment:
+      # 与生产一致：prod 关闭 OpenAPI 描述并禁用节点 CA 自动生成
+      CMA_PROFILE: prod
+      CMA_JWT_SECRET: "t1-09-e2e-jwt-secret-at-least-32-bytes"
+      DB_HOST: postgres
+      DB_NAME: cma
+      DB_USER: cma
+      DB_PASSWORD: cma
+      REDIS_HOST: redis
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: cma
+      MINIO_SECRET_KEY: cma-secret
+      GRPC_TLS_ENABLED: "true"
+      GRPC_TLS_CERT: /etc/cma/node-tls/server.crt
+      GRPC_TLS_KEY: /etc/cma/node-tls/server.key
+      GRPC_TLS_CA: /etc/cma/node-tls/ca.crt
+      CMA_NODE_CA_CERT: /etc/cma/node-tls/ca.crt
+      CMA_NODE_CA_KEY: /etc/cma/node-tls/ca.key
+      CMA_NODE_CA_AUTO_GENERATE: "false"
+      # 离线判定周期调短，便于观察控制台重启后的恢复
+      CMA_NODE_SWEEP_INTERVAL_MS: "5000"
+    volumes:
+      - ./certs:/etc/cma/node-tls:ro
