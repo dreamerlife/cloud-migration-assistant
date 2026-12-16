@@ -35,7 +35,7 @@
 
 ## 验证数据
 
-见 `docs/iterations/iteration-0.md` T0-02 验证记录（本地 actionlint 与首个合并请求的流水线运行结果）。
+见 `iterations/iteration-0.md` T0-02 验证记录（本地 actionlint 与首个合并请求的流水线运行结果）。
 
 ## 影响
 

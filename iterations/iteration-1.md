@@ -35,7 +35,7 @@
 | `adr/` | 无新增 ADR；`ADR-09-节点长连接传输方案.md` 补 T1-09 变更记录（keepalive 参数落地、序号语义、证书续签、联调结论）；沿用 ADR-12/14/15/16 的结论 |
 | `ops/configuration.md`、`ops/deployment.md` | 新增 `CMA_JWT_SECRET`、邮件 `CMA_MAIL_*` / `SPRING_MAIL_*`、节点 CA（`CMA_NODE_CA_*`、生产禁用自动生成）、`CMA_NODE_SWEEP_INTERVAL_MS`、`CMA_NODE_PUBLIC_GRPC_ADDR`、`CMA_NODE_STREAM_*`、注册命令参数与本地队列口径；部署手册补节点 CA、`CMA_PROFILE=prod`、节点安装与备份要求（含 FORCE RLS 下备份恢复须用超级用户） |
 | `IMPLEMENTATION.md` 附录 B、`CHANGELOG.md` | 附录 B 写入 T1-01 ~ T1-12 完成记录、批次 PR #19 与 T1-02 FORCE RLS 决策；CHANGELOG 逐任务记录功能、修复、安全加固与验证数据 |
-| `docs/iterations/iteration-1.md` | 本报告 |
+| `iterations/iteration-1.md` | 本报告 |
 
 ## 3. 测试结果
 
@@ -66,15 +66,26 @@
 | 审计动作接入范围 | 凭据使用、采集命令、人工调整、定版、报告导出、模型调用已在 `AuditActions` 登记动作，但对应功能尚未实现，待 T2-01 / T2-02 / T4 / T5 / T6 落地时调用 `AuditService`；退出登录按 PRD 未要求未审计 | T2 / T4 ~ T6 |
 | 文件存储 HTTP 接口 | T1-07 仅交付 `ObjectStore` 端口与 MinIO 实现；HTTP 上传/下载与大小限制由 T3 资产清单导入、T5 报告、T7 迁移日志接入时补齐 | T3 / T5 / T7 |
 | 客户仅已定版范围 | `CustomerScope.requireFrozen()` 与前端 `hasFrozenVersion` 机制已就位；定版接口与真实定版状态在 T5 落地后启用 | T5 |
-| 本地队列容量 | `node/internal/buffer` 无条数/字节上限，长时间断网需关注 `data_dir` 分区容量（已在 `ops/configuration.md` 标注）；业务上报生产者由 T2 接入并做端到端联调 | T2 |
+| 本地队列容量 | `node/internal/buffer` 无条数/字节上限，长时间断网需关注 `data_dir` 分区容量（已在 `docs/ops/configuration.md` 标注）；业务上报生产者由 T2 接入并做端到端联调 | T2 |
 | 前端联调与 E2E | T1-11 / T1-12 未做浏览器端到端联调，接口契约以 `openapi.json` 与后端实现为准；建议在 T9-01 前补关键路径 E2E（登录、项目切换、成员邀请、节点注册命令与 SSE 刷新） | T9-01 / 迭代 2 |
-| FORCE RLS 残余限制 | 超级用户与 `BYPASSRLS` 角色始终绕过行级安全；默认 compose 的 `POSTGRES_USER` 为超级用户，若需默认 compose 上数据库层严格生效，需拆分迁移/应用账号为非超级用户表属主；备份恢复须用超级用户；后续 Flyway 若含业务表回填 DML 需先建立 `app.tenant_id` 上下文（已写入 `schema.md` 3.1 与 `deployment.md`） | 运维 / 后续迭代 |
+| FORCE RLS 残余限制 | 超级用户与 `BYPASSRLS` 角色始终绕过行级安全；**评审后已拆分 compose 账号**：应用使用非超级用户表属主 `cma_app`，超级用户 `cma` 仅保留初始化/运维/备份恢复；仍须注意备份恢复使用超级用户，后续 Flyway 若含业务表回填 DML 需先建立 `app.tenant_id` 上下文（见 `docs/database/schema.md` 3.1 与 `docs/ops/deployment.md` 2.4） | 运维 / 后续迭代 |
 | 节点 CA 运维 | 生产禁用自动生成，多副本必须共用同一份 CA 并挂载 Helm `cma-node-ca` 密钥；CA 私钥丢失后已注册节点需逐台注销重注册，须纳入备份 | 部署 / 运维 |
-| 架构文档待修订清单 | `docs/ARCHITECTURE.md` 5.4 仍写「`tenant_id = current_setting('app.tenant_id')`」且未提 FORCE RLS、`node_directory` 与无租户路径；按约定本次未改架构文档，建议评审后修订 | 用户决定 |
-| 依赖与既有测试 | PR #19 CI 的 Trivy 扫描发现 `golang.org/x/net` v0.62.0 的 CVE-2026-97044 / CVE-2026-97047（HIGH），已升级到 v0.64.0（并行升级 `x/sys`、`x/text`、`x/sync`）并重新触发 CI；`.trivyignore` 剩余 4 条（Spring Framework 3 条、MCP SDK 1 条，2027-03-14 复查）；Maven Central 429 偶发；既有偶发用例 `JwtAccessTokenServiceTest.tamperedTokenRejected`（篡改位可能恰好等于原字符）首次全量 verify 曾失败、重跑通过，建议单独修复以稳定 CI | 维护 / 后续 |
+| 架构文档修订 | **评审后已处理**：`docs/ARCHITECTURE.md` 升至 V1.5，5.4 写入 FORCE RLS、`node_directory`、无租户上下文路径与节点租户解析，7.2 记录数据库账号拆分，10.1 同步仓库目录布局 | 已完成 |
+| 依赖与既有测试 | PR #19 CI 的 Trivy 扫描发现 `golang.org/x/net` v0.62.0 的 CVE-2026-97044 / CVE-2026-97047（HIGH），已升级到 v0.64.0（并行升级 `x/sys`、`x/text`、`x/sync`）并重新触发 CI；`.trivyignore` 剩余 4 条（Spring Framework 3 条、MCP SDK 1 条，2027-03-14 复查）；Maven Central 429 偶发；**评审后已修复**既有偶发用例 `JwtAccessTokenServiceTest.tamperedTokenRejected`（改为篡改签名段首字符） | 已完成 / 后续维护 |
 
-### 4.1 需用户评审确认的事项
+### 4.1 需用户评审确认的事项（2026-12-16 已全部接受，见第 5 节）
 
 1. 是否接受第 1 节与「退出标准」的结论表述：将「节点收到测试任务」的端到端验收明确归入迭代 2（T2-07）。
 2. 是否同意按第 4 节修订 `docs/ARCHITECTURE.md` 5.4（FORCE RLS、`node_directory`、无租户路径）以及是否现在就拆分 compose 默认超级用户账号。
 3. 是否在进入迭代 2 前单独修复 `JwtAccessTokenServiceTest.tamperedTokenRejected` 偶发用例。
+
+## 5. 迭代 1 评审确认（2026-12-16）
+
+| 事项 | 评审决定 | 落地位置 |
+|---|---|---|
+| 迭代 1 验收 | 接受本报告并关闭迭代 1；同意将「节点收到测试任务」的端到端验收明确归入迭代 2（T2-07），作为迭代 2 首个联调验收项 | 本节；`IMPLEMENTATION.md` V1.4（T2-07 完成标准） |
+| 架构文档修订 | 同意修订 `docs/ARCHITECTURE.md` 5.4（FORCE RLS、`node_directory`、无租户上下文路径与节点租户解析）及 7.2 私有化数据库账号、10.1 仓库目录 | `docs/ARCHITECTURE.md` V1.5 |
+| compose 默认超级用户拆分 | 同意拆分：应用使用非超级用户表属主账号（默认 `cma_app`），超级用户 `cma` 仅用于初始化、运维与备份恢复；部署 compose、本地 infra compose、离线安装脚本与文档同步 | `deploy/compose/initdb/01-app-role.sh`、`deploy/compose/docker-compose*.yml`、`deploy/offline/install.sh`、`docs/ops/deployment.md` 2.4 |
+| 偶发测试修复 | 修复 `JwtAccessTokenServiceTest.tamperedTokenRejected`：改为篡改签名段首字符，避免原字符等于替换字符或落在 base64url 填充位 | `server/cma-auth/src/test/java/com/cma/auth/infra/JwtAccessTokenServiceTest.java` |
+| 文档目录规则 | 实施计划、任务进展、迭代报告、CHANGELOG 移至仓库根目录（`IMPLEMENTATION.md`、`iterations/`、`CHANGELOG.md`）；`docs/` 只保留工程技术文档，参照 GitHub 标准项目目录 | `README.md`、`docs/README.md`、`docs/ARCHITECTURE.md` 10.1、`IMPLEMENTATION.md` 第 6 章 |
+| PR 规则 | 每个迭代只提 **1 个 PR**：迭代内任务在 `feat/iter-N` 本地提交与验证，迭代完成后连同迭代报告一次性推送并合并 | `IMPLEMENTATION.md` 第 9 章、`docs/ops/ci.md` 第 5 节、`HANDOFF.md`、`HANDOFF-CLAUDECODE.md` |

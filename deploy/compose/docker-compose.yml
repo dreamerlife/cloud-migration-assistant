@@ -3,8 +3,16 @@ services:
   postgres:
     image: postgres:15
     restart: always
-    environment: { POSTGRES_DB: cma, POSTGRES_USER: cma, POSTGRES_PASSWORD: "${DB_PASSWORD}" }
-    volumes: [./data/postgres:/var/lib/postgresql/data]
+    environment:
+      # POSTGRES_USER 是超级用户（初始化、运维与备份恢复用）；控制台使用非超级用户应用账号（DB_APP_USER）
+      POSTGRES_DB: cma
+      POSTGRES_USER: cma
+      POSTGRES_PASSWORD: "${DB_PASSWORD}"
+      CMA_APP_DB_USER: "${DB_APP_USER:-cma_app}"
+      CMA_APP_DB_PASSWORD: "${DB_APP_PASSWORD:-${DB_PASSWORD}}"
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./initdb/01-app-role.sh:/docker-entrypoint-initdb.d/01-app-role.sh:ro
   redis:
     image: redis:7
     restart: always
@@ -26,7 +34,9 @@ services:
       CMA_PROFILE: "${CMA_PROFILE:-prod}"
       CMA_JWT_SECRET: "${CMA_JWT_SECRET:?必须设置访问令牌签名密钥，至少 32 字节}"
       DB_HOST: postgres
-      DB_PASSWORD: "${DB_PASSWORD}"
+      # 应用账号必须是非超级用户表属主，FORCE ROW LEVEL SECURITY 才会对其生效（任务 #14）
+      DB_USER: "${DB_APP_USER:-cma_app}"
+      DB_PASSWORD: "${DB_APP_PASSWORD:-${DB_PASSWORD}}"
       REDIS_HOST: redis
       REDIS_PASSWORD: "${REDIS_PASSWORD}"
       MINIO_ENDPOINT: http://minio:9000

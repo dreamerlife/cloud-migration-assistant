@@ -2,9 +2,16 @@
 services:
   postgres:
     image: postgres:15
-    environment: { POSTGRES_DB: cma, POSTGRES_USER: cma, POSTGRES_PASSWORD: cma }
+    environment:
+      POSTGRES_DB: cma
+      POSTGRES_USER: cma          # 超级用户，仅用于初始化与运维/备份
+      POSTGRES_PASSWORD: cma
+      CMA_APP_DB_USER: cma_app    # 应用账号：非超级用户，本地开发与部署 compose 一致
+      CMA_APP_DB_PASSWORD: cma
     ports: ["5432:5432"]
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb/01-app-role.sh:/docker-entrypoint-initdb.d/01-app-role.sh:ro
   redis:
     image: redis:7
     ports: ["6379:6379"]

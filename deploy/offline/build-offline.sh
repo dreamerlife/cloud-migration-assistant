@@ -10,4 +10,5 @@ MINIO_IMAGE="ghcr.io/dreamerlife/minio:$(tr -d '[:space:]' < ../images/minio/VER
 docker pull "$MINIO_IMAGE"
 docker save postgres:15 redis:7 "$MINIO_IMAGE" -o "$OUT/images/infra.tar"
 cp ../compose/docker-compose.yml ../compose/.env.example install.sh "$OUT/"
+cp -R ../compose/initdb "$OUT/"
 tar -czf "$OUT.tar.gz" -C dist "$(basename "$OUT")"

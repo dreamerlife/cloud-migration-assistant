@@ -10,8 +10,10 @@
 | `DB_HOST` | `localhost` | PostgreSQL 地址 |
 | `DB_PORT` | `5432` | PostgreSQL 端口 |
 | `DB_NAME` | `cma` | 数据库名 |
-| `DB_USER` | `cma` | 数据库账号 |
-| `DB_PASSWORD` | `cma` | 数据库密码；生产环境必须覆盖 |
+| `DB_USER` | `cma_app` | 应用数据库账号。必须是**非超级用户且不带 `BYPASSRLS` 的表属主**（FORCE RLS 生效前提）；compose/离线包通过 `.env` 的 `DB_APP_USER` 注入该变量 |
+| `DB_PASSWORD` | `cma` | 应用数据库密码；生产环境必须覆盖。compose/离线包通过 `DB_APP_PASSWORD` 注入 |
+| `DB_APP_USER` | `cma_app` | 仅部署 compose/离线包（`.env`）：PostgreSQL 初始化创建的应用账号，同时注入控制台 `DB_USER`；非超级用户 |
+| `DB_APP_PASSWORD` | （空，沿用 `DB_PASSWORD`） | 仅部署 compose/离线包（`.env`）：应用账号密码；建议与超级用户 `DB_PASSWORD` 分开 |
 | `REDIS_HOST` | `localhost` | Redis 地址 |
 | `REDIS_PORT` | `6379` | Redis 端口 |
 | `REDIS_PASSWORD` | （空） | Redis 密码；生产环境必须设置 |

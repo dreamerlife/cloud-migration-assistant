@@ -472,6 +472,8 @@
 | 数据库层 | 行级安全（FORCE）+ 会话参数 | 连接取出时执行 `set_config('app.tenant_id', <租户>, false)`；无租户上下文时写入哨兵 `00000000-0000-0000-0000-000000000000`，策略比较不成立、查不到任何行。V6 起强制行级安全（`force row level security`），表属主同样受策略约束（任务 #14） |
 | 文件存储 | 对象路径前缀 | `{tenant_id}/{project_id}/`，读写前由 `ObjectPathGuard` 校验前缀，越界返回 `40301` |
 
+应用账号：应用数据库账号必须是**非超级用户且不带 `BYPASSRLS` 的表属主**（默认 `cma_app`），控制台以该账号执行 Flyway 与业务读写；compose/离线包通过 `deploy/compose/initdb/01-app-role.sh` 幂等创建该账号并在升级时转移既有对象所有权；超级用户（默认 `cma`）仅用于初始化、运维与备份恢复。
+
 无租户上下文的路径（任务 #14，V6 启用 FORCE ROW LEVEL SECURITY 后逐项处理）：
 
 - 节点注册（免认证）：校验令牌后在事务开始前按令牌的租户与创建人建立 `TenantContext`，在同一事务内写 `node` 与 `node_directory`。
@@ -483,7 +485,7 @@
 运维与限制：
 
 - 策略使用 `nullif(current_setting('app.tenant_id', true), '')::uuid`：未设置该会话参数的连接（例如 DBA 直接查询）看到 0 行而不是报错；需要查看某租户数据时先执行 `select set_config('app.tenant_id', '<租户 UUID>', false)`。
-- 超级用户与带 `BYPASSRLS` 属性的角色始终绕过行级安全：**数据库备份与恢复须使用超级用户**（如 `pg_dump`），否则导出的业务表为空。
+- 超级用户与带 `BYPASSRLS` 属性的角色始终绕过行级安全：**数据库备份与恢复须使用超级用户**（如 `pg_dump`），否则导出的业务表为空；应用账号不得授予 `SUPERUSER` 或 `BYPASSRLS`（否则 FORCE RLS 不生效）。
 - 后续 Flyway 脚本如包含对业务表的回填 DML，需要在同一脚本内先建立 `app.tenant_id` 上下文或由超级用户执行；纯 DDL 不受行级安全影响。
 
 ## 4. ER 关系
