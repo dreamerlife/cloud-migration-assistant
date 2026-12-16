@@ -1,6 +1,6 @@
 # 云迁移助手（Cloud Migration Assistant）
 
-需求：[`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)（PRD V1.5）　架构：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（V1.5）　实施计划与任务进展：[`IMPLEMENTATION.md`](IMPLEMENTATION.md)　迭代报告：[`iterations/`](iterations/)　变更记录：[`CHANGELOG.md`](CHANGELOG.md)　工程技术文档：[`docs/`](docs/README.md)（界面规范 QDS-FE v1.1.0）
+需求：[`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)（PRD V1.5，唯一版本）　架构：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（V1.5，唯一版本）　变更记录：[`CHANGELOG.md`](CHANGELOG.md)　工程技术文档：[`docs/`](docs/README.md)（界面规范 QDS-FE v1.1.0）
 
 ## 目录
 
@@ -14,10 +14,9 @@
 | `deploy/` | SaaS（Helm）、私有化（Docker Compose）、离线包 | — |
 | `scripts/` | 开发脚本（环境检查等）及其测试 | Bash |
 | `docs/` | 工程技术文档（PRD、架构、接口、数据库、协议、ADR、运维、交付材料、界面规则） | Markdown |
-| `iterations/` | 迭代交付报告与模板 | Markdown |
 | `.github/workflows/` | GitHub Actions 流水线 | GitHub Actions |
 
-仓库根目录文档：`README.md`（项目说明）、`CHANGELOG.md`（版本变更）、`IMPLEMENTATION.md`（一期实施计划与附录 B 任务进展）、`iterations/`（迭代报告）。
+仓库根目录文档：`README.md`（项目说明）、`CHANGELOG.md`（版本变更）。实施计划、任务进展与迭代报告由项目负责人在会话本地维护，不随仓库发布。
 
 ## 环境配置
 
@@ -102,4 +101,4 @@ make verify      # 全部构建与测试
 
 ## 分支与提交
 
-`main` 可发布；迭代内全部任务共用一个迭代分支 `feat/iter-N`，在本地小步提交与验证，迭代全部任务完成后连同迭代报告（`iterations/iteration-N.md`）一次性提 **1 个 PR**（每个迭代只触发 1 次 PR CI，详见 `IMPLEMENTATION.md` 第 9 章与 `docs/ops/ci.md` 第 5 节）；必要时的独立任务分支使用 `feat/<任务编号>-<描述>`，如 `feat/T4-06-sixr`；提交信息遵循 Conventional Commits 并写明任务编号与需求编号，如 `feat(T4-06, E-01): 6R 接入真实数据`。
+`main` 可发布；迭代内全部任务共用一个迭代分支 `feat/iter-N`，在本地小步提交与验证，迭代全部任务完成后连同本地维护的迭代报告一次性提 **1 个 PR**（每个迭代只触发 1 次 PR CI，详见 `docs/ops/ci.md` 第 5 节与项目本地维护的实施计划第 9 章）；必要时的独立任务分支使用 `feat/<任务编号>-<描述>`，如 `feat/T4-06-sixr`；提交信息遵循 Conventional Commits 并写明任务编号与需求编号，如 `feat(T4-06, E-01): 6R 接入真实数据`。
