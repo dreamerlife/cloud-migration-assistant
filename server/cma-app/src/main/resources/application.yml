@@ -59,6 +59,10 @@ cma:
     auto-create-bucket: ${MINIO_AUTO_CREATE_BUCKET:true}
   ai:
     fallback-timeout: 5s                  # 模型 5 秒无响应切换规则问答（PRD 第 8 章）
+  mail:
+    enabled: ${CMA_MAIL_ENABLED:false}    # 是否发送真实邮件；未配置 SMTP 时只记录日志
+    from: ${CMA_MAIL_FROM:}               # 发件人地址
+    base-url: ${CMA_MAIL_BASE_URL:}       # 控制台前端地址，用于拼接邀请链接
   retention:
     archived-days: 180
   node-gateway:

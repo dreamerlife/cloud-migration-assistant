@@ -1,6 +1,7 @@
 package com.cma.project.infra;
 
 import com.cma.common.Role;
+import com.cma.project.domain.ProjectMember;
 import com.cma.project.domain.ProjectMemberRepository;
 import org.springframework.stereotype.Repository;
 
@@ -25,5 +26,28 @@ public class MyBatisProjectMemberRepository implements ProjectMemberRepository {
     @Override
     public List<UUID> findProjectIdsByUser(UUID userId) {
         return mapper.selectProjectIdsByUser(userId);
+    }
+
+    @Override
+    public List<ProjectMember> findByProject(UUID projectId) {
+        return mapper.selectMembers(projectId).stream()
+                .map(row -> new ProjectMember(row.getUserId(), row.getEmail(), row.getName(),
+                        Role.valueOf(row.getRole()), row.getPasswordHash() != null))
+                .toList();
+    }
+
+    @Override
+    public void updateRole(UUID projectId, UUID userId, Role role) {
+        mapper.updateRole(projectId, userId, role.name());
+    }
+
+    @Override
+    public void remove(UUID projectId, UUID userId) {
+        mapper.deleteMember(projectId, userId);
+    }
+
+    @Override
+    public long countByRole(UUID projectId, Role role) {
+        return mapper.countByRole(projectId, role.name());
     }
 }

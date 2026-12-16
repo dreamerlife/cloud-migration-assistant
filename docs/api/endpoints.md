@@ -4,7 +4,7 @@
 
 ## 认证与账号
 
-计划任务：T1-05（接受邀请）
+计划任务：无（认证与邀请均已实现）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
@@ -12,13 +12,13 @@
 | POST | `/auth/refresh` | 刷新令牌；旧刷新令牌一次性失效 | — | 已实现（T1-01） |
 | POST | `/auth/logout` | 退出，吊销刷新令牌 | — | 已实现（T1-01） |
 | GET | `/auth/me` | 当前登录用户 | 登录即可 | 已实现（T1-01） |
-| POST | `/auth/invitations/{token}/accept` | 接受邀请并设置密码 | — | 计划 |
+| POST | `/auth/invitations/{token}/accept` | 接受邀请并设置密码，直接返回令牌（7 天内有效，一次性） | — | 已实现（T1-05） |
 
 登录请求体 `{ "email", "password", "tenantId"? }`，返回 `{ accessToken, refreshToken, expiresIn, user }`；访问令牌 15 分钟，刷新令牌 7 天且刷新时轮换；连续 5 次密码错误锁定 15 分钟（`40102`），锁定到期自动解锁。
 
 ## 项目与成员
 
-计划任务：T1-05
+计划任务：无（成员管理已完成）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
@@ -28,10 +28,12 @@
 | PUT | `/projects/{projectId}` | 编辑项目 | MEMBER | 已实现（T1-04） |
 | POST | `/projects/{projectId}/archive` | 归档（停止采集任务；归档后写接口返回 `40302`） | MEMBER | 已实现（T1-04） |
 | POST | `/projects/{projectId}/unarchive` | 取消归档 | MEMBER | 已实现（T1-04） |
-| GET | `/projects/{projectId}/members` | 成员列表 | MEMBER | 计划 |
-| POST | `/projects/{projectId}/members` | 邀请成员 | MEMBER | 计划 |
-| PUT | `/projects/{projectId}/members/{userId}` | 修改角色 | MEMBER | 计划 |
-| DELETE | `/projects/{projectId}/members/{userId}` | 移除成员 | MEMBER | 计划 |
+| GET | `/projects/{projectId}/members` | 成员列表（含是否已设置密码） | MEMBER | 已实现（T1-05） |
+| POST | `/projects/{projectId}/members` | 邀请成员：邮箱在租户内已有账号时直接加入；没有账号时新建客户账号并发送邀请邮件 | MEMBER | 已实现（T1-05） |
+| PUT | `/projects/{projectId}/members/{userId}` | 修改角色（项目至少保留一名项目经理） | MEMBER | 已实现（T1-05） |
+| DELETE | `/projects/{projectId}/members/{userId}` | 移除成员（项目至少保留一名项目经理） | MEMBER | 已实现（T1-05） |
+
+成员邀请请求体 `{ "email", "role" }`，返回 `{ member, inviteUrl, mailSent }`：按邮箱邀请新客户时 `inviteUrl` 为设置密码链接（邮件发送失败时 `mailSent=false`，可手工转发）；账号邀请的 `inviteUrl` 为空。接受邀请请求体 `{ "password" }`（至少 8 位），成功后直接返回访问令牌与刷新令牌。
 
 项目请求体 `{ "name", "customer", "clouds": ["aliyun"|"huawei"|"tencent"|"ctyun"], "startDate", "endDate" }`（日期为 `YYYY-MM-DD`）；返回 `{ id, name, customer, clouds, startDate, endDate, status, retentionDays, archivedAt, createdAt, updatedAt, role }`。列表与创建是租户级操作，此时还没有项目上下文，因此不按项目角色校验；编辑、归档、取消归档按 PRD 2.1「管理项目与成员」仅项目经理可执行（权限码 `MEMBER`）。
 

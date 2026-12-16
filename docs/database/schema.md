@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V2 |
+| 当前版本 | V3 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用行级安全，策略 `tenant_id = current_setting('app.tenant_id')::uuid`（架构 5.4） |
@@ -96,6 +96,25 @@
 | user_id | `uuid` | not null references app_user(id) | — |
 | role | `varchar(16)` | not null | ENGINEER / ARCHITECT / PM / CUSTOMER |
 | （约束） | `primary key (project_id, user_id)` | — | — |
+
+### invitation
+
+成员邀请（PJ-03，T1-05）：客户方成员通过邮箱邀请，首次登录时设置密码
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null references tenant(id) | — |
+| project_id | `uuid` | not null references project(id) | — |
+| user_id | `uuid` | not null references app_user(id) | 被邀请人；邀请时已加入 `member` |
+| token_hash | `varchar(64)` | not null unique | 邀请令牌的 SHA-256 摘要，库中不存明文 |
+| role | `varchar(16)` | not null | 邀请时指定的角色 |
+| expires_at | `timestamptz` | not null | 有效期 7 天 |
+| accepted_at | `timestamptz` | — | 接受时间；令牌一次性有效 |
+| created_by | `uuid` | not null | 邀请人 |
+| created_at | `timestamptz` | not null default now() | — |
+
+不启用行级安全：接受邀请发生在登录之前，此时还没有租户上下文（与 `app_user` 同理），租户条件由仓储显式追加；令牌摘要在全库唯一且不可猜测。
 
 ### node
 

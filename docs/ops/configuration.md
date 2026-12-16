@@ -24,6 +24,13 @@
 | `CMA_AI_BASE_URL` | （空） | 模型接口地址 |
 | `CMA_AI_API_KEY` | （空） | 模型接口密钥 |
 | `CMA_AI_MODEL` | `deepseek-chat` | 模型名称 |
+| `CMA_MAIL_ENABLED` | `false` | 是否发送真实邮件（邀请、提醒）；为 `false` 时只记录日志，邀请链接随接口返回由项目经理手工转发（T1-05） |
+| `CMA_MAIL_FROM` | （空） | 发件人地址 |
+| `CMA_MAIL_BASE_URL` | （空） | 控制台前端地址，用于拼接邀请链接（如 `https://console.example.com`） |
+| `SPRING_MAIL_HOST` | （空） | SMTP 服务器地址；未设置时不创建邮件发送器 |
+| `SPRING_MAIL_PORT` | `25` | SMTP 端口 |
+| `SPRING_MAIL_USERNAME` | （空） | SMTP 账号 |
+| `SPRING_MAIL_PASSWORD` | （空） | SMTP 密码 |
 | `GRPC_TLS_ENABLED` | `false` | 节点网关 gRPC 服务端 mTLS 开关；生产环境必须设为 `true`，默认关闭仅用于本地开发（T0-06，ADR-09） |
 | `GRPC_TLS_CERT` | （空） | gRPC 服务端证书链（PEM 文件路径，PKCS#8 私钥对应），启用时必填 |
 | `GRPC_TLS_KEY` | （空） | gRPC 服务端私钥（PEM 文件路径），启用时必填 |

@@ -27,6 +27,7 @@ class CmaTenantLineHandlerTest {
         assertTrue(handler.ignoreTable("tenant"));
         assertTrue(handler.ignoreTable("app_user"));
         assertTrue(handler.ignoreTable("APP_USER"), "表名大小写不敏感");
+        assertTrue(handler.ignoreTable("invitation"), "接受邀请时尚无租户上下文");
         assertTrue(handler.ignoreTable("flyway_schema_history"));
         assertTrue(handler.ignoreTable("flyway_anything"));
         assertTrue(handler.ignoreTable(null));

@@ -55,6 +55,16 @@ public class MyBatisUserAccountRepository implements UserAccountRepository {
                 .set("locked_until", null));
     }
 
+    @Override
+    public void setPasswordHash(UUID userId, UUID tenantId, String passwordHash) {
+        mapper.update(null, new UpdateWrapper<AppUserEntity>()
+                .eq("id", userId)
+                .eq("tenant_id", tenantId)
+                .set("password_hash", passwordHash)
+                .set("failed_attempts", 0)
+                .set("locked_until", null));
+    }
+
     private static AuthUser toDomain(AppUserEntity entity) {
         return new AuthUser(entity.getId(), entity.getTenantId(), entity.getEmail(), entity.getName(),
                 entity.getPasswordHash(), entity.getFailedAttempts(), entity.getLockedUntil());

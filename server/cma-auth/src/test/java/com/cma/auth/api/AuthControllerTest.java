@@ -1,6 +1,7 @@
 package com.cma.auth.api;
 
 import com.cma.auth.app.AuthService;
+import com.cma.auth.app.InvitationAcceptService;
 import com.cma.auth.domain.AuthUser;
 import com.cma.auth.domain.CmaPrincipal;
 import com.cma.auth.domain.TokenPair;
@@ -32,12 +33,14 @@ class AuthControllerTest {
 
     @Mock
     private AuthService authService;
+    @Mock
+    private InvitationAcceptService invitationAcceptService;
 
     private AuthController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new AuthController(authService);
+        controller = new AuthController(authService, invitationAcceptService);
     }
 
     @Test
@@ -86,5 +89,18 @@ class AuthControllerTest {
 
         assertEquals(0, res.code());
         assertEquals(EMAIL, res.data().email());
+    }
+
+    @Test
+    void acceptInvitationReturnsTokens() {
+        when(invitationAcceptService.accept("invite-token", PASSWORD))
+                .thenReturn(new AuthService.LoginResult(TOKENS, USER));
+
+        ApiResponse<TokenResponse> res = controller.acceptInvitation("invite-token",
+                new AcceptInvitationRequest(PASSWORD));
+
+        assertEquals(0, res.code());
+        assertEquals("access.jwt", res.data().accessToken());
+        verify(invitationAcceptService).accept("invite-token", PASSWORD);
     }
 }

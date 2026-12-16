@@ -41,7 +41,8 @@ public class SecurityConfig {
                     a.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                             .requestMatchers("/api/v1/public/**").permitAll()
                             .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout")
-                            .permitAll();
+                            .permitAll()
+                            .requestMatchers("/api/v1/auth/invitations/**").permitAll();
                     if (openApiPublic) {
                         a.requestMatchers("/v3/api-docs", "/v3/api-docs/**").permitAll();
                     }

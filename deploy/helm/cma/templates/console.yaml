@@ -22,6 +22,15 @@ spec:
             - { name: CMA_AI_PROVIDER, value: "{{ .Values.ai.provider }}" }
             - { name: CMA_AI_BASE_URL, value: "{{ .Values.ai.baseUrl }}" }
             - { name: CMA_AI_MODEL, value: "{{ .Values.ai.model }}" }
+            - { name: CMA_MAIL_ENABLED, value: "{{ .Values.mail.enabled }}" }
+            - { name: CMA_MAIL_FROM, value: "{{ .Values.mail.from }}" }
+            - { name: CMA_MAIL_BASE_URL, value: "{{ .Values.mail.baseUrl }}" }
+            - { name: SPRING_MAIL_HOST, value: "{{ .Values.mail.host }}" }
+            - { name: SPRING_MAIL_PORT, value: "{{ .Values.mail.port }}" }
+            - name: SPRING_MAIL_USERNAME
+              valueFrom: { secretKeyRef: { name: "{{ .Values.mail.existingSecret }}", key: username } }
+            - name: SPRING_MAIL_PASSWORD
+              valueFrom: { secretKeyRef: { name: "{{ .Values.mail.existingSecret }}", key: password } }
             - { name: GRPC_TLS_ENABLED, value: "{{ .Values.nodeGateway.tls.enabled }}" }
             - { name: GRPC_TLS_CERT, value: "/etc/cma/node-tls/tls.crt" }
             - { name: GRPC_TLS_KEY, value: "/etc/cma/node-tls/tls.key" }

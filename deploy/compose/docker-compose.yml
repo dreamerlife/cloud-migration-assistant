@@ -33,6 +33,13 @@ services:
       CMA_AI_BASE_URL: "${CMA_AI_BASE_URL:-}"
       CMA_AI_API_KEY: "${CMA_AI_API_KEY:-}"
       CMA_AI_MODEL: "${CMA_AI_MODEL:-}"
+      CMA_MAIL_ENABLED: "${CMA_MAIL_ENABLED:-false}"   # 邀请邮件；未配置 SMTP 时只记录日志
+      CMA_MAIL_FROM: "${CMA_MAIL_FROM:-}"
+      CMA_MAIL_BASE_URL: "${CMA_MAIL_BASE_URL:-}"      # 控制台前端地址，用于拼接邀请链接
+      SPRING_MAIL_HOST: "${SPRING_MAIL_HOST:-}"
+      SPRING_MAIL_PORT: "${SPRING_MAIL_PORT:-25}"
+      SPRING_MAIL_USERNAME: "${SPRING_MAIL_USERNAME:-}"
+      SPRING_MAIL_PASSWORD: "${SPRING_MAIL_PASSWORD:-}"
       GRPC_TLS_ENABLED: "${GRPC_TLS_ENABLED:-false}"   # 生产环境必须为 true（节点 mTLS，ADR-09）
       GRPC_TLS_CERT: "${GRPC_TLS_CERT:-/etc/cma/node-tls/tls.crt}"
       GRPC_TLS_KEY: "${GRPC_TLS_KEY:-/etc/cma/node-tls/tls.key}"

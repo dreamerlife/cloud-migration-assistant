@@ -1,14 +1,16 @@
 package com.cma.project.infra;
 
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 import java.util.UUID;
 
-/** 成员写入与项目标识查询；租户条件由 MyBatis-Plus 租户插件自动追加 */
+/** 成员读写；member 表的租户条件由 MyBatis-Plus 租户插件自动追加，app_user 由 SQL 显式带租户条件 */
 @Mapper
 public interface MemberMapper {
 
@@ -19,4 +21,18 @@ public interface MemberMapper {
 
     @Select("select project_id from member where user_id = #{userId}")
     List<UUID> selectProjectIdsByUser(@Param("userId") UUID userId);
+
+    @Select("select m.user_id, m.role, u.email, u.name, u.password_hash"
+            + " from member m join app_user u on u.id = m.user_id and u.tenant_id = m.tenant_id"
+            + " where m.project_id = #{projectId} order by u.email")
+    List<MemberRow> selectMembers(@Param("projectId") UUID projectId);
+
+    @Update("update member set role = #{role} where project_id = #{projectId} and user_id = #{userId}")
+    int updateRole(@Param("projectId") UUID projectId, @Param("userId") UUID userId, @Param("role") String role);
+
+    @Delete("delete from member where project_id = #{projectId} and user_id = #{userId}")
+    int deleteMember(@Param("projectId") UUID projectId, @Param("userId") UUID userId);
+
+    @Select("select count(*) from member where project_id = #{projectId} and role = #{role}")
+    long countByRole(@Param("projectId") UUID projectId, @Param("role") String role);
 }

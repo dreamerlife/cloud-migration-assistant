@@ -29,3 +29,12 @@ ai:
   baseUrl: ""
   model: deepseek-chat
   existingSecret: cma-ai
+
+# 邀请与提醒邮件（T1-05）；enabled=false 时只记录日志
+mail:
+  enabled: false
+  from: ""
+  baseUrl: ""
+  host: ""
+  port: 25
+  existingSecret: cma-mail   # 密钥含 username、password

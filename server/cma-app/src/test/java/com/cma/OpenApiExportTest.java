@@ -1,7 +1,9 @@
 package com.cma;
 
 import com.cma.auth.app.AuthService;
+import com.cma.auth.app.InvitationAcceptService;
 import com.cma.config.OpenApiConfig;
+import com.cma.project.app.MemberService;
 import com.cma.project.app.ProjectService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -79,8 +81,18 @@ class OpenApiExportTest {
         }
 
         @Bean
+        InvitationAcceptService invitationAcceptService() {
+            return Mockito.mock(InvitationAcceptService.class);
+        }
+
+        @Bean
         ProjectService projectService() {
             return Mockito.mock(ProjectService.class);
+        }
+
+        @Bean
+        MemberService memberService() {
+            return Mockito.mock(MemberService.class);
         }
     }
 

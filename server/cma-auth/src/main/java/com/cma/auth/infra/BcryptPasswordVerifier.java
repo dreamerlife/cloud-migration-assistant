@@ -19,6 +19,7 @@ public class BcryptPasswordVerifier implements PasswordVerifier {
     }
 
     /** 供邀请设置密码与测试造数据使用 */
+    @Override
     public String encode(String rawPassword) {
         return encoder.encode(rawPassword);
     }
