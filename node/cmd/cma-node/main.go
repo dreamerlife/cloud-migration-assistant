@@ -3,14 +3,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"cma/node/internal/buffer"
 	"cma/node/internal/config"
 	"cma/node/internal/register"
 	"cma/node/internal/session"
@@ -23,7 +26,7 @@ func main() {
 	runSession(os.Args[1:])
 }
 
-// runSession 启动与控制台的长连接（默认命令）。
+// runSession 启动与控制台的长连接（默认命令），并把本地上报队列接入会话（T1-10）。
 func runSession(args []string) {
 	fs := flag.NewFlagSet("cma-node", flag.ExitOnError)
 	mode := fs.String("mode", "collect", "collect | migrate")
@@ -38,10 +41,47 @@ func runSession(args []string) {
 		log.Fatalf("load config: %v", err)
 	}
 
-	s := session.NewWithOptions(cfg, *mode, session.Options{
-		// 记录每次握手成功：运维据此判断节点是否已恢复连接，重连退避与失败由 session 内部记录。
+	queue, err := buffer.Open(cfg.DataDir, buffer.Options{Logf: log.Printf})
+	if err != nil {
+		log.Fatalf("open upload queue: %v", err)
+	}
+	defer func() { _ = queue.Close() }()
+	// 启动即丢弃超过保留时长的消息，断连期间过期的数据不等到重连才清理。
+	if _, err := queue.PurgeExpired(); err != nil {
+		log.Printf("upload queue: purge expired: %v", err)
+	}
+	if stats, err := queue.Stats(); err == nil {
+		log.Printf("upload queue: %d pending, last seq %d, %d dropped",
+			stats.Pending, stats.LastSeq, stats.DroppedTotal)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// 同一时刻只允许一个续传协程：重连后旧协程会在下一次发送失败时退出。
+	var drainMu sync.Mutex
+	var s *session.Session
+	s = session.NewWithOptions(cfg, *mode, session.Options{
+		SeqSource: queue,
 		OnReady: func(protocol string) {
 			log.Printf("session: connected to %s (protocol %s)", cfg.ConsoleAddr, protocol)
+			go func() {
+				drainMu.Lock()
+				defer drainMu.Unlock()
+				sent, err := queue.Drain(ctx, s)
+				switch {
+				case errors.Is(err, context.Canceled):
+				case err != nil:
+					log.Printf("upload queue: drain stopped after %d message(s): %v", sent, err)
+				case sent > 0:
+					log.Printf("upload queue: drained %d message(s)", sent)
+				}
+			}()
+		},
+		OnAck: func(seq uint64) {
+			if _, err := queue.Ack(seq); err != nil {
+				log.Printf("upload queue: acknowledge %d: %v", seq, err)
+			}
 		},
 	})
 	go s.Run()
@@ -49,6 +89,7 @@ func runSession(args []string) {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	cancel()
 	s.Close()
 	s.Wait()
 }

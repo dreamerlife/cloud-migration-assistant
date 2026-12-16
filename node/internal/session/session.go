@@ -70,6 +70,9 @@ type Options struct {
 	OnDisconnect func(err error)
 	// OnMessage 收到非握手消息（Ack 等）时回调。
 	OnMessage func(*nodev1.ConsoleMessage)
+	// OnAck 收到控制台对上报序号的确认时回调；同一条流内序号单调不减。
+	// 本地队列据此删除已确认的消息（T1-10）。
+	OnAck func(seq uint64)
 	// OnCertRenewed 证书续签写盘成功后回调，参数为新证书到期时间。
 	OnCertRenewed func(expiresAt time.Time)
 	// Logf 记录重连日志；为 nil 时使用 log.Printf。
@@ -440,6 +443,9 @@ func (s *Session) runOnce() (bool, error) {
 			if ack := r.msg.GetAck(); ack != nil {
 				if ack.GetSeq() > s.lastAcked.Load() {
 					s.lastAcked.Store(ack.GetSeq())
+				}
+				if s.opts.OnAck != nil {
+					s.opts.OnAck(ack.GetSeq())
 				}
 			}
 			if s.opts.OnMessage != nil {
