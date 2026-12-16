@@ -76,11 +76,11 @@
 | tenant_id | `uuid` | not null references tenant(id) | — |
 | name | `varchar(128)` | not null | — |
 | customer | `varchar(128)` | not null | — |
-| clouds | `varchar(16)[]` | not null | — |
+| clouds | `varchar(16)[]` | not null | 目标云编码：`aliyun` / `huawei` / `tencent` / `ctyun`，至少一个（T1-04） |
 | start_date | `date` | not null | — |
-| end_date | `date` | not null | — |
-| status | `varchar(16)` | not null default 'active' | active / archived |
-| retention_days | `int` | not null default 180 | — |
+| end_date | `date` | not null | 不早于 `start_date`（T1-04） |
+| status | `varchar(16)` | not null default 'active' | active / archived；归档后写接口返回 `40302`（T1-04） |
+| retention_days | `int` | not null default 180 | 归档后保留天数；可调整范围（30–730）属 PJ-06（P1，二期） |
 | archived_at | `timestamptz` | — | — |
 | created_at | `timestamptz` | not null default now() | — |
 | updated_at | `timestamptz` | not null default now() | — |
@@ -139,7 +139,7 @@
 | method | `varchar(16)` | not null | — |
 | targets | `jsonb` | not null | — |
 | options | `jsonb` | not null default '{}' | — |
-| status | `varchar(16)` | not null | — |
+| status | `varchar(16)` | not null | 词表由 T2-07 定稿；T1-04 归档项目时把未结束的 `pending` / `running` 任务置为 `stopped`，已结束的任务不改动 |
 | percent | `int` | not null default 0 | — |
 | created_by | `uuid` | not null | — |
 | created_at | `timestamptz` | not null default now() | — |

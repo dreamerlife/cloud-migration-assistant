@@ -15,9 +15,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
-import org.springframework.web.servlet.HandlerMapping;
 
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -28,9 +26,6 @@ import java.util.UUID;
  */
 @Component
 public class PermissionInterceptor implements HandlerInterceptor {
-
-    static final String PROJECT_ID_PARAM = "projectId";
-    static final String PROJECT_ID_HEADER = "X-Project-Id";
 
     private final ProjectRoleResolver roleResolver;
 
@@ -45,7 +40,7 @@ public class PermissionInterceptor implements HandlerInterceptor {
             return true;
         }
         TenantAware principal = currentPrincipal();
-        UUID projectId = resolveProjectId(request);
+        UUID projectId = ProjectIdResolver.resolve(request);
         if (projectId == null) {
             throw new BizException(ErrorCode.FORBIDDEN, "缺少项目上下文");
         }
@@ -78,29 +73,5 @@ public class PermissionInterceptor implements HandlerInterceptor {
             throw new BizException(ErrorCode.UNAUTHORIZED);
         }
         return principal;
-    }
-
-    private static UUID resolveProjectId(HttpServletRequest request) {
-        Object variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
-        if (variables instanceof Map<?, ?> map && map.get(PROJECT_ID_PARAM) != null) {
-            return parse(map.get(PROJECT_ID_PARAM).toString());
-        }
-        String fromParam = request.getParameter(PROJECT_ID_PARAM);
-        if (fromParam != null && !fromParam.isBlank()) {
-            return parse(fromParam);
-        }
-        String fromHeader = request.getHeader(PROJECT_ID_HEADER);
-        if (fromHeader != null && !fromHeader.isBlank()) {
-            return parse(fromHeader);
-        }
-        return null;
-    }
-
-    private static UUID parse(String value) {
-        try {
-            return UUID.fromString(value);
-        } catch (IllegalArgumentException e) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "项目标识格式不正确");
-        }
     }
 }

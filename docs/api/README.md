@@ -18,6 +18,7 @@
 | 实时推送 | SSE，`/api/v1/stream/...` |
 | 权限 | 每个接口用 `@RequirePerm` 声明所需权限码（PRD 2.1），由 `PermissionInterceptor` 按项目角色校验；无权限 `40301`，未认证 `40101` |
 | 项目上下文 | 带权限码的接口必须能确定项目：依次取路径变量 `projectId` → 查询参数 `projectId` → 请求头 `X-Project-Id`；都取不到返回 `40301`「缺少项目上下文」，格式非法返回 `40001`，非项目成员返回 `40301`「不是该项目的成员」。校验通过后请求内可用 `ProjectRoleContext.projectId()` / `.role()`；客户角色读取未定版数据前调用 `CustomerScope.requireFrozen()`，返回 `40303` |
+| 归档只读 | 项目归档后（PJ-02），带项目上下文的写请求（POST / PUT / PATCH / DELETE）统一返回 `40302`，由 `ArchivedProjectInterceptor` 拦截；读接口不受影响。归档项目上仍需放行的写接口（如取消归档）标注 `@AllowArchivedWrite` |
 | 幂等 | 创建类接口支持 `Idempotency-Key` 请求头 |
 
 ## 2. 文件

@@ -2,6 +2,7 @@ package com.cma;
 
 import com.cma.auth.app.AuthService;
 import com.cma.config.OpenApiConfig;
+import com.cma.project.app.ProjectService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
@@ -75,6 +76,11 @@ class OpenApiExportTest {
         @Bean
         AuthService authService() {
             return Mockito.mock(AuthService.class);
+        }
+
+        @Bean
+        ProjectService projectService() {
+            return Mockito.mock(ProjectService.class);
         }
     }
 

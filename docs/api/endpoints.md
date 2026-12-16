@@ -18,20 +18,22 @@
 
 ## 项目与成员
 
-计划任务：T1-04、T1-05
+计划任务：T1-05
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| GET | `/projects` | 项目列表 | VIEW | 计划 |
-| POST | `/projects` | 创建项目 | VIEW | 计划 |
-| GET | `/projects/{projectId}` | 项目详情 | VIEW | 计划 |
-| PUT | `/projects/{projectId}` | 编辑项目 | VIEW | 计划 |
-| POST | `/projects/{projectId}/archive` | 归档 | MEMBER | 计划 |
-| POST | `/projects/{projectId}/unarchive` | 取消归档 | MEMBER | 计划 |
+| GET | `/projects` | 项目列表（只返回当前用户参与的项目，带出本人在项目中的角色） | 登录即可 | 已实现（T1-04） |
+| POST | `/projects` | 创建项目；创建人自动成为项目经理 | 登录即可 | 已实现（T1-04） |
+| GET | `/projects/{projectId}` | 项目详情 | VIEW | 已实现（T1-04） |
+| PUT | `/projects/{projectId}` | 编辑项目 | MEMBER | 已实现（T1-04） |
+| POST | `/projects/{projectId}/archive` | 归档（停止采集任务；归档后写接口返回 `40302`） | MEMBER | 已实现（T1-04） |
+| POST | `/projects/{projectId}/unarchive` | 取消归档 | MEMBER | 已实现（T1-04） |
 | GET | `/projects/{projectId}/members` | 成员列表 | MEMBER | 计划 |
 | POST | `/projects/{projectId}/members` | 邀请成员 | MEMBER | 计划 |
 | PUT | `/projects/{projectId}/members/{userId}` | 修改角色 | MEMBER | 计划 |
 | DELETE | `/projects/{projectId}/members/{userId}` | 移除成员 | MEMBER | 计划 |
+
+项目请求体 `{ "name", "customer", "clouds": ["aliyun"|"huawei"|"tencent"|"ctyun"], "startDate", "endDate" }`（日期为 `YYYY-MM-DD`）；返回 `{ id, name, customer, clouds, startDate, endDate, status, retentionDays, archivedAt, createdAt, updatedAt, role }`。列表与创建是租户级操作，此时还没有项目上下文，因此不按项目角色校验；编辑、归档、取消归档按 PRD 2.1「管理项目与成员」仅项目经理可执行（权限码 `MEMBER`）。
 
 ## 节点
 

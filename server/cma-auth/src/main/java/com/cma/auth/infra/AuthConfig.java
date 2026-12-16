@@ -6,18 +6,10 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import java.time.Clock;
-
-/** 认证相关的 Bean 装配：配置项、时钟与领域策略 */
+/** 认证相关的 Bean 装配：配置项与领域策略（时钟由 cma-platform 的 PlatformConfig 提供） */
 @Configuration
 @EnableConfigurationProperties(AuthProperties.class)
 public class AuthConfig {
-
-    /** 统一使用 UTC 时钟，测试可替换为固定时钟 */
-    @Bean
-    public Clock clock() {
-        return Clock.systemUTC();
-    }
 
     @Bean
     public LoginPolicy loginPolicy() {
