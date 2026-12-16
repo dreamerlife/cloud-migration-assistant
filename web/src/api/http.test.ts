@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { http, resetUnauthorizedHandler, setUnauthorizedHandler, toApiError } from './http'
+import { http, resetRefreshRequest, resetUnauthorizedHandler, setRefreshRequest, setUnauthorizedHandler, toApiError } from './http'
 import {
   ApiError,
   CANCELED_ERROR_CODE,
@@ -13,6 +13,7 @@ import {
   parseFieldErrors
 } from './error'
 import { useSession } from '@/stores/session'
+import { makeTokens } from '@/test/factories'
 
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: { error: vi.fn() } }))
 
@@ -49,10 +50,12 @@ describe('http 请求封装', () => {
     setActivePinia(createPinia())
     toastError.mockClear()
     resetUnauthorizedHandler()
+    resetRefreshRequest()
   })
 
   afterEach(() => {
     resetUnauthorizedHandler()
+    resetRefreshRequest()
   })
 
   it('成功时解包 data 并携带令牌', async () => {
@@ -218,5 +221,114 @@ describe('http 请求封装', () => {
     expect(method).toBe('delete')
     const failing = errorAdapter(new AxiosError('x', AxiosError.ERR_BAD_RESPONSE))
     await expect(http.request({ url: '/a', adapter: failing })).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('访问令牌过期时刷新令牌并重试原请求', async () => {
+    const session = useSession()
+    session.applyTokens(makeTokens({ accessToken: 'old', refreshToken: 'refresh-1' }))
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    const refresh = vi.fn().mockResolvedValue(makeTokens({ accessToken: 'new', refreshToken: 'refresh-2' }))
+    setRefreshRequest(refresh)
+
+    const auth: string[] = []
+    let calls = 0
+    const adapter: AxiosAdapter = async (config) => {
+      calls += 1
+      auth.push(String(config.headers.get('Authorization')))
+      if (calls === 1) {
+        const response = responseOf(config, envelope(ErrorCodes.UNAUTHORIZED, null, '未登录或登录已过期'), 401)
+        throw new AxiosError('Request failed', AxiosError.ERR_BAD_REQUEST, config, undefined, response)
+      }
+      return responseOf(config, envelope(0, { ok: true }))
+    }
+
+    await expect(http.get<{ ok: boolean }>('/projects', { adapter })).resolves.toEqual({ ok: true })
+    expect(calls).toBe(2)
+    expect(auth).toEqual(['Bearer old', 'Bearer new'])
+    expect(refresh).toHaveBeenCalledWith('refresh-1')
+    expect(session.token).toBe('new')
+    expect(session.refreshToken).toBe('refresh-2')
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  it('没有刷新令牌时直接清理会话并跳转登录', async () => {
+    const session = useSession()
+    session.setToken('expired')
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    const adapter = jsonAdapter(envelope(ErrorCodes.UNAUTHORIZED, null, '未登录或登录已过期'), 401)
+    await expect(http.get('/projects', { adapter })).rejects.toMatchObject({ code: ErrorCodes.UNAUTHORIZED })
+    expect(session.isAuthenticated).toBe(false)
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('刷新失败时清理会话并跳转登录', async () => {
+    const session = useSession()
+    session.applyTokens(makeTokens({ accessToken: 'old', refreshToken: 'refresh-1' }))
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    const refresh = vi.fn().mockRejectedValue(new Error('刷新令牌无效'))
+    setRefreshRequest(refresh)
+    const adapter = jsonAdapter(envelope(ErrorCodes.UNAUTHORIZED, null, '未登录或登录已过期'), 401)
+
+    await expect(http.get('/projects', { adapter })).rejects.toMatchObject({ code: ErrorCodes.UNAUTHORIZED })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(session.token).toBe('')
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('认证接口自身的 40101 不触发刷新', async () => {
+    useSession().applyTokens(makeTokens({ refreshToken: 'refresh-1' }))
+    setUnauthorizedHandler(vi.fn())
+    const refresh = vi.fn()
+    setRefreshRequest(refresh)
+    const adapter = jsonAdapter(envelope(ErrorCodes.UNAUTHORIZED, null, '邮箱或密码不正确'), 401)
+    await expect(http.post('/auth/login', {}, { adapter })).rejects.toMatchObject({ code: ErrorCodes.UNAUTHORIZED })
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('重试后仍 401 时不再循环刷新', async () => {
+    const session = useSession()
+    session.applyTokens(makeTokens({ accessToken: 'old', refreshToken: 'refresh-1' }))
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    const refresh = vi.fn().mockResolvedValue(makeTokens({ accessToken: 'new' }))
+    setRefreshRequest(refresh)
+    let calls = 0
+    const adapter: AxiosAdapter = async (config) => {
+      calls += 1
+      const response = responseOf(config, envelope(ErrorCodes.UNAUTHORIZED, null, '未登录或登录已过期'), 401)
+      throw new AxiosError('Request failed', AxiosError.ERR_BAD_REQUEST, config, undefined, response)
+    }
+
+    await expect(http.get('/projects', { adapter })).rejects.toMatchObject({ code: ErrorCodes.UNAUTHORIZED })
+    expect(calls).toBe(2)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(session.token).toBe('')
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('并发请求共用同一次刷新', async () => {
+    useSession().applyTokens(makeTokens({ accessToken: 'old', refreshToken: 'refresh-1' }))
+    const refresh = vi.fn().mockResolvedValue(makeTokens({ accessToken: 'new' }))
+    setRefreshRequest(refresh)
+    const seen = new Map<string, number>()
+    const adapter: AxiosAdapter = async (config) => {
+      const url = config.url ?? ''
+      const count = (seen.get(url) ?? 0) + 1
+      seen.set(url, count)
+      if (count === 1) {
+        const response = responseOf(config, envelope(ErrorCodes.UNAUTHORIZED, null, '未登录或登录已过期'), 401)
+        throw new AxiosError('Request failed', AxiosError.ERR_BAD_REQUEST, config, undefined, response)
+      }
+      return responseOf(config, envelope(0, url))
+    }
+
+    await expect(
+      Promise.all([http.get<string>('/projects/a', { adapter }), http.get<string>('/projects/b', { adapter })])
+    ).resolves.toEqual(['/projects/a', '/projects/b'])
+    expect(refresh).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,0 +1,195 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { ElLoadingDirective } from 'element-plus/es/components/loading/index'
+import { makeMember, makeProject } from '@/test/factories'
+import { DENIED_TITLE, vPerm } from '@/directives/perm'
+import type { Role } from '@/types/role'
+
+const projectApi = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  detail: vi.fn(),
+  update: vi.fn(),
+  archive: vi.fn(),
+  unarchive: vi.fn(),
+  members: vi.fn(),
+  invite: vi.fn(),
+  updateRole: vi.fn(),
+  removeMember: vi.fn()
+}))
+const message = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+const confirm = vi.hoisted(() => vi.fn())
+
+vi.mock('@/api/projects', () => ({ projectApi }))
+vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
+vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm } }))
+
+import ProjectView from './index.vue'
+import { useSession } from '@/stores/session'
+
+function mountProject(role: Role, overrides: Parameters<typeof makeProject>[0] = {}) {
+  setActivePinia(createPinia())
+  const session = useSession()
+  session.setProjects([makeProject({ role, ...overrides })])
+  const wrapper = mount(ProjectView, {
+    global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
+  })
+  return { wrapper, session }
+}
+
+function button(wrapper: VueWrapper, text: string) {
+  const found = wrapper.findAll('button').find((item) => item.text().includes(text))
+  if (!found) throw new Error(`未找到按钮：${text}`)
+  return found
+}
+
+async function openTab(wrapper: VueWrapper, title: string) {
+  const tab = wrapper.findAll('.el-tabs__item').find((item) => item.text() === title)
+  if (!tab) throw new Error(`未找到页签：${title}`)
+  await tab.trigger('click')
+  await flushPromises()
+}
+
+describe('项目设置页的按钮与页签权限（PRD 2.1、PJ-04）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    projectApi.members.mockResolvedValue([makeMember({ userId: 'u1', role: 'ENGINEER' })])
+    projectApi.update.mockResolvedValue(makeProject({ role: 'PM' }))
+    projectApi.archive.mockResolvedValue(makeProject({ role: 'PM', status: 'archived' }))
+    projectApi.unarchive.mockResolvedValue(makeProject({ role: 'PM' }))
+    projectApi.invite.mockResolvedValue({ member: makeMember(), inviteUrl: null, mailSent: true })
+    projectApi.removeMember.mockResolvedValue(undefined)
+    confirm.mockResolvedValue({})
+  })
+
+  it('项目经理可保存、归档并管理成员', async () => {
+    const { wrapper } = mountProject('PM')
+    await flushPromises()
+
+    expect(button(wrapper, '保存').attributes('disabled')).toBeUndefined()
+    expect(button(wrapper, '归档').attributes('disabled')).toBeUndefined()
+    expect(projectApi.members).toHaveBeenCalledWith('p1')
+
+    await openTab(wrapper, '成员')
+    expect(wrapper.text()).toContain('member@example.com')
+    expect(button(wrapper, '邀请成员').attributes('disabled')).toBeUndefined()
+    expect(button(wrapper, '移除').attributes('disabled')).toBeUndefined()
+  })
+
+  it('客户角色按钮置灰并提示无权限，成员页签不请求接口', async () => {
+    const { wrapper } = mountProject('CUSTOMER')
+    await flushPromises()
+
+    const save = button(wrapper, '保存')
+    expect(save.attributes('disabled')).toBeDefined()
+    expect(save.attributes('title')).toBe(DENIED_TITLE)
+    const archive = button(wrapper, '归档')
+    expect(archive.attributes('disabled')).toBeDefined()
+    expect(archive.attributes('title')).toBe(DENIED_TITLE)
+    expect(projectApi.members).not.toHaveBeenCalled()
+
+    await openTab(wrapper, '成员')
+    expect(wrapper.text()).toContain('当前角色无此权限')
+  })
+
+  it('归档项目只读，仅保留取消归档', async () => {
+    const { wrapper } = mountProject('PM', { status: 'archived', archivedAt: '2026-12-16T00:00:00Z' })
+    await flushPromises()
+
+    expect(button(wrapper, '保存').attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('button').some((item) => item.text().includes('归档') && !item.text().includes('取消'))).toBe(false)
+    const unarchive = button(wrapper, '取消归档')
+    expect(unarchive.attributes('disabled')).toBeUndefined()
+
+    await unarchive.trigger('click')
+    await flushPromises()
+    expect(projectApi.unarchive).toHaveBeenCalledWith('p1')
+    expect(useSession().archived).toBe(false)
+  })
+
+  it('保存提交编辑后的项目信息', async () => {
+    const { wrapper } = mountProject('PM')
+    await flushPromises()
+    const inputs = wrapper.findAll('input')
+    await inputs[0].setValue('新项目名称')
+    await button(wrapper, '保存').trigger('click')
+    await flushPromises()
+
+    expect(projectApi.update).toHaveBeenCalledWith('p1', expect.objectContaining({ name: '新项目名称' }))
+    expect(message.success).toHaveBeenCalled()
+  })
+
+  it('归档需二次确认，取消时不调用接口', async () => {
+    const { wrapper } = mountProject('PM')
+    await flushPromises()
+    confirm.mockRejectedValueOnce(new Error('cancel'))
+    await button(wrapper, '归档').trigger('click')
+    await flushPromises()
+    expect(projectApi.archive).not.toHaveBeenCalled()
+
+    confirm.mockResolvedValueOnce({})
+    await button(wrapper, '归档').trigger('click')
+    await flushPromises()
+    expect(projectApi.archive).toHaveBeenCalledWith('p1')
+    expect(useSession().archived).toBe(true)
+  })
+
+  it('移除成员需二次确认并刷新列表', async () => {
+    const { wrapper } = mountProject('PM')
+    await flushPromises()
+    await openTab(wrapper, '成员')
+    await button(wrapper, '移除').trigger('click')
+    await flushPromises()
+
+    expect(confirm).toHaveBeenCalled()
+    expect(projectApi.removeMember).toHaveBeenCalledWith('p1', 'u1')
+    expect(projectApi.members).toHaveBeenCalledTimes(2)
+  })
+
+  it('邀请成员成功后展示设置密码链接', async () => {
+    projectApi.invite.mockResolvedValue({
+      member: makeMember({ userId: 'u2', email: 'new@example.com', activated: false }),
+      inviteUrl: 'https://console/invitations/tok',
+      mailSent: false
+    })
+    const { wrapper } = mountProject('PM')
+    await flushPromises()
+    await openTab(wrapper, '成员')
+    await button(wrapper, '邀请成员').trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.find('.el-dialog')
+    expect(dialog.exists()).toBe(true)
+    await dialog.find('input').setValue('new@example.com')
+    await flushPromises()
+
+    const inviteButton = wrapper.findAll('button').find((item) => item.text() === '邀请')
+    await inviteButton?.trigger('click')
+    await flushPromises()
+
+    expect(projectApi.invite).toHaveBeenCalledWith('p1', { email: 'new@example.com', role: 'CUSTOMER' })
+    const link = wrapper
+      .findAll('input')
+      .map((item) => (item.element as HTMLInputElement).value)
+      .find((value) => value === 'https://console/invitations/tok')
+    expect(link).toBe('https://console/invitations/tok')
+    expect(wrapper.text()).toContain('邮件未发送')
+  })
+
+  it('权限矩阵按 PRD 2.1 展示四个角色', async () => {
+    const { wrapper } = mountProject('ARCHITECT')
+    await flushPromises()
+    await openTab(wrapper, '权限矩阵')
+    const text = wrapper.text()
+    expect(text).toContain('管理项目与成员')
+    expect(text).toContain('交付工程师')
+    expect(text).toContain('迁移架构师')
+    expect(text).toContain('项目经理')
+    expect(text).toContain('客户')
+    // 架构师不能管理项目与成员
+    const rows = wrapper.findAll('.el-table__row')
+    const memberRow = rows.find((row) => row.text().includes('管理项目与成员'))
+    expect(memberRow?.text()).toContain('—')
+  })
+})
