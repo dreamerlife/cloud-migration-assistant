@@ -1,6 +1,7 @@
 package com.cma.nodegateway.api;
 
 import com.cma.common.BizException;
+import com.cma.common.TenantContext;
 import com.cma.common.ErrorCode;
 import com.cma.nodegateway.app.NodeManagementService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -116,7 +117,9 @@ public class NodeStatusStream {
     }
 
     private String snapshot(UUID tenantId, UUID projectId) {
-        List<NodeDtos.NodeResponse> nodes = management.list(tenantId, projectId).stream()
+        // 定时推送运行在调度线程上，没有请求上下文；node 表强制行级安全后必须显式建立租户（任务 #14）
+        List<NodeDtos.NodeResponse> nodes = TenantContext.callAs(tenantId.toString(), null,
+                        () -> management.list(tenantId, projectId)).stream()
                 .map(NodeDtos.NodeResponse::of)
                 .toList();
         try {

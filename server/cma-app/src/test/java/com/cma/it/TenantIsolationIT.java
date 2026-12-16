@@ -65,11 +65,13 @@ class TenantIsolationIT extends IntegrationTestBase {
         jdbc.update("insert into tenant (id, name) values (?, ?)", tenantId, "租户-" + label);
         jdbc.update("insert into app_user (id, tenant_id, email, name, password_hash) values (?, ?, ?, ?, ?)",
                 userId, tenantId, email, "用户-" + label, passwordVerifier.encode(PASSWORD));
-        jdbc.update("insert into project (id, tenant_id, name, customer, clouds, start_date, end_date)"
-                        + " values (?, ?, ?, ?, '{aliyun}'::varchar(16)[], current_date, current_date + 30)",
-                projectId, tenantId, projectName, "客户-" + label);
-        jdbc.update("insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, 'PM')",
-                projectId, tenantId, userId);
+        TenantContext.runAs(tenantId.toString(), null, () -> {
+            jdbc.update("insert into project (id, tenant_id, name, customer, clouds, start_date, end_date)"
+                            + " values (?, ?, ?, ?, '{aliyun}'::varchar(16)[], current_date, current_date + 30)",
+                    projectId, tenantId, projectName, "客户-" + label);
+            jdbc.update("insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, 'PM')",
+                    projectId, tenantId, userId);
+        });
         return new Tenant(tenantId, userId, projectId, email, projectName);
     }
 
@@ -124,19 +126,76 @@ class TenantIsolationIT extends IntegrationTestBase {
                 "无租户上下文时查不到任何业务数据");
     }
 
-    @Test
-    void rowLevelSecurityFiltersNonOwnerRole() throws SQLException {
-        Tenant first = seed("rls-a");
-        Tenant second = seed("rls-b");
+    private void ensureProbeRole() {
         jdbc.execute("do $$ begin if not exists (select 1 from pg_roles where rolname = '" + PROBE_ROLE + "')"
                 + " then create role " + PROBE_ROLE + " login password '" + PROBE_PASSWORD + "'; end if; end $$");
         jdbc.execute("grant usage on schema public to " + PROBE_ROLE);
         jdbc.execute("grant select on project, member to " + PROBE_ROLE);
+    }
+
+    @Test
+    void rowLevelSecurityFiltersNonOwnerRole() throws SQLException {
+        Tenant first = seed("rls-a");
+        Tenant second = seed("rls-b");
+        ensureProbeRole();
 
         try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), PROBE_ROLE, PROBE_PASSWORD)) {
             assertEquals(List.of(first.projectName()), projectNames(connection, first.tenantId().toString()));
             assertEquals(List.of(second.projectName()), projectNames(connection, second.tenantId().toString()));
             assertEquals(List.of(), projectNames(connection, CmaTenantLineHandler.NO_TENANT));
+        }
+    }
+
+    @Test
+    void missingTenantSettingSeesNoRowsInsteadOfErroring() throws SQLException {
+        Tenant tenant = seed("missing-setting");
+        ensureProbeRole();
+
+        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), PROBE_ROLE, PROBE_PASSWORD);
+             PreparedStatement query = connection.prepareStatement("select count(*) from project");
+             ResultSet rs = query.executeQuery()) {
+            assertTrue(rs.next());
+            assertEquals(0, rs.getInt(1), "未设置 app.tenant_id 时策略按无权限处理，而不是报错");
+        }
+        assertFalse(tenant.projectName().isBlank());
+    }
+
+    @Test
+    void forceRowLevelSecurityAlsoConstrainsTableOwner() throws SQLException {
+        String ownerRole = "cma_rls_owner_probe";
+        String ownerPassword = "probe";
+        jdbc.execute("do $$ begin if not exists (select 1 from pg_roles where rolname = '" + ownerRole + "')"
+                + " then create role " + ownerRole + " login password '" + ownerPassword + "'; end if; end $$");
+        jdbc.execute("grant usage on schema public to " + ownerRole);
+        jdbc.execute("drop table if exists force_probe");
+        jdbc.execute("create table force_probe (tenant_id uuid not null, name varchar(32) not null)");
+        jdbc.execute("alter table force_probe owner to " + ownerRole);
+        jdbc.execute("alter table force_probe enable row level security");
+        jdbc.execute("create policy tenant_isolation on force_probe using"
+                + " (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)");
+        jdbc.execute("alter table force_probe force row level security");
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        jdbc.update("insert into force_probe (tenant_id, name) values (?, 'a'), (?, 'b')", first, second);
+
+        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), ownerRole, ownerPassword)) {
+            assertEquals(0, countForceProbe(connection, null), "未设置租户时属主也看不到行");
+            assertEquals(1, countForceProbe(connection, first.toString()), "属主只能看到当前租户的行");
+            assertEquals(1, countForceProbe(connection, second.toString()));
+        }
+    }
+
+    private static int countForceProbe(Connection connection, String tenantId) throws SQLException {
+        if (tenantId != null) {
+            try (PreparedStatement set = connection.prepareStatement("select set_config('app.tenant_id', ?, false)")) {
+                set.setString(1, tenantId);
+                set.execute();
+            }
+        }
+        try (PreparedStatement query = connection.prepareStatement("select count(*) from force_probe");
+             ResultSet rs = query.executeQuery()) {
+            assertTrue(rs.next());
+            return rs.getInt(1);
         }
     }
 

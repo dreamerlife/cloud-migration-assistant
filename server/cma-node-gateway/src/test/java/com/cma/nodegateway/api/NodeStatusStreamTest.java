@@ -2,6 +2,7 @@ package com.cma.nodegateway.api;
 
 import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
+import com.cma.common.TenantContext;
 import com.cma.nodegateway.app.NodeManagementService;
 import com.cma.nodegateway.domain.NodeRecord;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -26,9 +27,11 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -145,6 +148,30 @@ class NodeStatusStreamTest {
         stream.emitters.get(0).onError.accept(new IllegalStateException("connection reset"));
 
         assertEquals(0, stream.subscriberCount());
+    }
+
+    @Test
+    void snapshotEstablishesTenantContextAndRestoresPrevious() {
+        AtomicReference<String> tenantSeen = new AtomicReference<>();
+        when(management.list(TENANT, PROJECT)).thenAnswer(invocation -> {
+            tenantSeen.set(TenantContext.tenantId());
+            return List.of();
+        });
+
+        TenantContext.set("outer-tenant", "outer-user");
+        try {
+            stream.subscribe(TENANT, PROJECT);
+            assertEquals(TENANT.toString(), tenantSeen.get(), "订阅快照必须携带订阅所属租户");
+            assertEquals("outer-tenant", TenantContext.tenantId(), "订阅处理结束应恢复原上下文");
+        } finally {
+            TenantContext.clear();
+        }
+
+        // 定时推送线程没有请求上下文：snapshot 内部必须显式建立租户，结束后清理
+        tenantSeen.set(null);
+        stream.publish();
+        assertEquals(TENANT.toString(), tenantSeen.get(), "定时推送查询节点必须携带订阅所属租户");
+        assertNull(TenantContext.tenantId(), "定时推送结束后必须清理上下文");
     }
 
     @Test

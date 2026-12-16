@@ -1,6 +1,7 @@
 package com.cma.it;
 
 import com.cma.auth.infra.BcryptPasswordVerifier;
+import com.cma.common.TenantContext;
 import com.cma.node.v1.Heartbeat;
 import com.cma.node.v1.NodeMessage;
 import com.cma.nodegateway.app.NodeRegistryService;
@@ -303,15 +304,17 @@ class NodeIT extends IntegrationTestBase {
                 .setHeartbeat(Heartbeat.newBuilder().setTs(Instant.now().getEpochSecond()).setRunningTasks(1))
                 .build();
 
-        assertTrue(nodeRegistry.accept(node, message), "首次序号入账");
-        assertFalse(nodeRegistry.accept(node, message), "重复序号不再处理");
-        assertTrue(nodeRegistry.accept(node, message.toBuilder().setSeq(43).build()), "新序号入账");
+        TenantContext.runAs(manager.tenantId().toString(), null, () -> {
+            assertTrue(nodeRegistry.accept(node, message), "首次序号入账");
+            assertFalse(nodeRegistry.accept(node, message), "重复序号不再处理");
+            assertTrue(nodeRegistry.accept(node, message.toBuilder().setSeq(43).build()), "新序号入账");
 
-        assertEquals(2, jdbc.queryForObject("select count(*) from node_upload where node_id = ?", Integer.class,
-                nodeId), "同一序号只入账一次");
-        assertEquals(43L, jdbc.queryForObject("select last_seq from node where id = ?", Long.class, nodeId));
-        assertEquals(2, jdbc.queryForObject("select count(*) from node_upload where node_id = ? and kind = ?",
-                Integer.class, nodeId, "HEARTBEAT"));
+            assertEquals(2, jdbc.queryForObject("select count(*) from node_upload where node_id = ?", Integer.class,
+                    nodeId), "同一序号只入账一次");
+            assertEquals(43L, jdbc.queryForObject("select last_seq from node where id = ?", Long.class, nodeId));
+            assertEquals(2, jdbc.queryForObject("select count(*) from node_upload where node_id = ? and kind = ?",
+                    Integer.class, nodeId, "HEARTBEAT"));
+        });
     }
 
     @Test
@@ -326,20 +329,19 @@ class NodeIT extends IntegrationTestBase {
                 .asText());
         UUID tenantId = manager.tenantId();
 
-        jdbc.update("update node set last_seen = ? where id = ?", java.sql.Timestamp.from(Instant.now()), nodeId);
+        updateLastSeen(tenantId, nodeId, Instant.now());
         assertTrue(call(HttpMethod.GET, nodesPath(projectId), engineer.token(), null).getBody().path("data").get(0)
                 .path("online").asBoolean(), "刚收到消息即在线");
 
-        jdbc.update("update node set last_seen = ? where id = ?",
-                java.sql.Timestamp.from(Instant.now().minusSeconds(89)), nodeId);
+        updateLastSeen(tenantId, nodeId, Instant.now().minusSeconds(89));
         assertTrue(call(HttpMethod.GET, nodesPath(projectId), engineer.token(), null).getBody().path("data").get(0)
                 .path("online").asBoolean(), "89 秒内仍在线");
 
-        jdbc.update("update node set last_seen = ? where id = ?",
-                java.sql.Timestamp.from(Instant.now().minusSeconds(91)), nodeId);
+        updateLastSeen(tenantId, nodeId, Instant.now().minusSeconds(91));
         assertFalse(call(HttpMethod.GET, nodesPath(projectId), engineer.token(), null).getBody().path("data").get(0)
                 .path("online").asBoolean(), "超过 90 秒判定离线");
-        assertEquals(tenantId, jdbc.queryForObject("select tenant_id from node where id = ?", UUID.class, nodeId));
+        assertEquals(tenantId, TenantContext.callAs(tenantId.toString(), null,
+                () -> jdbc.queryForObject("select tenant_id from node where id = ?", UUID.class, nodeId)));
     }
 
     @Test
@@ -409,6 +411,11 @@ class NodeIT extends IntegrationTestBase {
         assertTrue(res.getBody().path("data").isObject());
         assertEquals(40301, call(HttpMethod.GET, nodesPath(projectId) + "/registration-info", customer.token(), null)
                 .getBody().path("code").asInt(), "客户不可查看接入信息");
+    }
+
+    private void updateLastSeen(UUID tenantId, UUID nodeId, Instant at) {
+        TenantContext.runAs(tenantId.toString(), null, () -> jdbc.update(
+                "update node set last_seen = ? where id = ?", java.sql.Timestamp.from(at), nodeId));
     }
 
     private HttpRequest streamRequest(String path, String token) {

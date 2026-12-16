@@ -7,3 +7,4 @@
 | V3__member_invitation.sql | 迭代 1 / T1-05 | 2026-12-16 | 新增 `invitation` 表（成员邀请：项目、用户、令牌摘要、角色、过期与接受时间）；不启用行级安全，接受邀请时尚无租户上下文 |
 | V5__node_registration.sql | 迭代 1 / T1-08 | 2026-12-16 | `node` 增加 `project_id`、`registered_at`、`cert_serial`、`last_seq`、`revoked_at` 与索引 `(tenant_id, project_id, last_seen desc)`；新增 `node_registration_token`（24 小时单次令牌，不启用行级安全）与 `node_upload`（`(node_id, seq)` 主键，按序号幂等入账，启用行级安全） |
 | V4__audit_log.sql | 迭代 1 / T1-06 | 2026-12-16 | `audit_log` 增加 `project_id` 与索引 `(tenant_id, project_id, created_at desc)`，用于按项目查询与导出；预建当月与下月分区，后续由 `AuditPartitionMaintainer` 每日补建并清理 |
+| V6__force_row_level_security.sql | 迭代 1 / 任务 #14 | 2026-12-16 | 新增 `node_directory`（节点目录：握手前按 node_id 解析租户，不启用行级安全，回填已有节点）；18 张业务表重建 `tenant_isolation` 策略为 `nullif(current_setting('app.tenant_id', true), '')::uuid` 并启用 `force row level security`（表属主同样受策略约束） |

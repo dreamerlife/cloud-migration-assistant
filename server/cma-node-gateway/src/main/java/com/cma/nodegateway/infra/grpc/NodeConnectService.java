@@ -23,6 +23,7 @@ import net.devh.boot.grpc.server.service.GrpcService;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * NodeService.Connect 双向流服务端（T0-06、T1-08）：
@@ -78,6 +79,8 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
         private NodeSession session;
         private NodeRecord node;
         private NodeSessionRegistry.Entry entry;
+        private String tenantId;
+        private String nodeId;
         private boolean finished;
 
         private ConnectStream(StreamObserver<ConsoleMessage> observer) {
@@ -103,12 +106,15 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
                 session.onHeartbeat(now, message.getHeartbeat().getRunningTasks());
             }
             try {
-                nodeRegistry.touch(node, node.version());
-                if (message.hasCertRenewRequest()) {
-                    handleRenew(message.getCertRenewRequest().getCsrPem());
-                } else if (nodeRegistry.accept(node, message)) {
-                    session.acknowledge(message.getSeq());
-                }
+                // gRPC 回调可能切换线程，且线程会被复用：每条消息都显式建立本节点的租户上下文（任务 #14）
+                TenantContext.runAs(tenantId, nodeId, () -> {
+                    nodeRegistry.touch(node, node.version());
+                    if (message.hasCertRenewRequest()) {
+                        handleRenew(message.getCertRenewRequest().getCsrPem());
+                    } else if (nodeRegistry.accept(node, message)) {
+                        session.acknowledge(message.getSeq());
+                    }
+                });
             } catch (BizException e) {
                 failLocked(statusOf(e).withDescription(e.getMessage()));
                 return;
@@ -136,10 +142,15 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
                         "unsupported protocol; server supports " + negotiator.supported()));
                 return;
             }
+            String commonName = ClientCertificateInterceptor.CLIENT_COMMON_NAME.get();
             NodeRecord registered;
             try {
-                registered = nodeRegistry.authenticate(ClientCertificateInterceptor.CLIENT_COMMON_NAME.get(),
-                        hello.getNodeId());
+                // 握手时尚无租户上下文：先从节点目录解析租户，再建立上下文鉴权（任务 #14）
+                UUID tenant = nodeRegistry.resolveTenant(commonName, hello.getNodeId());
+                this.tenantId = tenant.toString();
+                this.nodeId = hello.getNodeId();
+                registered = TenantContext.callAs(tenantId, nodeId,
+                        () -> nodeRegistry.authenticate(commonName, hello.getNodeId()));
             } catch (BizException e) {
                 failLocked(statusOf(e).withDescription(e.getMessage()));
                 return;
@@ -150,9 +161,9 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
             this.session = newSession;
             this.node = registered.withVersion(hello.getVersion());
             this.entry = registration.current();
-            TenantContext.set(registered.tenantId().toString(), registered.id().toString());
             try {
-                nodeRegistry.touch(registered, hello.getVersion());
+                TenantContext.runAs(tenantId, nodeId,
+                        () -> nodeRegistry.touch(registered, hello.getVersion()));
             } catch (BizException e) {
                 failLocked(statusOf(e).withDescription(e.getMessage()));
                 return;
@@ -249,7 +260,6 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
             if (session != null && entry != null) {
                 registry.unregister(session.getNodeId(), entry);
             }
-            TenantContext.clear();
         }
     }
 

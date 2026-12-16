@@ -1,6 +1,7 @@
 package com.cma.it;
 
 import com.cma.auth.infra.BcryptPasswordVerifier;
+import com.cma.common.TenantContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -91,8 +92,9 @@ class ProjectIT extends IntegrationTestBase {
         assertEquals("active", data.path("status").asText());
         assertEquals(180, data.path("retentionDays").asInt());
         assertEquals(List.of("aliyun", "ctyun"), toList(data.path("clouds")));
-        String role = jdbc.queryForObject("select role from member where project_id = ? and user_id = ?",
-                String.class, UUID.fromString(data.path("id").asText()), account.userId());
+        String role = TenantContext.callAs(account.tenantId().toString(), null,
+                () -> jdbc.queryForObject("select role from member where project_id = ? and user_id = ?",
+                        String.class, UUID.fromString(data.path("id").asText()), account.userId()));
         assertEquals("PM", role);
     }
 
@@ -144,8 +146,9 @@ class ProjectIT extends IntegrationTestBase {
         Account manager = account("edit-pm");
         String projectId = createProject(manager, "编辑项目").path("id").asText();
         Account engineer = account("edit-engineer");
-        jdbc.update("insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, 'ENGINEER')",
-                UUID.fromString(projectId), engineer.tenantId(), engineer.userId());
+        TenantContext.runAs(engineer.tenantId().toString(), null, () -> jdbc.update(
+                "insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, 'ENGINEER')",
+                UUID.fromString(projectId), engineer.tenantId(), engineer.userId()));
 
         ResponseEntity<JsonNode> denied = call(HttpMethod.PUT, "/api/v1/projects/" + projectId, engineer.token(),
                 projectBody("工程师改名", List.of("aliyun"), "2026-01-01", "2026-06-30"));
@@ -194,8 +197,9 @@ class ProjectIT extends IntegrationTestBase {
         Account manager = account("unarchive-pm");
         String projectId = createProject(manager, "取消归档项目").path("id").asText();
         Account engineer = account("unarchive-engineer");
-        jdbc.update("insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, 'ENGINEER')",
-                UUID.fromString(projectId), engineer.tenantId(), engineer.userId());
+        TenantContext.runAs(engineer.tenantId().toString(), null, () -> jdbc.update(
+                "insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, 'ENGINEER')",
+                UUID.fromString(projectId), engineer.tenantId(), engineer.userId()));
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/archive", manager.token(), null);
 
         ResponseEntity<JsonNode> denied = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/unarchive",
@@ -217,9 +221,9 @@ class ProjectIT extends IntegrationTestBase {
 
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/archive", manager.token(), null);
 
-        assertEquals("stopped", taskStatus(pending));
-        assertEquals("stopped", taskStatus(running));
-        assertEquals("succeeded", taskStatus(succeeded), "已结束的任务不改动");
+        assertEquals("stopped", taskStatus(manager.tenantId(), pending));
+        assertEquals("stopped", taskStatus(manager.tenantId(), running));
+        assertEquals("succeeded", taskStatus(manager.tenantId(), succeeded), "已结束的任务不改动");
     }
 
     @Test
@@ -236,13 +240,15 @@ class ProjectIT extends IntegrationTestBase {
     }
 
     private void insertTask(UUID taskId, Account account, String projectId, String status) {
-        jdbc.update("insert into collect_task (id, tenant_id, project_id, name, method, targets, status, created_by)"
+        TenantContext.runAs(account.tenantId().toString(), null, () -> jdbc.update(
+                "insert into collect_task (id, tenant_id, project_id, name, method, targets, status, created_by)"
                         + " values (?, ?, ?, ?, 'ssh', '[]'::jsonb, ?, ?)",
-                taskId, account.tenantId(), UUID.fromString(projectId), "任务-" + status, status, account.userId());
+                taskId, account.tenantId(), UUID.fromString(projectId), "任务-" + status, status, account.userId()));
     }
 
-    private String taskStatus(UUID taskId) {
-        return jdbc.queryForObject("select status from collect_task where id = ?", String.class, taskId);
+    private String taskStatus(UUID tenantId, UUID taskId) {
+        return TenantContext.callAs(tenantId.toString(), null, () -> jdbc.queryForObject(
+                "select status from collect_task where id = ?", String.class, taskId));
     }
 
     private static boolean containsProject(JsonNode list, String projectId) {

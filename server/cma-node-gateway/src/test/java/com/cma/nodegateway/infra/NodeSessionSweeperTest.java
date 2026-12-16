@@ -1,6 +1,8 @@
 package com.cma.nodegateway.infra;
 
+import com.cma.common.TenantContext;
 import com.cma.nodegateway.app.NodeSessionRegistry;
+import com.cma.nodegateway.domain.NodeDirectory;
 import com.cma.nodegateway.domain.NodeOnlinePolicy;
 import com.cma.nodegateway.domain.NodeSession;
 import com.cma.nodegateway.domain.NodeUploadLedger;
@@ -14,11 +16,17 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -27,7 +35,10 @@ import static org.mockito.Mockito.when;
 class NodeSessionSweeperTest {
 
     private static final Instant NOW = Instant.parse("2026-12-16T00:00:00Z");
+    private static final UUID TENANT = UUID.randomUUID();
 
+    @Mock
+    private NodeDirectory directory;
     @Mock
     private NodeUploadLedger ledger;
 
@@ -37,7 +48,7 @@ class NodeSessionSweeperTest {
     @BeforeEach
     void setUp() {
         sessions = new NodeSessionRegistry();
-        sweeper = new NodeSessionSweeper(sessions, ledger, Clock.fixed(NOW, ZoneOffset.UTC));
+        sweeper = new NodeSessionSweeper(sessions, directory, ledger, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private NodeSessionRegistry.Entry register(String nodeId, Instant lastSeen, AtomicInteger closed) {
@@ -96,21 +107,57 @@ class NodeSessionSweeperTest {
     }
 
     @Test
-    void purgesLedgerOlderThanFourteenDays() {
-        when(ledger.purgeOlderThan(eq(NOW.minus(Duration.ofDays(14))))).thenReturn(3);
+    void purgesLedgerOlderThanFourteenDaysForEachTenantUnderItsContext() {
+        UUID otherTenant = UUID.randomUUID();
+        when(directory.listTenantIds()).thenReturn(List.of(TENANT, otherTenant));
+        AtomicReference<String> firstTenantSeen = new AtomicReference<>();
+        AtomicReference<String> secondTenantSeen = new AtomicReference<>();
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            String tenant = TenantContext.tenantId();
+            if (calls.getAndIncrement() == 0) {
+                firstTenantSeen.set(tenant);
+            } else {
+                secondTenantSeen.set(tenant);
+            }
+            assertNull(TenantContext.userId());
+            return 3;
+        }).when(ledger).purgeOlderThan(eq(NOW.minus(Duration.ofDays(14))));
 
         sweeper.purgeLedger();
 
-        verify(ledger).purgeOlderThan(NOW.minus(Duration.ofDays(14)));
+        verify(ledger, times(2)).purgeOlderThan(NOW.minus(Duration.ofDays(14)));
+        assertEquals(TENANT.toString(), firstTenantSeen.get());
+        assertEquals(otherTenant.toString(), secondTenantSeen.get());
+        assertNull(TenantContext.tenantId(), "清理结束后必须清理上下文");
     }
 
     @Test
     void purgeKeepsRowsWithinRetention() {
+        when(directory.listTenantIds()).thenReturn(List.of(TENANT));
         when(ledger.purgeOlderThan(eq(NOW.minus(Duration.ofDays(14))))).thenReturn(0);
 
         sweeper.purgeLedger();
 
         verify(ledger).purgeOlderThan(NOW.minus(Duration.ofDays(14)));
         verify(ledger, never()).purgeOlderThan(NOW);
+    }
+
+    @Test
+    void continuesPurgingOtherTenantsWhenOneFails() {
+        UUID broken = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        when(directory.listTenantIds()).thenReturn(List.of(broken, other));
+        doAnswer(invocation -> {
+            if (broken.toString().equals(TenantContext.tenantId())) {
+                throw new IllegalStateException("tenant connection failed");
+            }
+            return 2;
+        }).when(ledger).purgeOlderThan(eq(NOW.minus(Duration.ofDays(14))));
+
+        sweeper.purgeLedger();
+
+        verify(ledger, times(2)).purgeOlderThan(NOW.minus(Duration.ofDays(14)));
+        assertNull(TenantContext.tenantId());
     }
 }

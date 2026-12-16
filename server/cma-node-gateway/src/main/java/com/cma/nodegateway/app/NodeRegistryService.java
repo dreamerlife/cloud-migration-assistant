@@ -4,6 +4,7 @@ import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
 import com.cma.node.v1.NodeMessage;
 import com.cma.nodegateway.domain.NodeCertificateAuthority;
+import com.cma.nodegateway.domain.NodeDirectory;
 import com.cma.nodegateway.domain.NodeRecord;
 import com.cma.nodegateway.domain.NodeReportHandler;
 import com.cma.nodegateway.domain.NodeRepository;
@@ -23,26 +24,38 @@ import java.util.UUID;
 public class NodeRegistryService {
 
     private final NodeRepository nodes;
+    private final NodeDirectory directory;
     private final NodeUploadLedger ledger;
     private final NodeCertificateAuthority certificateAuthority;
     private final List<NodeReportHandler> handlers;
     private final Clock clock;
 
-    public NodeRegistryService(NodeRepository nodes, NodeUploadLedger ledger,
+    public NodeRegistryService(NodeRepository nodes, NodeDirectory directory, NodeUploadLedger ledger,
                                NodeCertificateAuthority certificateAuthority, List<NodeReportHandler> handlers,
                                Clock clock) {
         this.nodes = nodes;
+        this.directory = directory;
         this.ledger = ledger;
         this.certificateAuthority = certificateAuthority;
         this.handlers = handlers == null ? List.of() : List.copyOf(handlers);
         this.clock = clock;
     }
 
-    /** 握手：证书 CN 必须等于 node_id，节点必须已注册且未注销 */
+    /**
+     * 握手前解析节点所属租户（任务 #14）：{@code node} 表强制行级安全后，无租户上下文时查不到行，
+     * 因此先从表自身不启用行级安全的节点目录解析租户，由调用方建立上下文后再调用 {@link #authenticate}。
+     * 先校验证书 CN 与 node_id 一致，避免通过错误码区分「节点存在」与「节点不存在」。
+     */
+    public UUID resolveTenant(String commonName, String nodeId) {
+        requireCertificateMatchesNode(commonName, nodeId);
+        UUID id = parseNodeId(nodeId);
+        return directory.findTenantId(id)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "节点未注册"));
+    }
+
+    /** 握手：证书 CN 必须等于 node_id，节点必须已注册且未注销（调用前须已建立该节点的租户上下文） */
     public NodeRecord authenticate(String commonName, String nodeId) {
-        if (commonName == null || commonName.isBlank() || !commonName.equals(nodeId)) {
-            throw new BizException(ErrorCode.FORBIDDEN, "客户端证书与节点标识不一致");
-        }
+        requireCertificateMatchesNode(commonName, nodeId);
         NodeRecord node = nodes.findById(parseNodeId(nodeId))
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "节点未注册"));
         if (node.isRevoked()) {
@@ -92,6 +105,12 @@ public class NodeRegistryService {
     /** CA 证书（PEM），随续签响应下发 */
     public String caCertificatePem() {
         return certificateAuthority.caCertificatePem();
+    }
+
+    private static void requireCertificateMatchesNode(String commonName, String nodeId) {
+        if (commonName == null || commonName.isBlank() || !commonName.equals(nodeId)) {
+            throw new BizException(ErrorCode.FORBIDDEN, "客户端证书与节点标识不一致");
+        }
     }
 
     private static UUID parseNodeId(String nodeId) {

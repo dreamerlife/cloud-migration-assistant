@@ -39,6 +39,25 @@ class DatabaseIT extends IntegrationTestBase {
     }
 
     @Test
+    void forcesRowLevelSecurityOnMultiTenantTablesAndKeepsNodeDirectoryOpen() {
+        Set<String> rlsTables = Set.of("project", "member", "node", "application", "collect_task", "host",
+                "host_snapshot", "metric_stat", "connection", "assessment_auto", "assessment_override",
+                "assessment_version", "risk", "survey_answer", "migration_task", "migration_diff", "ai_call_log",
+                "node_upload");
+        List<String> forced = jdbc.queryForList(
+                "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+                        + "where n.nspname = 'public' and c.relforcerowsecurity",
+                String.class);
+        assertTrue(forced.containsAll(rlsTables), "未强制行级安全的表: "
+                + rlsTables.stream().filter(t -> !forced.contains(t)).toList());
+        assertEquals(Boolean.FALSE, jdbc.queryForObject(
+                "select relrowsecurity from pg_class where relname = 'node_directory'", Boolean.class),
+                "node_directory 不启用行级安全，供握手前解析租户");
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from flyway_schema_history where version = '6' and success = true", Integer.class));
+    }
+
+    @Test
     void uuidv7SortsInInsertionOrder() {
         List<UUID> ids = new ArrayList<>();
         for (int i = 0; i < 50; i++) {

@@ -1,5 +1,8 @@
 package com.cma.nodegateway.infra.grpc;
 
+import com.cma.common.BizException;
+import com.cma.common.ErrorCode;
+import com.cma.common.TenantContext;
 import com.cma.node.v1.Ack;
 import com.cma.node.v1.ConsoleMessage;
 import com.cma.node.v1.Heartbeat;
@@ -53,18 +56,34 @@ class NodeConnectServiceMtlsTest {
 
     private final List<ManagedChannel> channels = new ArrayList<>();
     private NodeSessionRegistry registry;
+    private NodeRegistryService nodeRegistry;
     private Server server;
+    private UUID tenantId;
+    private final List<String> seenTenants = new ArrayList<>();
+    private final List<String> seenUsers = new ArrayList<>();
 
     @BeforeEach
     void startServer() throws Exception {
         registry = new NodeSessionRegistry();
         NodeGatewayProperties properties = new NodeGatewayProperties();
         properties.setHeartbeatSeconds(30);
-        NodeRegistryService nodeRegistry = Mockito.mock(NodeRegistryService.class);
-        NodeRecord registered = new NodeRecord(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "collect",
+        nodeRegistry = Mockito.mock(NodeRegistryService.class);
+        tenantId = UUID.randomUUID();
+        NodeRecord registered = new NodeRecord(UUID.randomUUID(), tenantId, UUID.randomUUID(), "collect",
                 "node-1", null, "serial", Instant.now().plus(Duration.ofDays(365)), Instant.now(), null, 0, null);
-        Mockito.when(nodeRegistry.authenticate(Mockito.anyString(), Mockito.anyString())).thenReturn(registered);
-        Mockito.when(nodeRegistry.accept(Mockito.any(), Mockito.any())).thenReturn(true);
+        Mockito.when(nodeRegistry.resolveTenant(Mockito.anyString(), Mockito.anyString())).thenReturn(tenantId);
+        Mockito.when(nodeRegistry.authenticate(Mockito.anyString(), Mockito.anyString())).thenAnswer(inv -> {
+            recordContext();
+            return registered;
+        });
+        Mockito.doAnswer(inv -> {
+            recordContext();
+            return null;
+        }).when(nodeRegistry).touch(Mockito.any(), Mockito.anyString());
+        Mockito.when(nodeRegistry.accept(Mockito.any(), Mockito.any())).thenAnswer(inv -> {
+            recordContext();
+            return true;
+        });
         NodeConnectService service = new NodeConnectService(registry,
                 new ProtocolNegotiator(List.of(ProtocolNegotiator.V1)), nodeRegistry, properties);
         NettyServerBuilder builder = NettyServerBuilder.forPort(0);
@@ -73,6 +92,13 @@ class NodeConnectServiceMtlsTest {
                 .intercept(new ClientCertificateInterceptor())
                 .build()
                 .start();
+    }
+
+    private void recordContext() {
+        synchronized (seenTenants) {
+            seenTenants.add(TenantContext.tenantId());
+            seenUsers.add(TenantContext.userId());
+        }
     }
 
     @AfterEach
@@ -187,10 +213,28 @@ class NodeConnectServiceMtlsTest {
         assertEquals(2, next(stream).getAck().getSeq());
         assertEquals(2, session.getLastAckedSeq());
 
+        assertTrue(seenTenants.size() >= 4, "握手、心跳与续签路径都应携带租户上下文");
+        assertTrue(seenTenants.stream().allMatch(tenantId.toString()::equals),
+                "每次回调都必须在节点所属租户下访问数据库：" + seenTenants);
+        assertTrue(seenUsers.stream().allMatch("node-1"::equals),
+                "回调上下文中的操作人应为节点标识：" + seenUsers);
+        assertNull(TenantContext.tenantId(), "测试线程不应被回调污染");
+
         stream.request.onCompleted();
         assertTrue(stream.done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
         assertNull(stream.error.get());
         awaitTrue(() -> registry.size() == 0, "session unregistered after completion");
+    }
+
+    @Test
+    void rejectsUnknownNodeDuringHandshake() throws Exception {
+        Mockito.when(nodeRegistry.resolveTenant(Mockito.anyString(), Mockito.anyString()))
+                .thenThrow(new BizException(ErrorCode.NOT_FOUND, "节点未注册"));
+        ManagedChannel channel = newChannel(true);
+        ClientStream stream = open(channel);
+        stream.request.onNext(hello("node-unknown", ProtocolNegotiator.V1));
+        awaitError(stream, Status.Code.NOT_FOUND);
+        assertEquals(0, registry.size());
     }
 
     @Test

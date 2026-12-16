@@ -28,6 +28,7 @@
 
 - 离线安装脚本 `deploy/offline/install.sh` 首次安装时用 openssl 生成 CA 到 `./data/console/ca`（`ca.crt` / `ca.key`，私钥权限 600），已存在则沿用。
 - **CA 私钥必须纳入备份**，与数据库、对象存储同等级别。丢失后已注册节点无法续签，只能逐台注销后重新注册（每台都要交付工程师生成新令牌）。
+- **数据库备份与恢复使用超级用户**：业务表已启用 `FORCE ROW LEVEL SECURITY`（任务 #14，V6），普通账号（包括表属主）的 `pg_dump` 只能导出当前租户数据，未设置 `app.tenant_id` 时导出为空；`pg_dump` / `pg_restore` 请使用超级用户（或带 `BYPASSRLS` 的备份角色）。
 - 升级镜像时保留 `./data/console` 卷；compose 默认 `CMA_NODE_CA_CERT=/var/lib/cma/ca/ca.crt`、`CMA_NODE_CA_KEY=/var/lib/cma/ca/ca.key`，指向该卷内的 CA，可零中断升级。
 - 从「自动生成」升级到「显式配置」的既有部署：把 `CMA_NODE_CA_CERT` / `CMA_NODE_CA_KEY` 指向卷里已生成的 `ca.crt` / `ca.key` 即可，无需重新注册节点。
 - 手工生成命令见 [configuration.md](configuration.md) 的「节点 CA 与信任根」。

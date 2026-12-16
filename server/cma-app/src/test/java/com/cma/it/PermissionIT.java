@@ -2,6 +2,7 @@ package com.cma.it;
 
 import com.cma.auth.infra.BcryptPasswordVerifier;
 import com.cma.common.Permission;
+import com.cma.common.TenantContext;
 import com.cma.common.Role;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
@@ -66,13 +67,15 @@ class PermissionIT extends IntegrationTestBase {
         UUID tenantId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         jdbc.update("insert into tenant (id, name) values (?, ?)", tenantId, "权限测试租户");
-        jdbc.update("insert into project (id, tenant_id, name, customer, clouds, start_date, end_date)"
-                        + " values (?, ?, ?, ?, '{aliyun}'::varchar(16)[], current_date, current_date + 30)",
-                projectId, tenantId, "权限测试项目", "客户");
         Map<Role, String> tokens = new EnumMap<>(Role.class);
-        for (Role role : Role.values()) {
-            tokens.put(role, createUser(tenantId, projectId, role));
-        }
+        TenantContext.runAs(tenantId.toString(), null, () -> {
+            jdbc.update("insert into project (id, tenant_id, name, customer, clouds, start_date, end_date)"
+                            + " values (?, ?, ?, ?, '{aliyun}'::varchar(16)[], current_date, current_date + 30)",
+                    projectId, tenantId, "权限测试项目", "客户");
+            for (Role role : Role.values()) {
+                tokens.put(role, createUser(tenantId, projectId, role));
+            }
+        });
         String outsider = createUser(tenantId, null, null);
         return new Fixture(tenantId, projectId, tokens, outsider);
     }

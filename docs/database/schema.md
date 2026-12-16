@@ -6,10 +6,10 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V5 |
+| 当前版本 | V6 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
-| 多租户 | 业务表带 `tenant_id`，启用行级安全，策略 `tenant_id = current_setting('app.tenant_id')::uuid`（架构 5.4） |
+| 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
 
 ## 1. 表清单
 
@@ -21,6 +21,7 @@
 | [`member`](#member) | 项目成员与角色（PJ-03） | — |
 | [`node`](#node) | 采集节点与迁移执行节点 | — |
 | [`node_registration_token`](#node_registration_token) | 节点注册令牌（24 小时、单次） | — |
+| [`node_directory`](#node_directory) | 节点目录（握手前按 node_id 解析租户；不启用行级安全） | — |
 | [`node_upload`](#node_upload) | 上报序号账本（按序号幂等） | — |
 | [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
@@ -139,6 +140,20 @@
 
 索引：`node_project_idx (tenant_id, project_id, last_seen desc)`（V5）。
 
+### node_directory
+
+节点目录（任务 #14）：握手发生在租户上下文建立之前，而 `node` 表启用并强制行级安全，
+因此用这张不启用行级安全的映射表把 `node_id` 解析为 `tenant_id`，再建立上下文鉴权。
+只包含节点与租户标识，不含业务数据；注册时写入，V6 回填已有节点。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| node_id | `uuid` | primary key | 节点标识（与 `node.id` 相同） |
+| tenant_id | `uuid` | not null | 节点所属租户 |
+| created_at | `timestamptz` | not null default now() | — |
+
+索引：`node_directory_tenant_idx (tenant_id)`（V6）。
+
 ### node_registration_token
 
 节点注册令牌（T1-08，架构 7.3）：24 小时有效、单次使用，只保存令牌摘要。
@@ -159,7 +174,7 @@
 ### node_upload
 
 上报序号账本（T1-08，架构 9 断连续传）：同一节点同一序号只入账一次。
-启用行级安全；每日清理早于 14 天的记录（节点本地队列保留 7 天）。
+启用并强制行级安全；每日清理早于 14 天的记录（节点本地队列保留 7 天），清理任务按 `node_directory` 中的租户逐个建立上下文。
 
 | 列 | 类型 | 约束 / 默认 | 说明 |
 |---|---|---|---|
@@ -446,18 +461,30 @@
 | 对象 | 说明 |
 |---|---|
 | `assessment_version_immutable` 触发器 | 禁止更新与删除定版快照；仅在会话参数 `cma.purge = on` 时允许（项目到期删除流程） |
-| 行级安全策略 `tenant_isolation` | 作用于全部业务表；`tenant`、`app_user`、`metric_1m`、`audit_log` 以外 |
+| 行级安全策略 `tenant_isolation` | 作用于全部业务表并启用 FORCE；`tenant`、`app_user`、`invitation`、`node_registration_token`、`node_directory`、`metric_1m`、`audit_log` 等原本就不启用 RLS 的表除外 |
 | 分区维护 | `metric_1m` 每天预建未来 3 天分区，采集周期结束 30 天后删除；`audit_log` 由 `AuditPartitionMaintainer` 每日 02:10 预建当月与下月分区，并删除上界早于「今天 − 180 天」的分区（T3-12、T1-06） |
 
 ### 3.1 多租户隔离的执行方式（T1-02）
 
 | 层 | 机制 | 说明 |
 |---|---|---|
-| 应用层 | MyBatis-Plus 租户插件 | 自动为业务表追加 `tenant_id` 条件；默认拦截，只放行 `tenant`、`app_user` 与 `flyway_*`（`app_user` 在登录时尚无租户上下文，租户条件由仓储显式追加） |
-| 数据库层 | 行级安全 + 会话参数 | 连接取出时执行 `set_config('app.tenant_id', <租户>, false)`；无租户上下文时写入哨兵 `00000000-0000-0000-0000-000000000000`，策略比较不成立、查不到任何行 |
+| 应用层 | MyBatis-Plus 租户插件 | 自动为业务表追加 `tenant_id` 条件；默认拦截，只放行 `tenant`、`app_user`、`invitation`、`node_registration_token`、`node_directory` 与 `flyway_*`（无租户上下文的表由仓储显式带租户条件） |
+| 数据库层 | 行级安全（FORCE）+ 会话参数 | 连接取出时执行 `set_config('app.tenant_id', <租户>, false)`；无租户上下文时写入哨兵 `00000000-0000-0000-0000-000000000000`，策略比较不成立、查不到任何行。V6 起强制行级安全（`force row level security`），表属主同样受策略约束（任务 #14） |
 | 文件存储 | 对象路径前缀 | `{tenant_id}/{project_id}/`，读写前由 `ObjectPathGuard` 校验前缀，越界返回 `40301` |
 
-已知限制：PostgreSQL 的行级安全对表属主与超级用户不生效（V1 未使用 `force row level security`）。私有化 compose 中应用账号即建表账号且为超级用户，数据库层隔离目前依赖应用层插件兜底；是否改用非属主应用账号或启用 `force row level security` 待迭代 1 评审决定。
+无租户上下文的路径（任务 #14，V6 启用 FORCE ROW LEVEL SECURITY 后逐项处理）：
+
+- 节点注册（免认证）：校验令牌后在事务开始前按令牌的租户与创建人建立 `TenantContext`，在同一事务内写 `node` 与 `node_directory`。
+- 节点握手：先从不启用行级安全的 `node_directory` 解析租户（同时校验证书 CN 与 `node_id`），再建立上下文调用 `node` 查询；握手前的查找才能看到该节点。
+- gRPC 流内后续消息：每条 `onNext` 回调都显式建立本节点的租户上下文并在结束后恢复，不依赖回调线程复用（避免落到哨兵租户被静默丢弃）。
+- 定时任务：节点状态推送按订阅的「租户 + 项目」建立上下文；账本清理按 `node_directory` 中的租户逐个建立上下文，单个租户失败只记录告警并继续其余租户。
+- 集成测试中直接操作 RLS 表（`NodeIT`、`PermissionIT`、`ProjectIT`、`TenantIsolationIT` 的造数与断言）同样通过 `TenantContext.runAs/callAs` 建立上下文。
+
+运维与限制：
+
+- 策略使用 `nullif(current_setting('app.tenant_id', true), '')::uuid`：未设置该会话参数的连接（例如 DBA 直接查询）看到 0 行而不是报错；需要查看某租户数据时先执行 `select set_config('app.tenant_id', '<租户 UUID>', false)`。
+- 超级用户与带 `BYPASSRLS` 属性的角色始终绕过行级安全：**数据库备份与恢复须使用超级用户**（如 `pg_dump`），否则导出的业务表为空。
+- 后续 Flyway 脚本如包含对业务表的回填 DML，需要在同一脚本内先建立 `app.tenant_id` 上下文或由超级用户执行；纯 DDL 不受行级安全影响。
 
 ## 4. ER 关系
 

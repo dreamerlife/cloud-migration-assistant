@@ -5,6 +5,7 @@ import com.cma.common.ErrorCode;
 import com.cma.node.v1.Heartbeat;
 import com.cma.node.v1.NodeMessage;
 import com.cma.nodegateway.domain.NodeCertificateAuthority;
+import com.cma.nodegateway.domain.NodeDirectory;
 import com.cma.nodegateway.domain.NodeRecord;
 import com.cma.nodegateway.domain.NodeReportHandler;
 import com.cma.nodegateway.domain.NodeRepository;
@@ -48,6 +49,8 @@ class NodeRegistryServiceTest {
     @Mock
     private NodeRepository nodes;
     @Mock
+    private NodeDirectory directory;
+    @Mock
     private NodeUploadLedger ledger;
     @Mock
     private NodeCertificateAuthority certificateAuthority;
@@ -56,8 +59,8 @@ class NodeRegistryServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new NodeRegistryService(nodes, ledger, certificateAuthority, List.of(), Clock.fixed(NOW,
-                ZoneOffset.UTC));
+        service = new NodeRegistryService(nodes, directory, ledger, certificateAuthority, List.of(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static NodeRecord node(Instant revokedAt) {
@@ -69,6 +72,28 @@ class NodeRegistryServiceTest {
         return NodeMessage.newBuilder().setSeq(seq)
                 .setHeartbeat(Heartbeat.newBuilder().setTs(NOW.getEpochSecond()).setRunningTasks(1))
                 .build();
+    }
+
+    @Test
+    void resolvesTenantFromDirectoryAfterCheckingCertificate() {
+        when(directory.findTenantId(NODE_ID)).thenReturn(Optional.of(TENANT));
+
+        assertEquals(TENANT, service.resolveTenant(NODE_ID.toString(), NODE_ID.toString()));
+    }
+
+    @Test
+    void rejectsResolvingTenantForCertificateMismatchUnknownOrMalformedNode() {
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BizException.class,
+                () -> service.resolveTenant(UUID.randomUUID().toString(), NODE_ID.toString())).errorCode());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BizException.class,
+                () -> service.resolveTenant(null, NODE_ID.toString())).errorCode());
+
+        when(directory.findTenantId(NODE_ID)).thenReturn(Optional.empty());
+        assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
+                () -> service.resolveTenant(NODE_ID.toString(), NODE_ID.toString())).errorCode());
+
+        assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
+                () -> service.resolveTenant("node-1", "node-1")).errorCode());
     }
 
     @Test
@@ -113,7 +138,7 @@ class NodeRegistryServiceTest {
                 handled.incrementAndGet();
             }
         };
-        service = new NodeRegistryService(nodes, ledger, certificateAuthority, List.of(handler),
+        service = new NodeRegistryService(nodes, directory, ledger, certificateAuthority, List.of(handler),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         when(ledger.record(eq(NODE_ID), eq(TENANT), eq(7L), eq("HEARTBEAT"))).thenReturn(true, false);
 
