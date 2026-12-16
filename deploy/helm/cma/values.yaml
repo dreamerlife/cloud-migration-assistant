@@ -4,6 +4,11 @@ image:
 
 web:
   replicas: 2
+
+# 访问令牌签名密钥（键 jwt-secret，至少 32 字节；T1-01）
+auth:
+  existingSecret: cma-auth
+
 console:
   replicas: 3
   autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 8, targetCPU: 70 }

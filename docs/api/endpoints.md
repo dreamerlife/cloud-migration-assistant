@@ -4,14 +4,17 @@
 
 ## 认证与账号
 
-计划任务：T1-01
+计划任务：T1-05（接受邀请）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| POST | `/auth/login` | 登录 | — | 计划 |
-| POST | `/auth/refresh` | 刷新令牌 | — | 计划 |
-| POST | `/auth/logout` | 退出 | — | 计划 |
+| POST | `/auth/login` | 登录；邮箱存在于多个租户时须带 `tenantId` | — | 已实现（T1-01） |
+| POST | `/auth/refresh` | 刷新令牌；旧刷新令牌一次性失效 | — | 已实现（T1-01） |
+| POST | `/auth/logout` | 退出，吊销刷新令牌 | — | 已实现（T1-01） |
+| GET | `/auth/me` | 当前登录用户 | 登录即可 | 已实现（T1-01） |
 | POST | `/auth/invitations/{token}/accept` | 接受邀请并设置密码 | — | 计划 |
+
+登录请求体 `{ "email", "password", "tenantId"? }`，返回 `{ accessToken, refreshToken, expiresIn, user }`；访问令牌 15 分钟，刷新令牌 7 天且刷新时轮换；连续 5 次密码错误锁定 15 分钟（`40102`），锁定到期自动解锁。
 
 ## 项目与成员
 

@@ -6,6 +6,7 @@
 |---|---|---|
 | `CMA_PROFILE` | `dev` | Spring 配置环境：`dev` / `test` / `prod`；`prod` 关闭 OpenAPI 描述（`application-prod.yml`） |
 | `CMA_DEPLOY_MODE` | `saas` | 部署形态：`saas` / `private` |
+| `CMA_JWT_SECRET` | （无） | 访问令牌 HS256 签名密钥，至少 32 字节；**必填**，缺失或过短时控制台启动失败（T1-01） |
 | `DB_HOST` | `localhost` | PostgreSQL 地址 |
 | `DB_PORT` | `5432` | PostgreSQL 端口 |
 | `DB_NAME` | `cma` | 数据库名 |
@@ -29,6 +30,8 @@
 | `GRPC_TLS_CA` | （空） | 签发节点客户端证书的 CA（PEM 文件路径），启用时必填；用于校验节点证书 |
 
 固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒。
+
+认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。
 
 ## 节点配置（`/etc/cma/node.yaml`）
 

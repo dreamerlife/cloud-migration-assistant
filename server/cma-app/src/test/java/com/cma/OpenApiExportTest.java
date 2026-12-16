@@ -1,9 +1,11 @@
 package com.cma;
 
+import com.cma.auth.app.AuthService;
 import com.cma.config.OpenApiConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.autoconfigure.AutoConfigurationExcludeFilter;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -17,6 +19,7 @@ import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfi
 import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
@@ -64,6 +67,15 @@ class OpenApiExportTest {
                     @ComponentScan.Filter(type = FilterType.CUSTOM, classes = AutoConfigurationExcludeFilter.class)
             })
     static class ExportApp {
+
+        /**
+         * 控制器依赖的应用层服务用桩替代：本测试只导出接口描述，不加载数据库、Redis 与安全配置。
+         * 新增带依赖的控制器时，在此登记对应的桩 Bean。
+         */
+        @Bean
+        AuthService authService() {
+            return Mockito.mock(AuthService.class);
+        }
     }
 
     @LocalServerPort

@@ -484,7 +484,7 @@ T0-09 rclone 验证 ─► T7-01 迁移节点镜像 ─► T7-02 编排器 ─�
 | T0-08 | 已完成 | 2026-12-15 | db-sync Debezium 3.7.1.Final 嵌入式增量同步（MySQL 8.0→8.0、PostgreSQL 14→14，按主键幂等）；1000 万行源表各 100 TPS 持续写入 1 小时并中途重启，校验差异 0，延迟 P50/P95/P99 = 187/985/1150 ms（MySQL）、230/383/471 ms（PostgreSQL），P95 ≤ 5 s 门禁通过（ADR-11，附件含原始结果）；64 桶主键分段哈希校验器；54 个测试通过（core 覆盖率 93.2%、总体 80.3%）；升级 Debezium 至 3.7.1 并精简覆盖、删除 .trivyignore Jetty 两条豁免（Trivy 扫描通过）；新增 docs/ops/db-sync.md；PR #14 |
 | T0-09 | 已完成 | 2026-12-15 | rclone v1.76.1 固定并校验 SHA256；实跑 11 个代表性组合（本地/NFSv4/SMB/SFTP 文件、MinIO S3 源→目标）：本地/NFS 文件属性与 MinIO 对象元数据全部保留，SMB/SFTP 权限位/属主/符号链接与对象存储类需在 rclone 后补属性同步步骤（ADR-12 门禁：通过，补齐方案已封装）；64 条 PRD 3.10.1 组合清单与支持矩阵见 ADR-12 附件，真实四家云与 NFSv3/Windows 待复核；Go 32 用例覆盖率 95.3%；PR #13 |
 | T0-10 | 已完成 | 2026-12-15 | 四云 D-02 接口清单/权限策略 JSON/限流值（ADR-13 及附件，查询日期 2026-12-15）；`cloud` 统一 Provider/模型/能力声明/限流/重试 3 次/分页/脱敏与四云适配（mock 单测覆盖率 `cloud` 95.2%、各云 84.5%–88.3%）；2026-12-15 只读 AK 实测阿里云 cn-hangzhou、华为云 cn-north-1、腾讯云 ap-guangzhou、天翼云长沙42 资源池 200000002401 接口可达与签名通过（空资源项与腾讯监控数据待有资源复核）；缺失项（腾讯 COS 桶统计、天翼 ZOS 桶统计、内存/磁盘指标需 Agent 等）按门禁由主机内采集或客户导入补齐并列入 ADR-13 待 PRD 标注清单；Trivy HIGH/CRITICAL 0 漏洞；PR #12 |
-| T1-01 | 未开始 | | |
+| T1-01 | 已完成 | 2026-12-16 | `cma-auth` 登录（BCrypt）、访问令牌（HS256 JWT，15 分钟）、刷新令牌（不透明随机串，Redis 7 天，刷新时轮换）、退出、当前用户；连续 5 次失败锁定 15 分钟（V2 脚本 `app_user.failed_attempts` + V1 `locked_until`，到期自动解锁）；跨租户同邮箱登录须指定 `tenantId`；单元测试 60 个（cma-auth 覆盖率 domain 100%、app 100%、api 100%、infra 67.7%），集成测试 `AuthIT` 12 个，`mvn -B clean verify` 通过，Checkstyle 通过，Trivy HIGH/CRITICAL 0；`cma-platform` 新增全局 `UuidTypeHandler`（MyBatis 未内置 UUID 处理器）；父 pom 接入 JaCoCo 报告；已执行 `make openapi` 导出 4 个认证接口与前端类型；新增环境变量 `CMA_JWT_SECRET`（必填） |
 | T1-02 | 未开始 | | |
 | T1-03 | 未开始 | | |
 | T1-04 | 未开始 | | |

@@ -41,8 +41,16 @@ grpc:
   server:
     port: 9090                            # 经负载均衡对外暴露为 443
 
+mybatis-plus:
+  # MyBatis 未内置 UUID 类型处理器，uuid 列需全局注册（T1-01）
+  type-handlers-package: com.cma.platform.persistence
+
 cma:
   deploy-mode: ${CMA_DEPLOY_MODE:saas}     # saas | private
+  auth:
+    jwt-secret: ${CMA_JWT_SECRET:}         # 必填：访问令牌 HS256 签名密钥，至少 32 字节；缺失时启动失败
+    access-token-ttl: 15m                  # 访问令牌 15 分钟
+    refresh-token-ttl: 7d                  # 刷新令牌 7 天（存 Redis，刷新时轮换）
   storage:
     endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
     access-key: ${MINIO_ACCESS_KEY:cma}

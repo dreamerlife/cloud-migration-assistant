@@ -60,10 +60,11 @@
 | tenant_id | `uuid` | not null references tenant(id) | — |
 | email | `varchar(255)` | not null | — |
 | name | `varchar(64)` | not null | — |
-| password_hash | `varchar(100)` | — | — |
-| locked_until | `timestamptz` | — | — |
+| password_hash | `varchar(100)` | — | BCrypt；为空表示受邀客户尚未设置密码 |
+| locked_until | `timestamptz` | — | 锁定到期时间；到期自动解锁 |
+| failed_attempts | `int` | not null default 0 | 连续登录失败次数，达到 5 次锁定 15 分钟（V2，T1-01） |
 | created_at | `timestamptz` | not null default now() | — |
-| （约束） | `unique (tenant_id, email)` | — | — |
+| （约束） | `unique (tenant_id, email)` | — | 邮箱在租户内唯一，跨租户可重名；登录时命中多个租户须指定 `tenantId` |
 
 ### project
 

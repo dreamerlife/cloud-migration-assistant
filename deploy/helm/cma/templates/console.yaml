@@ -14,6 +14,8 @@ spec:
           ports: [{ containerPort: 8080 }, { containerPort: 9090 }]
           env:
             - { name: CMA_DEPLOY_MODE, value: saas }
+            - name: CMA_JWT_SECRET
+              valueFrom: { secretKeyRef: { name: "{{ .Values.auth.existingSecret }}", key: jwt-secret } }
             - { name: DB_HOST, value: "{{ .Values.externalPostgres.host }}" }
             - { name: REDIS_HOST, value: "{{ .Values.externalRedis.host }}" }
             - { name: MINIO_ENDPOINT, value: "{{ .Values.objectStorage.endpoint }}" }

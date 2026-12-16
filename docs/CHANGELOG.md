@@ -28,6 +28,7 @@
 - CI 中 Node 升级至 22（`NODE_VERSION: '22'`），开发环境最低 Node 升至 22（README、`scripts/dev-check.sh` 与 `scripts/test/dev-check_test.sh` 同步，新增 Node 20 不通过用例）
 - 协作流程调整：按迭代批次提 PR 与触发 CI（每迭代 2 个 PR：任务批次汇总 PR + 迭代收尾报告 PR），迭代内任务在 `feat/iter-N` 分支本地提交与验证；同步更新 `docs/IMPLEMENTATION.md` 第 9 章与 `docs/ops/ci.md` 第 5 节
 - 迭代 0 收尾：更新 `docs/iterations/iteration-0.md`、本变更记录；仅新增报告与索引记录，未改动 `docs/REQUIREMENTS.md`、`docs/ARCHITECTURE.md` 与业务代码
+- 账号与登录（T1-01，PJ-03）：`cma-auth` 实现用户名密码登录（BCrypt）、访问令牌（HS256 JWT，15 分钟）与刷新令牌（不透明随机串，存 Redis，7 天，刷新时轮换）、退出登录、当前用户查询；连续 5 次密码错误锁定 15 分钟（`app_user.failed_attempts` + V1 的 `locked_until`，V2 脚本 `V2__auth_login.sql`），锁定到期自动解锁；邮箱在租户内唯一，跨租户重名时登录须指定 `tenantId`（`40001`）；账号不存在与密码错误返回同一提示；`SecurityConfig` 放行登录、刷新、退出并挂载令牌认证过滤器；新增配置 `cma.auth.jwt-secret`（环境变量 `CMA_JWT_SECRET`，必填，至少 32 字节，缺失时启动失败）、`cma.auth.access-token-ttl`、`cma.auth.refresh-token-ttl`；`cma-platform` 新增全局 `UuidTypeHandler`（MyBatis 未内置 UUID 类型处理器，经 `mybatis-plus.type-handlers-package` 注册）；父 pom 接入 JaCoCo 覆盖率报告（验证第 4 章覆盖率要求，只生成报告不阻断构建）；单元测试 cma-auth 43 个、`UuidTypeHandler` 3 个，集成测试 `AuthIT` 12 个；`OpenApiExportTest` 为带依赖的控制器登记桩 Bean
 
 ### 安全
 
