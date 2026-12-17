@@ -1,5 +1,7 @@
 package com.cma.discovery.domain;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -13,7 +15,8 @@ public record HostDetail(HostSummary host, List<MiddlewareEntry> middleware, Lis
     public record MiddlewareEntry(String type, String version, String instanceKey, Map<String, Object> evidence) {
 
         public MiddlewareEntry {
-            evidence = evidence == null ? Map.of() : Map.copyOf(evidence);
+            evidence = evidence == null ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(evidence));
         }
     }
 

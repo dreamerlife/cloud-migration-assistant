@@ -83,8 +83,11 @@ class JdbcHostQueryRepositoryTest {
     void findDetailLoadsMiddlewareEvidence() {
         when(jdbc.query(contains("from host h left join application a"), any(RowMapper.class),
                 any(Object[].class))).thenReturn(List.of(summary()));
-        HostDetail.MiddlewareEntry mysql = new HostDetail.MiddlewareEntry("mysql", "8.0.36", "pid:300",
-                Map.of("processName", "mysqld", "ports", List.of(3306)));
+        java.util.Map<String, Object> evidence = new java.util.HashMap<>();
+        evidence.put("processName", "mysqld");
+        evidence.put("ports", List.of(3306));
+        evidence.put("path", null);
+        HostDetail.MiddlewareEntry mysql = new HostDetail.MiddlewareEntry("mysql", "8.0.36", "pid:300", evidence);
         when(jdbc.query(contains("from host_middleware"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of(mysql));
 

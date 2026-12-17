@@ -244,7 +244,8 @@ class HostQueryIT extends IntegrationTestBase {
                             + " instance_key, evidence, detected_at) values (?, ?, ?, ?, 'mysql', '8.0.36', 'pid:300',"
                             + " ?::jsonb, now())",
                     Ids.uuidv7(), manager.tenantId(), projectUuid, hostId,
-                    "{\"processName\":\"mysqld\",\"pid\":300,\"ports\":[3306],\"versionSource\":\"package\"}");
+                    "{\"processName\":\"mysqld\",\"pid\":300,\"ports\":[3306],\"versionSource\":\"package\","
+                            + "\"path\":null}");
         });
 
         ResponseEntity<JsonNode> res = call(HttpMethod.GET, hostsPath(projectId) + "/" + hostId,

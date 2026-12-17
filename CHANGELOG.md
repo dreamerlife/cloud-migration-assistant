@@ -73,6 +73,7 @@
 
 ### 修复
 
+- 部署演示环境发现并修复两处阻断（2026-12-18）：① `MailConfig` 的邮件 Bean 改名为 `cmaMailSender`，避免 compose 注入空 `SPRING_MAIL_HOST` 时与 Spring Boot 自动配置的 `mailSender` Bean 重名导致 `prod` 启动失败；② `HostDetail.MiddlewareEntry` 的 `evidence` 改为允许 null 值的不可变 Map，避免中间件依据含 `path: null` 等空字段时主机详情接口 500；补充 `JdbcHostQueryRepositoryTest` 与 `HostQueryIT` 覆盖
 - 修复偶发失败的 `JwtAccessTokenServiceTest.tamperedTokenRejected`（2026-12-16 迭代 1 评审）：改为篡改 JWT 签名段首字符并断言 token 已变化，避免原字符等于替换字符或 base64url 填充位导致篡改未生效
 - 未配置模型密钥时控制台无法启动：模型接入改由 `CMA_AI_PROVIDER` 控制，默认 `none`（T0-04）
 - 修复首次 lint 发现的 ESLint 2 处、Checkstyle 4 处、golangci-lint 2 处问题（T0-02）
