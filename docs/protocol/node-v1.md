@@ -227,9 +227,11 @@
 |---|---|---|---|
 | ip | `string` | 1 | — |
 | hostname | `string` | 2 | — |
-| source | `string` | 3 | — |
-| payload_json | `bytes` | 4 | — |
+| source | `string` | 3 | `ssh` / `winrm` / `agent` / `cloud_api` / `import` |
+| payload_json | `bytes` | 4 | 结构化采集结果（见下） |
 | collected_at | `int64` | 5 | — |
+
+**Linux SSH 采集 payload_json 字段合同（T2-03）**：顶层固定包含 `schema_version`、`collected_at`（RFC3339）、`source`（`ssh`）、`system`（hostname、os_name、os_version、os_id、os_version_id、kernel、arch、cpu_model、timezone、ntp_servers、ntp_synced）、`resources`（vcpu、mem_bytes、disks、partitions）、`network`（interfaces、routes、dns_servers、listening_ports、connections）、`software`（packages、processes、services、autostart、scheduled_tasks）、`storage`（mounts，仅 NFS/SMB/CIFS）、`web`（nginx/apache 配置可用性、server_names、listen、certificates）、`certificates`（source、path、domains、subject、not_after）、`gaps`（item、reason：命令不可用/权限不足等缺失标记）；字段供 T2-08 合并与 T2-09 中间件/数据库识别复用。快照测试覆盖 CentOS 7、RHEL 8、Ubuntu 22.04、openEuler 22.03（`node/internal/collectors/linux/testdata/`）。
 
 ### MetricBatch
 

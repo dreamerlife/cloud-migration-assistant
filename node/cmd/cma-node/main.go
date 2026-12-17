@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"cma/node/internal/buffer"
+	"cma/node/internal/collectors/linux"
 	"cma/node/internal/config"
 	"cma/node/internal/credentials"
 	"cma/node/internal/executor"
@@ -66,8 +67,12 @@ func runSession(args []string) {
 	}
 	credentialService := credentials.NewService(credentialStore)
 
-	// 采集器路由：ssh / winrm 采集器分别由 T2-03 / T2-05 注册；结果经 queue 入队上报（T2-02）
+	// 采集器路由：ssh 由 Linux 采集器处理（T2-03），winrm 由 T2-05 注册；结果经 queue 入队上报
 	collectorRouter := executor.NewRouter()
+	collectorRouter.Register("ssh", linux.New(linux.Options{
+		Credentials: linuxCredentialProvider{service: credentialService},
+		Logf:        log.Printf,
+	}))
 	taskExecutor := executor.New(collectorRouter, queue, executor.Options{Logf: log.Printf})
 	taskManager := executor.NewManager(taskExecutor)
 
@@ -127,6 +132,24 @@ func runSession(args []string) {
 	taskManager.Close()
 	s.Close()
 	s.Wait()
+}
+
+// linuxCredentialProvider 把节点 vault 中的凭据适配给 Linux SSH 采集器（T2-03）。
+type linuxCredentialProvider struct {
+	service *credentials.Service
+}
+
+func (p linuxCredentialProvider) Lookup(alias string) (linux.Credential, error) {
+	cred, err := p.service.Lookup(alias)
+	if err != nil {
+		return linux.Credential{}, err
+	}
+	return linux.Credential{
+		Type:       cred.Type,
+		Username:   cred.Username,
+		Secret:     cred.Secret,
+		Passphrase: cred.Passphrase,
+	}, nil
 }
 
 // runRegister 用注册令牌换取 mTLS 证书并写入节点配置（T1-09，架构 7.3）。

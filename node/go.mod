@@ -23,6 +23,7 @@ require (
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/monitor v1.3.230
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/vpc v1.3.226
 	github.com/tencentyun/cos-go-sdk-v5 v0.7.77
+	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
 	google.golang.org/grpc v1.83.2
 	google.golang.org/protobuf v1.36.12

@@ -111,6 +111,29 @@ func TestHandleRejectsInvalidRequestsWithoutLeakingSecret(t *testing.T) {
 	}
 }
 
+func TestLookupReturnsStoredCredential(t *testing.T) {
+	svc, store := newService(t)
+	req := &nodev1.CredentialStoreRequest{
+		RequestId: "req-1", Alias: "prod-ssh", Type: "ssh_key", Username: "readonly",
+		Secret: []byte("key-marker"), Passphrase: "pass", AutoDelete: true,
+	}
+	svc.Handle(&nodev1.ConsoleMessage{
+		Body: &nodev1.ConsoleMessage_CredentialStoreRequest{CredentialStoreRequest: req},
+	})
+	cred, err := svc.Lookup("prod-ssh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cred.Type != "ssh_key" || cred.Username != "readonly" || string(cred.Secret) != "key-marker" ||
+		cred.Passphrase != "pass" || !cred.AutoDelete {
+		t.Fatalf("unexpected credential: %+v", cred)
+	}
+	if _, err := svc.Lookup("missing"); !errors.Is(err, vault.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+	_ = store
+}
+
 func TestHandleIgnoresNonCredentialMessages(t *testing.T) {
 	svc, _ := newService(t)
 	if out := svc.Handle(nil); out != nil {

@@ -8,7 +8,7 @@
 - **禁止元字符**：命令中出现 `;`、`|`、`&`、`$`、反引号、`>`、`<`、换行或回车一律拒绝（引号内同样拒绝）。
 - **按操作系统匹配**：`linux` 只匹配 Linux 清单；`windows` 只匹配 Windows 清单；未知系统全部拒绝。
 - **sudo 仅 PRD 3.2.3 四条**：仅 Linux 允许 `useSudo=true`，且只匹配 sudo 清单；sudo 清单之外的命令即使普通白名单允许也拒绝。
-- **通配仅限两处**：`cat /proc/*/cmdline` 的 `*` 只匹配纯数字 PID（`/proc/1234/cmdline`）；Windows 注册表 `...\Uninstall\*` 的 `*` 匹配非空子键名。其余条目全部字面量比对。
+- **通配仅限三处**：`cat /proc/*/cmdline` 的 `*` 只匹配纯数字 PID（`/proc/1234/cmdline`）；Windows 注册表 `...\Uninstall\*` 的 `*` 匹配非空子键名；`openssl x509 -in /* -noout ...` 的 `/*` 只匹配以 `/` 开头的证书文件路径（含 `..` 的路径一律拒绝）。其余条目全部字面量比对。
 
 ## Linux（非 sudo）
 
@@ -22,22 +22,33 @@
 | `cat /etc/os-release` | 系统版本 |
 | `uname -a` | 内核与架构 |
 | `hostname` | 主机名 |
+| `whoami` | 当前登录用户（计划任务归属） |
 | `df -PT` | 文件系统与容量 |
-| `lsblk -J -b` | 磁盘设备 |
-| `ip -j addr` | 网卡与 IP |
-| `ip -j route` | 路由与网关 |
+| `lsblk -J -b` | 磁盘设备（优先 JSON） |
+| `lsblk -b -o NAME,TYPE,SIZE,MODEL,ROTA,MOUNTPOINT` | 磁盘设备文本回退（老系统无 `-J`） |
+| `ip -j addr` | 网卡与 IP（优先 JSON） |
+| `ip addr` | 网卡与 IP 文本回退 |
+| `ip -j route` | 路由与网关（优先 JSON） |
+| `ip route` | 路由与网关文本回退 |
 | `cat /etc/resolv.conf` | DNS |
-| `ss -tunap` | 端口与连接 |
-| `ss -tuln` | 监听端口 |
+| `ss -tunap` | 端口与连接（含进程映射） |
+| `ss -tuln` | 监听端口（`ss -tunap` 不可用时回退） |
 | `ps -eo pid,user,comm,args` | 进程与启动参数 |
 | `systemctl list-units --type=service --no-pager` | 系统服务 |
+| `systemctl list-unit-files --type=service --no-pager` | 开机自启项 |
 | `crontab -l` | 计划任务 |
 | `cat /etc/crontab` | 系统计划任务 |
-| `mount` | 挂载点 |
+| `mount` | 网络挂载点（NFS / SMB / CIFS） |
 | `timedatectl` | 时区与时间 |
 | `chronyc sources` | NTP |
+| `cat /etc/chrony.conf` | NTP 配置回退 |
+| `cat /etc/ntp.conf` | NTP 配置回退 |
 | `rpm -qa` | RPM 软件包 |
 | `dpkg -l` | DEB 软件包 |
+| `nginx -T` | Nginx 配置（vhost、监听、证书路径，T2-03） |
+| `httpd -S` | Apache 配置（vhost、监听、证书路径，T2-03） |
+| `openssl x509 -in /* -noout -subject -enddate -ext subjectAltName` | 读取证书主题、到期时间与 SAN（T2-03） |
+| `openssl x509 -in /* -noout -subject -enddate` | 老系统 openssl 不支持 `-ext` 时回退（T2-03） |
 
 ## Linux sudo（PRD 3.2.3，仅此四条）
 

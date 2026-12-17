@@ -20,10 +20,15 @@ const (
 
 var linuxCommands = []string{
 	"cat /proc/meminfo", "cat /proc/stat", "cat /proc/cpuinfo", "cat /proc/diskstats", "cat /proc/net/dev",
-	"cat /etc/os-release", "uname -a", "hostname", "df -PT", "lsblk -J -b", "ip -j addr", "ip -j route",
+	"cat /etc/os-release", "uname -a", "hostname", "whoami", "df -PT", "lsblk -J -b",
+	"lsblk -b -o NAME,TYPE,SIZE,MODEL,ROTA,MOUNTPOINT", "ip -j addr", "ip -j route", "ip addr", "ip route",
 	"cat /etc/resolv.conf", "ss -tunap", "ss -tuln", "ps -eo pid,user,comm,args",
-	"systemctl list-units --type=service --no-pager", "crontab -l", "cat /etc/crontab", "mount",
-	"timedatectl", "chronyc sources", "rpm -qa", "dpkg -l",
+	"systemctl list-units --type=service --no-pager", "systemctl list-unit-files --type=service --no-pager",
+	"crontab -l", "cat /etc/crontab", "mount", "timedatectl", "chronyc sources",
+	"cat /etc/chrony.conf", "cat /etc/ntp.conf", "rpm -qa", "dpkg -l",
+	"nginx -T", "httpd -S",
+	"openssl x509 -in /* -noout -subject -enddate -ext subjectAltName",
+	"openssl x509 -in /* -noout -subject -enddate",
 }
 
 // sudoCommands 只允许 PRD 3.2.3 的四条命令（仅 Linux）
@@ -59,6 +64,11 @@ func Check(osName, command string, useSudo bool) error {
 	}
 	if len(tokens) == 0 {
 		return fmt.Errorf("%w: empty command", ErrDenied)
+	}
+	for _, token := range tokens {
+		if strings.Contains(token, "..") {
+			return fmt.Errorf("%w: path traversal is not allowed", ErrDenied)
+		}
 	}
 
 	var list []string

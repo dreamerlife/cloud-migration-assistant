@@ -28,6 +28,39 @@ type payload struct {
 	AutoDelete bool   `json:"autoDelete"`
 }
 
+// StoredCredential 节点 vault 中解密后的凭据（仅节点内存使用，不写日志、不回传控制台）。
+type StoredCredential struct {
+	Alias      string
+	Type       string
+	Username   string
+	Secret     []byte
+	Passphrase string
+	AutoDelete bool
+}
+
+// Lookup 读取指定别名的凭据明文（供 SSH/WinRM 采集器建立连接，T2-03/T2-05）。
+func (s *Service) Lookup(alias string) (StoredCredential, error) {
+	if s == nil || s.store == nil {
+		return StoredCredential{}, errors.New("credentials: service not configured")
+	}
+	raw, err := s.store.Get(alias)
+	if err != nil {
+		return StoredCredential{}, err
+	}
+	var p payload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return StoredCredential{}, fmt.Errorf("credentials: decode stored credential: %w", err)
+	}
+	return StoredCredential{
+		Alias:      p.Alias,
+		Type:       p.Type,
+		Username:   p.Username,
+		Secret:     p.Secret,
+		Passphrase: p.Passphrase,
+		AutoDelete: p.AutoDelete,
+	}, nil
+}
+
 // Handle 处理一条控制台消息；是凭据请求时返回待发送的 CredentialResponse，否则返回 nil。
 func (s *Service) Handle(msg *nodev1.ConsoleMessage) *nodev1.NodeMessage {
 	if msg == nil || s == nil || s.store == nil {
