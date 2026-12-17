@@ -5,18 +5,18 @@ export type CanFn = (perm: Perm) => boolean
 
 /**
  * 侧栏菜单。meta.perm 缺省表示登录即可见；meta.requiresProject 表示需要先选择项目。
- * 图标名与 @element-plus/icons-vue 的组件名一致，由布局外壳渲染。
+ * meta.icon 为 Iconify Remix 图标名（ri:*），由布局外壳渲染。
  */
 export const menuRoutes: RouteRecordRaw[] = [
-  { path: '', name: 'dashboard', component: () => import('@/views/dashboard/index.vue'), meta: { title: '工作台', icon: 'Odometer', perm: 'WORKBENCH', requiresProject: true } },
-  { path: 'discovery-tasks', name: 'discovery-tasks', component: () => import('@/views/discovery/tasks/index.vue'), meta: { title: '采集任务', icon: 'Aim', perm: 'WORKBENCH', requiresProject: true } },
-  { path: 'discovery-inventory', name: 'discovery-inventory', component: () => import('@/views/discovery/inventory/index.vue'), meta: { title: '资源清单', icon: 'Monitor', perm: 'VIEW', requiresProject: true } },
-  { path: 'survey', name: 'survey', component: () => import('@/views/survey/index.vue'), meta: { title: '客户问卷', icon: 'Document', perm: 'SURVEY', requiresProject: true } },
-  { path: 'assessment', name: 'assessment', component: () => import('@/views/assessment/index.vue'), meta: { title: '评估规划', icon: 'DataAnalysis', perm: 'VIEW', requiresProject: true } },
-  { path: 'migration', name: 'migration', component: () => import('@/views/migration/index.vue'), meta: { title: '数据迁移', icon: 'FolderOpened', perm: 'WORKBENCH', requiresProject: true } },
-  { path: 'project', name: 'project', component: () => import('@/views/project/index.vue'), meta: { title: '项目设置', icon: 'Setting', requiresProject: true } },
-  { path: 'projects', name: 'projects', component: () => import('@/views/projects/index.vue'), meta: { title: '项目列表', icon: 'Menu' } },
-  { path: 'help', name: 'help', component: () => import('@/views/help/index.vue'), meta: { title: '使用说明', icon: 'QuestionFilled' } }
+  { path: '', name: 'dashboard', component: () => import('@/views/dashboard/index.vue'), meta: { title: '工作台', icon: 'ri:dashboard-line', perm: 'WORKBENCH', requiresProject: true } },
+  { path: 'discovery-tasks', name: 'discovery-tasks', component: () => import('@/views/discovery/tasks/index.vue'), meta: { title: '采集任务', icon: 'ri:radar-line', perm: 'WORKBENCH', requiresProject: true } },
+  { path: 'discovery-inventory', name: 'discovery-inventory', component: () => import('@/views/discovery/inventory/index.vue'), meta: { title: '资源清单', icon: 'ri:server-line', perm: 'VIEW', requiresProject: true } },
+  { path: 'survey', name: 'survey', component: () => import('@/views/survey/index.vue'), meta: { title: '客户问卷', icon: 'ri:file-list-3-line', perm: 'SURVEY', requiresProject: true } },
+  { path: 'assessment', name: 'assessment', component: () => import('@/views/assessment/index.vue'), meta: { title: '评估规划', icon: 'ri:bar-chart-box-line', perm: 'VIEW', requiresProject: true } },
+  { path: 'migration', name: 'migration', component: () => import('@/views/migration/index.vue'), meta: { title: '数据迁移', icon: 'ri:folder-transfer-line', perm: 'WORKBENCH', requiresProject: true } },
+  { path: 'project', name: 'project', component: () => import('@/views/project/index.vue'), meta: { title: '项目设置', icon: 'ri:settings-3-line', requiresProject: true } },
+  { path: 'projects', name: 'projects', component: () => import('@/views/projects/index.vue'), meta: { title: '项目列表', icon: 'ri:folder-3-line' } },
+  { path: 'help', name: 'help', component: () => import('@/views/help/index.vue'), meta: { title: '使用说明', icon: 'ri:question-line' } }
 ]
 
 /**

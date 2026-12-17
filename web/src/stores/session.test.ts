@@ -1,40 +1,55 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { createApp, nextTick } from 'vue'
+import { setActivePinia } from 'pinia'
+import { createCmaPinia } from './pinia'
 import { useSession } from './session'
 import { PERMS, READ_PERMS, type Perm } from '@/types/role'
 import { makeProject, makeTokens } from '@/test/factories'
 
+function freshPinia() {
+  const pinia = createCmaPinia()
+  createApp({}).use(pinia)
+  setActivePinia(pinia)
+}
+
+function persisted(): Record<string, string> {
+  const raw = localStorage.getItem('cma.session')
+  return raw ? (JSON.parse(raw) as Record<string, string>) : {}
+}
+
 describe('session store', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    freshPinia()
   })
 
-  it('令牌写入 localStorage 并可在新实例中恢复', () => {
+  it('令牌经持久化插件写入 localStorage 并可在新实例中恢复', async () => {
     const session = useSession()
     expect(session.isAuthenticated).toBe(false)
     session.setToken('jwt-abc')
     expect(session.isAuthenticated).toBe(true)
-    expect(localStorage.getItem('cma.token')).toBe('jwt-abc')
+    await nextTick()
+    expect(persisted().token).toBe('jwt-abc')
 
-    setActivePinia(createPinia())
+    freshPinia()
     expect(useSession().token).toBe('jwt-abc')
     expect(useSession().isAuthenticated).toBe(true)
   })
 
-  it('applyTokens 写入访问令牌、刷新令牌与账号', () => {
+  it('applyTokens 写入访问令牌、刷新令牌与账号', async () => {
     const session = useSession()
     session.applyTokens(makeTokens())
     expect(session.token).toBe('access-1')
     expect(session.refreshToken).toBe('refresh-1')
     expect(session.email).toBe('pm@example.com')
     expect(session.name).toBe('项目经理')
-    expect(localStorage.getItem('cma.refreshToken')).toBe('refresh-1')
+    await nextTick()
+    expect(persisted().refreshToken).toBe('refresh-1')
 
-    setActivePinia(createPinia())
+    freshPinia()
     expect(useSession().refreshToken).toBe('refresh-1')
   })
 
-  it('clear 清空状态与本地令牌', () => {
+  it('clear 清空状态与本地令牌', async () => {
     const session = useSession()
     session.applyTokens(makeTokens())
     session.setProjects([makeProject({ id: 'p1', role: 'PM', status: 'archived' })])
@@ -49,9 +64,8 @@ describe('session store', () => {
     expect(session.archived).toBe(false)
     expect(session.hasFrozenVersion).toBe(false)
     expect(session.ready).toBe(true)
-    expect(localStorage.getItem('cma.token')).toBeNull()
-    expect(localStorage.getItem('cma.refreshToken')).toBeNull()
-    expect(localStorage.getItem('cma.projectId')).toBeNull()
+    await nextTick()
+    expect(localStorage.getItem('cma.session')).toBeNull()
   })
 
   it('角色权限映射与 PRD 2.1 / 后端 Permission 一致', () => {
@@ -103,12 +117,13 @@ describe('session store', () => {
     expect(session.can('VIEW')).toBe(true)
   })
 
-  it('setProjects 保留仍可访问的已选项目，否则选第一个', () => {
+  it('setProjects 保留仍可访问的已选项目，否则选第一个', async () => {
     const session = useSession()
     session.setProjects([makeProject({ id: 'p1', role: 'PM' }), makeProject({ id: 'p2', role: 'ENGINEER' })])
     expect(session.projectId).toBe('p1')
     expect(session.role).toBe('PM')
-    expect(localStorage.getItem('cma.projectId')).toBe('p1')
+    await nextTick()
+    expect(persisted().projectId).toBe('p1')
 
     session.setProjects([makeProject({ id: 'p2', role: 'ENGINEER' })])
     expect(session.projectId).toBe('p2')
@@ -117,7 +132,8 @@ describe('session store', () => {
     session.setProjects([])
     expect(session.projectId).toBe('')
     expect(session.role).toBe('')
-    expect(localStorage.getItem('cma.projectId')).toBeNull()
+    await nextTick()
+    expect(localStorage.getItem('cma.session')).toBeNull()
   })
 
   it('selectProject 只接受列表中的项目', () => {

@@ -2,10 +2,7 @@
 <template>
   <div>
     <div class="flex-cb mb-3">
-      <div class="flex-c gap-2">
-        <el-tag :type="stateTagType" size="small">{{ stateLabel }}</el-tag>
-        <span class="hint">节点上线后列表 5 秒内自动刷新</span>
-      </div>
+      <el-tag :type="stateTagType" size="small">{{ stateLabel }}</el-tag>
       <div class="flex-c gap-2">
         <el-button :loading="loading" @click="reload">刷新</el-button>
         <el-button v-perm="'TASK'" type="primary" @click="openRegister">生成注册命令</el-button>
@@ -55,7 +52,15 @@
     </el-table>
 
     <!-- ========== 生成注册命令 ========== -->
-    <el-dialog v-model="dialogVisible" title="生成注册命令" width="680px">
+    <el-dialog v-model="dialogVisible" width="680px">
+      <template #header>
+        <span class="dialog-title">
+          生成注册命令
+          <a class="help-icon" href="/help#node-register" target="_blank" rel="noopener" aria-label="使用说明">
+            <el-icon><IconQuestion /></el-icon>
+          </a>
+        </span>
+      </template>
       <el-form :model="form" label-width="120px">
         <el-form-item label="节点模式">
           <el-radio-group v-model="form.mode" :disabled="!!result">
@@ -64,40 +69,36 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item label="节点名称" :error="fieldErrors.name">
-          <el-input
-            v-model="form.name"
-            maxlength="64"
-            placeholder="例如 web-01"
-            :disabled="!!result"
-          />
+          <el-input v-model="form.name" maxlength="64" placeholder="web-01" :disabled="!!result" />
         </el-form-item>
-        <el-form-item label="节点接入地址" :error="fieldErrors.grpcAddress">
-          <el-input
-            v-model="form.grpcAddress"
-            placeholder="host:port，例如 console.example.com:9090"
-            :disabled="!!result"
-          />
-          <div v-if="!infoLoaded" class="hint">正在读取控制台配置的接入地址…</div>
-          <div v-else-if="!configuredAddress" class="hint warn">
-            控制台未配置 cma.node-gateway.public-grpc-address，请手工填写节点可达的 gRPC 地址
-          </div>
+        <el-form-item :error="fieldErrors.grpcAddress">
+          <template #label>
+            <span class="label-with-tip">
+              节点接入地址
+              <el-tooltip
+                v-if="infoLoaded && !configuredAddress"
+                content="控制台未配置接入地址，请填写节点可达的 gRPC 地址"
+                placement="top"
+              >
+                <el-icon class="tip-icon"><IconQuestion /></el-icon>
+              </el-tooltip>
+            </span>
+          </template>
+          <el-input v-model="form.grpcAddress" placeholder="host:port" :disabled="!!result" />
         </el-form-item>
       </el-form>
 
       <template v-if="result">
-        <el-alert
-          type="warning"
-          :closable="false"
-          title="注册令牌只显示一次，请立即复制到客户服务器执行；24 小时内单次有效"
-        />
-        <el-input :model-value="command" type="textarea" :rows="8" readonly class="mt-2" />
+        <div class="flex-c gap-2 mb-2">
+          <span class="meta">有效期至 {{ formatTime(result.expiresAt) }}</span>
+          <el-tooltip content="注册令牌只显示一次，24 小时内单次有效" placement="top">
+            <el-icon class="tip-icon"><IconQuestion /></el-icon>
+          </el-tooltip>
+        </div>
+        <el-input :model-value="command" type="textarea" :rows="8" readonly />
         <div class="flex-c gap-2 mt-2">
           <el-button type="primary" @click="copy(command)">复制命令</el-button>
-          <span class="hint">令牌有效期至 {{ formatTime(result.expiresAt) }}</span>
         </div>
-        <p class="hint mt-2">
-          注册成功后启动节点：<code>cma-node --mode {{ form.mode }} --config /etc/cma/node.yaml</code>
-        </p>
       </template>
 
       <template #footer>
@@ -110,8 +111,10 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+  import dayjs from 'dayjs'
   import { ElMessage } from 'element-plus/es/components/message/index'
   import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+  import IconQuestion from '~icons/ri/question-line'
   import { nodeApi, NODE_MODE_NAME, type NodeInfo, type NodeMode, type RegistrationToken } from '@/api/nodes'
   import { subscribeNodeStream, type StreamState } from '@/api/stream'
   import { DENIED_TITLE } from '@/directives/perm'
@@ -252,7 +255,7 @@
 
   async function revoke(row: NodeInfo) {
     if (!session.projectId || row.revoked) return
-    const confirmed = await ElMessageBox.confirm(`确认注销节点 ${row.name}？注销后其证书立即失效且连接断开。`, '注销节点', {
+    const confirmed = await ElMessageBox.confirm(`确认注销节点 ${row.name}？`, '注销节点', {
       type: 'warning'
     })
       .then(() => true)
@@ -278,18 +281,40 @@
 
   function formatTime(value: string | null): string {
     if (!value) return '—'
-    const date = new Date(value)
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+    const date = dayjs(value)
+    return date.isValid() ? date.format('YYYY-MM-DD HH:mm:ss') : value
   }
 </script>
 
 <style scoped lang="scss">
-  .hint {
+  .meta {
     font-size: 12px;
-    color: var(--el-text-color-secondary);
+    color: var(--art-gray-600);
   }
 
-  .warn {
-    color: var(--el-color-warning);
+  .dialog-title {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    font-size: 18px;
+    color: var(--art-gray-900);
+  }
+
+  .label-with-tip {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .help-icon,
+  .tip-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--art-gray-500);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--theme-color);
+    }
   }
 </style>

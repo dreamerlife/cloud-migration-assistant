@@ -51,8 +51,10 @@
               </el-menu>
             </template>
             <template v-else>
-              <el-button text class="icon-btn" @click="menuOpen = !menuOpen"><el-icon><Fold /></el-icon></el-button>
-              <el-button text class="icon-btn" @click="reload"><el-icon><Refresh /></el-icon></el-button>
+              <el-button text class="icon-btn" @click="menuOpen = !menuOpen">
+                <el-icon><component :is="menuOpen ? IconMenuFold : IconMenuUnfold" /></el-icon>
+              </el-button>
+              <el-button text class="icon-btn" @click="reload"><el-icon><IconRefresh /></el-icon></el-button>
               <el-breadcrumb separator="/" class="ml-3">
                 <el-breadcrumb-item v-for="m in route.matched.filter((r) => r.meta?.title)" :key="m.path">
                   {{ m.meta.title }}
@@ -63,14 +65,20 @@
           </div>
 
           <div class="header-right">
-            <div class="search-trigger" @click="$emit('search')">
-              <el-icon><Search /></el-icon><span>搜索</span><kbd>⌘K</kbd>
+            <div v-if="showSearch" class="search-trigger" @click="$emit('search')">
+              <el-icon><IconSearch /></el-icon><span>{{ t('common.search') }}</span><kbd>⌘K</kbd>
             </div>
-            <el-button text class="icon-btn" @click="toggleFullscreen"><el-icon><FullScreen /></el-icon></el-button>
-            <el-badge is-dot :hidden="!hasNotice"><el-button text class="icon-btn"><el-icon><Bell /></el-icon></el-button></el-badge>
-            <el-button text class="icon-btn" @click="$emit('settings')"><el-icon><Setting /></el-icon></el-button>
+            <el-button v-if="showFullscreen" text class="icon-btn" @click="toggleFullscreen">
+              <el-icon><IconFullscreen /></el-icon>
+            </el-button>
+            <el-badge v-if="showNotice" is-dot :hidden="!hasNotice">
+              <el-button text class="icon-btn"><el-icon><IconBell /></el-icon></el-button>
+            </el-badge>
+            <el-button v-if="showSettings" text class="icon-btn" @click="$emit('settings')">
+              <el-icon><IconSetting /></el-icon>
+            </el-button>
             <el-dropdown>
-              <el-avatar :size="32" :src="avatar" class="ml-2 cursor-pointer">{{ userInitial }}</el-avatar>
+              <el-avatar :size="32" :src="avatar" class="ml-2 cursor-pointer user-avatar">{{ userInitial }}</el-avatar>
               <template #dropdown>
                 <el-dropdown-menu>
                   <slot name="user-menu">
@@ -88,13 +96,50 @@
             <li
               v-for="tab in tabs"
               :key="tab.path"
-              :class="{ active: tab.path === route.path }"
+              :class="{ active: tab.path === route.path, fixed: tab.fixed }"
               @click="router.push(tab.path)"
+              @contextmenu.stop.prevent="openContextMenu($event, tab.path)"
             >
               {{ tab.title }}
-              <el-icon v-if="!tab.fixed && tabs.length > 1" class="close" @click.stop="closeTab(tab.path)"><Close /></el-icon>
+              <el-icon v-if="!tab.fixed && tabs.length > 1" class="close" @click.stop="applyTabAction('current', tab.path)">
+                <IconClose />
+              </el-icon>
             </li>
           </ul>
+          <el-dropdown trigger="click" placement="bottom-end" @command="onDropdownCommand">
+            <button class="work-tab-more" type="button" :aria-label="t('worktab.actions')">
+              <el-icon><IconArrowDown /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="item in dropdownActions"
+                  :key="item.action"
+                  :command="item.action"
+                  :disabled="item.disabled"
+                  :divided="item.action === 'all'"
+                >
+                  {{ item.label }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <Teleport to="body">
+            <ul
+              v-if="contextVisible"
+              class="work-tab-context"
+              :style="{ left: `${contextX}px`, top: `${contextY}px` }"
+            >
+              <li
+                v-for="item in contextActions"
+                :key="item.action"
+                :class="{ disabled: item.disabled, divided: item.action === 'all' }"
+                @click.stop="applyTabAction(item.action, contextPath)"
+              >
+                {{ item.label }}
+              </li>
+            </ul>
+          </Teleport>
         </div>
       </header>
 
@@ -119,40 +164,63 @@
 
 <script setup lang="ts">
   // 布局来自 QDS-FE templates/layout/LayoutShellTemplate.vue
-  import { defineComponent, h, nextTick, ref, watch, computed, type PropType, type VNode } from 'vue'
+  import {
+    defineComponent,
+    h,
+    nextTick,
+    ref,
+    watch,
+    computed,
+    onMounted,
+    onBeforeUnmount,
+    type Component,
+    type PropType,
+    type VNode
+  } from 'vue'
   import { useRoute, useRouter, type RouteRecordRaw } from 'vue-router'
+  import { useI18n } from 'vue-i18n'
   import { useWindowSize, useFullscreen } from '@vueuse/core'
   import { ElMenuItem, ElSubMenu } from 'element-plus/es/components/menu/index'
   import { ElIcon } from 'element-plus/es/components/icon/index'
+  // 图标统一使用 Iconify Remix（ri:*），按需编译为内联 SVG（QDS-FE 4.2 / 4.3）
+  import IconMenuFold from '~icons/ri/menu-fold-line'
+  import IconMenuUnfold from '~icons/ri/menu-unfold-line'
+  import IconRefresh from '~icons/ri/refresh-line'
+  import IconSearch from '~icons/ri/search-line'
+  import IconFullscreen from '~icons/ri/fullscreen-line'
+  import IconBell from '~icons/ri/notification-3-line'
+  import IconSetting from '~icons/ri/settings-3-line'
+  import IconClose from '~icons/ri/close-line'
+  import IconArrowDown from '~icons/ri/arrow-down-s-line'
+  import IconDashboard from '~icons/ri/dashboard-line'
+  import IconRadar from '~icons/ri/radar-line'
+  import IconServer from '~icons/ri/server-line'
+  import IconFileList from '~icons/ri/file-list-3-line'
+  import IconChart from '~icons/ri/bar-chart-box-line'
+  import IconFolderTransfer from '~icons/ri/folder-transfer-line'
+  import IconFolder from '~icons/ri/folder-3-line'
+  import IconQuestion from '~icons/ri/question-line'
   import {
-    Fold,
-    Refresh,
-    Search,
-    FullScreen,
-    Bell,
-    Setting,
-    Close,
-    Odometer,
-    Aim,
-    Monitor,
-    Document,
-    DataAnalysis,
-    FolderOpened,
-    Menu,
-    QuestionFilled
-  } from '@element-plus/icons-vue'
+    TAB_ACTION_ORDER,
+    closeWorkTabs,
+    isTabActionDisabled,
+    openWorkTab,
+    resolveActivePath,
+    type TabAction,
+    type WorkTab
+  } from './worktab'
 
-  // 菜单图标按 meta.icon 名称取组件，避免引入整个图标库
-  const MENU_ICONS: Record<string, unknown> = {
-    Odometer,
-    Aim,
-    Monitor,
-    Document,
-    DataAnalysis,
-    FolderOpened,
-    Setting,
-    Menu,
-    QuestionFilled
+  // 菜单图标按 meta.icon（Iconify 名称）取组件
+  const MENU_ICONS: Record<string, Component> = {
+    'ri:dashboard-line': IconDashboard,
+    'ri:radar-line': IconRadar,
+    'ri:server-line': IconServer,
+    'ri:file-list-3-line': IconFileList,
+    'ri:bar-chart-box-line': IconChart,
+    'ri:folder-transfer-line': IconFolderTransfer,
+    'ri:settings-3-line': IconSetting,
+    'ri:folder-3-line': IconFolder,
+    'ri:question-line': IconQuestion
   }
 
   const props = withDefaults(
@@ -166,8 +234,25 @@
       containerWidth?: '100%' | '1200px'
       showWorkTab?: boolean
       hasNotice?: boolean
+      showSearch?: boolean
+      showFullscreen?: boolean
+      showNotice?: boolean
+      showSettings?: boolean
     }>(),
-    { menuType: 'left', systemName: '', logo: '/logo.svg', avatar: '', userName: '', containerWidth: '100%', showWorkTab: true, hasNotice: false }
+    {
+      menuType: 'left',
+      systemName: '',
+      logo: '/logo.svg',
+      avatar: '',
+      userName: '',
+      containerWidth: '100%',
+      showWorkTab: true,
+      hasNotice: false,
+      showSearch: true,
+      showFullscreen: true,
+      showNotice: true,
+      showSettings: true
+    }
   )
   defineEmits<{ (e: 'search'): void; (e: 'settings'): void; (e: 'logout'): void }>()
 
@@ -175,6 +260,7 @@
 
   const route = useRoute()
   const router = useRouter()
+  const { t } = useI18n()
   const { width } = useWindowSize()
   const { toggle: toggleFullscreen } = useFullscreen()
 
@@ -197,22 +283,75 @@
   }
 
   // 标签页：随路由自动追加，meta.fixedTab 不可关闭
-  const tabs = ref<{ path: string; title: string; fixed?: boolean }[]>([])
+  const tabs = ref<WorkTab[]>([])
   watch(
     () => route.path,
     () => {
       if (!route.meta?.title || route.meta?.isFullPage) return
-      if (!tabs.value.find((t) => t.path === route.path)) {
-        tabs.value.push({ path: route.path, title: route.meta.title as string, fixed: !!route.meta.fixedTab })
-      }
+      tabs.value = openWorkTab(tabs.value, {
+        path: route.path,
+        title: route.meta.title as string,
+        fixed: !!route.meta.fixedTab
+      })
     },
     { immediate: true }
   )
-  function closeTab(path: string) {
-    const i = tabs.value.findIndex((t) => t.path === path)
-    tabs.value.splice(i, 1)
-    if (path === route.path) router.push(tabs.value[Math.max(0, i - 1)]?.path || '/')
+
+  function tabActions(targetPath: string) {
+    return TAB_ACTION_ORDER.map((action) => ({
+      action,
+      label: t(`worktab.${action}`),
+      disabled: isTabActionDisabled(tabs.value, action, targetPath)
+    }))
   }
+
+  const activeTabPath = computed(() => (tabs.value.some((tab) => tab.path === route.path) ? route.path : ''))
+  const dropdownActions = computed(() => tabActions(activeTabPath.value))
+
+  function applyTabAction(action: TabAction, targetPath: string) {
+    if (isTabActionDisabled(tabs.value, action, targetPath)) return
+    const before = tabs.value
+    const after = closeWorkTabs(before, action, targetPath)
+    tabs.value = after
+    const next = resolveActivePath(before, after, route.path, targetPath)
+    if (next) router.push(next)
+    contextVisible.value = false
+  }
+
+  function onDropdownCommand(command: string | number | object) {
+    if (typeof command === 'string') applyTabAction(command as TabAction, activeTabPath.value)
+  }
+
+  // 右键菜单：与右端下拉按钮提供相同的关闭动作
+  const contextVisible = ref(false)
+  const contextX = ref(0)
+  const contextY = ref(0)
+  const contextPath = ref('')
+  const contextActions = computed(() => tabActions(contextPath.value))
+
+  function openContextMenu(event: MouseEvent, path: string) {
+    contextPath.value = path
+    contextX.value = Math.max(0, Math.min(event.clientX, window.innerWidth - 140))
+    contextY.value = Math.max(0, Math.min(event.clientY, window.innerHeight - 180))
+    contextVisible.value = true
+  }
+
+  function closeContextMenu() {
+    contextVisible.value = false
+  }
+
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') closeContextMenu()
+  }
+
+  onMounted(() => {
+    document.addEventListener('click', closeContextMenu)
+    document.addEventListener('keydown', onKeydown)
+  })
+  onBeforeUnmount(() => {
+    document.removeEventListener('click', closeContextMenu)
+    document.removeEventListener('keydown', onKeydown)
+  })
 
   // 递归菜单：meta.title / meta.icon / meta.isHide
   const MenuTree = defineComponent({
@@ -230,7 +369,11 @@
           .filter((m) => !m.meta?.isHide)
           .map((m) => {
             const path = full(base, m.path)
-            const title = () => [icon(m.meta?.icon as string | undefined), h('span', m.meta?.title as string)]
+            const title = () => [
+              icon(m.meta?.icon as string | undefined),
+              h('span', m.meta?.title as string),
+              m.meta?.showBadge ? h('i', { class: 'menu-badge' }) : null
+            ]
             return m.children?.length
               ? h(ElSubMenu, { index: path, key: path }, { title, default: () => render(m.children!, path) })
               : h(ElMenuItem, { index: path, key: path }, { default: title })
@@ -290,6 +433,11 @@
 
     .sidebar-scroll {
       height: calc(100vh - var(--layout-header-height, 60px));
+      scrollbar-width: none;
+
+      :deep(.el-scrollbar__bar) {
+        display: none;
+      }
     }
 
     :deep(.el-menu) {
@@ -298,6 +446,11 @@
 
     /* design 主题：菜单项左右内缩 8px + 圆角 6px，选中为主色浅底"胶囊" */
     :deep(.el-menu-design) {
+      --el-menu-text-color: var(--menu-text-color);
+      --el-menu-active-color: var(--menu-active-color, var(--theme-color));
+
+      padding-top: 4px;
+
       .el-sub-menu__title,
       .el-menu-item {
         width: calc(100% - var(--menu-item-inset, 8px) * 2);
@@ -321,6 +474,25 @@
       .menu-icon {
         margin-right: 8px;
         font-size: var(--menu-icon-size, 20px);
+        color: var(--menu-icon-color);
+      }
+
+      .el-menu-item.is-active .menu-icon,
+      .el-sub-menu.is-active > .el-sub-menu__title .menu-icon {
+        color: var(--theme-color);
+      }
+
+      .el-sub-menu__icon-arrow {
+        font-size: 13px;
+        color: var(--art-gray-600);
+      }
+
+      .menu-badge {
+        width: 6px;
+        height: 6px;
+        margin-left: auto;
+        background: var(--badge-color);
+        border-radius: 50%;
       }
     }
   }
@@ -369,16 +541,26 @@
     }
 
     .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       width: 36px;
       height: 36px;
-      font-size: 18px;
+      padding: 0;
+      font-size: 19px;
       color: var(--art-gray-700);
+      border-radius: var(--el-border-radius-base);
+      transition: background 0.2s;
+
+      &:hover {
+        background: var(--art-hover-color) !important;
+      }
     }
 
     .search-trigger {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 6px;
       width: 160px;
       height: 36px;
       padding: 0 10px;
@@ -388,31 +570,53 @@
       border: 1px solid var(--art-gray-400);
       border-radius: var(--radius-sm);
 
+      .el-icon {
+        font-size: 14px;
+      }
+
       kbd {
         margin-left: auto;
         padding: 0 6px;
+        font-family: inherit;
+        font-size: 11px;
         border: 1px solid var(--art-gray-400);
         border-radius: 4px;
       }
     }
   }
 
+  .user-avatar {
+    color: var(--art-color);
+    background: var(--avatar-bg);
+  }
+
   .work-tab {
+    display: flex;
+    gap: 6px;
+    align-items: center;
     padding: 0 var(--layout-content-gutter, 20px);
     margin-bottom: 12px;
-    overflow: hidden;
 
     ul {
       display: flex;
+      flex: 1;
       gap: 6px;
+      min-width: 0;
       margin: 0;
       padding: 0;
+      overflow-x: auto;
       white-space: nowrap;
       list-style: none;
+      scrollbar-width: none;
+
+      &::-webkit-scrollbar {
+        display: none;
+      }
     }
 
     li {
       display: inline-flex;
+      gap: 2px;
       align-items: center;
       height: var(--worktab-height, 32px);
       padding: 0 8px 0 12px;
@@ -422,6 +626,12 @@
       background: var(--default-box-color);
       border: 1px solid var(--art-card-border);
       border-radius: var(--worktab-radius);
+      transition: color 0.2s;
+
+      &:only-child,
+      &.fixed {
+        padding-right: 12px;
+      }
 
       &:hover,
       &.active {
@@ -429,8 +639,9 @@
       }
 
       .close {
-        margin-left: 4px;
-        padding: 2px;
+        display: inline-flex;
+        margin-left: 2px;
+        padding: 3px;
         font-size: 10px;
         border-radius: 50%;
 
@@ -439,15 +650,81 @@
         }
       }
     }
+
+    .work-tab-more {
+      display: inline-flex;
+      flex-shrink: 0;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      font-size: 16px;
+      color: var(--art-gray-600);
+      cursor: pointer;
+      background: var(--default-box-color);
+      border: 1px solid var(--art-card-border);
+      border-radius: var(--worktab-radius);
+
+      &:hover {
+        color: var(--theme-color);
+      }
+    }
+  }
+
+  .work-tab-context {
+    position: fixed;
+    z-index: 3000;
+    min-width: 120px;
+    padding: 4px;
+    margin: 0;
+    list-style: none;
+    background: var(--default-box-color);
+    border: 1px solid var(--art-card-border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--el-box-shadow-light);
+
+    li {
+      height: 32px;
+      padding: 0 10px;
+      font-size: 13px;
+      line-height: 32px;
+      color: var(--art-gray-700);
+      cursor: pointer;
+      border-radius: 4px;
+
+      &:hover {
+        color: var(--theme-color);
+        background: var(--art-gray-200);
+      }
+
+      &.disabled {
+        color: var(--art-gray-400);
+        cursor: not-allowed;
+        background: transparent;
+      }
+
+      &.divided {
+        margin-top: 4px;
+        border-top: 1px solid var(--default-border);
+      }
+    }
   }
 
   .app-content {
+    display: flex;
     flex: 1;
+    flex-direction: column;
+    min-height: 0;
 
     .layout-content {
       box-sizing: border-box;
+      display: flex;
+      flex: 1;
+      flex-direction: column;
       width: calc(100% - var(--layout-content-gutter, 20px) * 2);
-      margin: auto;
+      min-height: 0;
+      margin: 0 auto;
     }
   }
 

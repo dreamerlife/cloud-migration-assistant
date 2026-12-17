@@ -2,8 +2,11 @@
 <template>
   <LayoutShell
     :menu-list="menus"
-    system-name="云迁移助手"
+    :system-name="t('app.name')"
     :user-name="session.name || session.email"
+    :show-search="false"
+    :show-notice="false"
+    :show-settings="false"
     @logout="onLogout"
   >
     <template #header-extra>
@@ -11,7 +14,7 @@
         v-if="session.projects.length"
         :model-value="session.projectId"
         class="project-select"
-        placeholder="选择项目"
+        :placeholder="t('common.selectProject')"
         @change="onProjectChange"
       >
         <el-option v-for="p in session.projects" :key="p.id" :label="p.name" :value="p.id" />
@@ -22,7 +25,7 @@
 
     <template #user-menu>
       <el-dropdown-item disabled>{{ session.name || session.email }}</el-dropdown-item>
-      <el-dropdown-item divided @click="onLogout">退出登录</el-dropdown-item>
+      <el-dropdown-item divided @click="onLogout">{{ t('common.logout') }}</el-dropdown-item>
     </template>
   </LayoutShell>
 </template>
@@ -30,6 +33,7 @@
 <script setup lang="ts">
   import { computed } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
+  import { useI18n } from 'vue-i18n'
   import LayoutShell from './LayoutShell.vue'
   import { menuRoutes, visibleMenus } from '@/router/menu'
   import { useSession } from '@/stores/session'
@@ -39,6 +43,7 @@
   const session = useSession()
   const route = useRoute()
   const router = useRouter()
+  const { t } = useI18n()
 
   const menus = computed(() =>
     visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), { hasProject: !!session.projectId })

@@ -124,7 +124,7 @@
                 <el-tag v-if="session.role === role" size="small" class="ml-1">当前</el-tag>
               </template>
               <template #default="{ row }">
-                <el-icon v-if="row.roles[role]" color="var(--el-color-success)"><Check /></el-icon>
+                <el-icon v-if="row.roles[role]" color="var(--el-color-success)"><IconCheck /></el-icon>
                 <span v-else>—</span>
               </template>
             </el-table-column>
@@ -175,7 +175,7 @@
   import { computed, reactive, ref, watch } from 'vue'
   import { ElMessage } from 'element-plus/es/components/message/index'
   import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-  import { Check } from '@element-plus/icons-vue'
+  import IconCheck from '~icons/ri/check-line'
   import { projectApi, type InviteResult, type Member, type ProjectPayload } from '@/api/projects'
   import { extractFieldErrors } from '@/api/error'
   import { DENIED_TITLE } from '@/directives/perm'
