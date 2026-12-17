@@ -29,6 +29,9 @@ func Open(keyPath string) (*Vault, error) {
 	if len(key) != 32 {
 		return nil, errors.New("vault: master key must be 32 bytes")
 	}
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		return nil, err
+	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err

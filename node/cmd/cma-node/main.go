@@ -9,14 +9,18 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
 
 	"cma/node/internal/buffer"
 	"cma/node/internal/config"
+	"cma/node/internal/credentials"
+	nodev1 "cma/node/internal/pb/nodev1"
 	"cma/node/internal/register"
 	"cma/node/internal/session"
+	"cma/node/internal/vault"
 )
 
 func main() {
@@ -55,6 +59,12 @@ func runSession(args []string) {
 			stats.Pending, stats.LastSeq, stats.DroppedTotal)
 	}
 
+	credentialStore, err := vault.OpenStore(filepath.Join(cfg.DataDir, "vault"))
+	if err != nil {
+		log.Fatalf("open credential vault: %v", err)
+	}
+	credentialService := credentials.NewService(credentialStore)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -63,6 +73,13 @@ func runSession(args []string) {
 	var s *session.Session
 	s = session.NewWithOptions(cfg, *mode, session.Options{
 		SeqSource: queue,
+		OnMessage: func(msg *nodev1.ConsoleMessage) {
+			if resp := credentialService.Handle(msg); resp != nil {
+				if err := s.SendControl(resp); err != nil {
+					log.Printf("credentials: send response: %v", err)
+				}
+			}
+		},
 		OnReady: func(protocol string) {
 			log.Printf("session: connected to %s (protocol %s)", cfg.ConsoleAddr, protocol)
 			go func() {

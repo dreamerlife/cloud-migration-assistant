@@ -40,6 +40,7 @@
 | `Hello` | 0 | 不入账本、不回复 Ack |
 | `Heartbeat` | 0 | 不入账本、不回复 Ack；仅刷新 `last_seen` 与在线状态 |
 | `CertRenewRequest` | 0 | 不入账本、不回复 Ack；回复 `CertRenewResponse` |
+| `CredentialResponse` | 0 | 不入账本、不回复 Ack；控制台据此完成等待中的凭据请求（T2-01） |
 | 业务上报 | > 0 | 首次入账才分发处理器并回复 `Ack(seq)`；重复序号仍回复 Ack 但跳过业务处理 |
 
 - **序号必须跨连接、跨重启单调递增。** 控制台按 `(node_id, seq)` 记账并保留 14 天；节点重连后若序号归零，后续上报会被判为重复序号而**静默丢弃**（控制台仍回复 Ack，节点无法察觉）。序号由节点本地 SQLite 队列在入队时持久化分配（T1-10），水位独立于队列内容，队列清空或节点重启后仍继续递增。
@@ -54,6 +55,21 @@
 - 节点收到 `CertRenewResponse` 后依次校验：证书与新私钥配对、证书由响应中的 CA 签发、证书 CN 等于自身节点标识；任一步失败都不改动磁盘上的现有证书，保持连接并在下一周期重试。
 - 写盘成功后节点**立即断开重连**，用新证书重新握手，以便当场验证新证书可用。
 - `ca_certificate_pem` 用于 CA 轮换：节点把它与本地现有 CA 合并去重后写盘，轮换期间同时信任新旧两条链。
+
+### 凭据流转（T2-01）
+
+控制台不保存凭据明文。录入或删除凭据时，控制台在请求内存中通过已建立的 mTLS 流下发：
+
+```
+控制台 ── CredentialStoreRequest(request_id, alias, type, username, secret, passphrase, auto_delete) ──► 节点
+控制台 ◄── CredentialResponse(request_id, alias, action="store", ok, error) ── 节点（seq = 0）
+控制台 ── CredentialDeleteRequest(request_id, alias) ──► 节点
+控制台 ◄── CredentialResponse(request_id, alias, action="delete", ok, error) ── 节点（seq = 0）
+```
+
+- 节点收到请求后用 vault（AES-256-GCM、主密钥 0600）加密保存或删除，并回传 `CredentialResponse`；`error` 只包含失败原因，不含任何凭据值。
+- `CredentialResponse` 不占用业务上报序号（`seq = 0`），不入 `node_upload` 账本，控制台不回复 Ack；控制台按 `request_id` 关联等待中的请求，超时（默认 5 秒）或 `ok = false` 返回 `50303`，节点离线返回 `50301`。
+- `secret` 为 UTF-8 字节（密码或私钥 PEM），`passphrase` 为可选私钥口令；两者只在控制台请求内存、mTLS 流与节点 vault 密文中存在。
 
 
 ## 3. 消息
@@ -71,7 +87,8 @@
 | audit_batch | `AuditBatch` | 7 | — |
 | migration_progress | `MigrationProgress` | 8 | — |
 | cert_renew_request | `CertRenewRequest` | 9 | 证书续签（T1-08）：提交 CSR，私钥不离开节点；`seq` 必须为 0 |
-| seq | `uint64` | 15 | 断连续传序号，仅业务上报携带且必须 > 0；握手、心跳、续签请求为 0 |
+| credential_response | `CredentialResponse` | 10 | 凭据保存/删除确认（T2-01）：`seq` 必须为 0，不入上报账本 |
+| seq | `uint64` | 15 | 断连续传序号，仅业务上报携带且必须 > 0；握手、心跳、续签请求与凭据确认均为 0 |
 
 ### ConsoleMessage
 
@@ -83,6 +100,8 @@
 | task_control | `TaskControl` | 4 | — |
 | ack | `Ack` | 5 | — |
 | cert_renew_response | `CertRenewResponse` | 6 | 证书续签结果（T1-08） |
+| credential_store_request | `CredentialStoreRequest` | 7 | 凭据保存请求（T2-01），明文只在内存与 mTLS 流中 |
+| credential_delete_request | `CredentialDeleteRequest` | 8 | 凭据删除请求（T2-01） |
 
 ### CertRenewRequest / CertRenewResponse
 
@@ -94,6 +113,27 @@
 | CertRenewResponse | certificate_pem | `string` | 1 | 节点证书（PEM） |
 | CertRenewResponse | ca_certificate_pem | `string` | 2 | CA 证书链（PEM），便于节点轮换 CA |
 | CertRenewResponse | expires_at | `int64` | 3 | 证书到期时间（Unix 秒） |
+
+### CredentialStoreRequest / CredentialDeleteRequest / CredentialResponse
+
+凭据流转消息（T2-01）：控制台只在内存中经 mTLS 流下发凭据，节点 vault 加密保存后确认。
+
+| 消息 | 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|---|
+| CredentialStoreRequest | request_id | `string` | 1 | 请求标识，响应原样返回 |
+| CredentialStoreRequest | alias | `string` | 2 | 凭据别名（项目内唯一） |
+| CredentialStoreRequest | type | `string` | 3 | `ssh_password` / `ssh_key` / `winrm_password` |
+| CredentialStoreRequest | username | `string` | 4 | 登录用户名 |
+| CredentialStoreRequest | secret | `bytes` | 5 | 明文密码或私钥（UTF-8），不落控制台 |
+| CredentialStoreRequest | passphrase | `string` | 6 | 私钥口令（可选） |
+| CredentialStoreRequest | auto_delete | `bool` | 7 | 任务完成后自动删除 |
+| CredentialDeleteRequest | request_id | `string` | 1 | 请求标识 |
+| CredentialDeleteRequest | alias | `string` | 2 | 凭据别名 |
+| CredentialResponse | request_id | `string` | 1 | 对应请求标识 |
+| CredentialResponse | alias | `string` | 2 | 凭据别名 |
+| CredentialResponse | action | `string` | 3 | `store` / `delete` |
+| CredentialResponse | ok | `bool` | 4 | 是否成功 |
+| CredentialResponse | error | `string` | 5 | 失败原因（不含敏感值） |
 
 ### Hello
 

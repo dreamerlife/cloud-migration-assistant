@@ -67,7 +67,7 @@ chmod 600 "$CA_DIR/ca.key"
 
 固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒、节点注册令牌有效期 24 小时且单次使用、证书续签窗口 30 天、上报序号账本保留 14 天（每日 03:20 清理）。
 
-认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。
+认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。凭据下发到节点的确认超时固定为 5 秒（`cma.node-gateway.credential-timeout-ms`，T2-01）。
 
 ## 节点配置（`/etc/cma/node.yaml`）
 
@@ -99,6 +99,20 @@ chmod 600 "$CA_DIR/ca.key"
 - 握手、心跳与证书续签不入队列；被拒绝的消息不消耗序号。
 - 队列参数固定，无需配置；磁盘占用随断连时长与上报量增长，**当前没有条数或字节上限**，长时间断网需关注 `data_dir` 所在分区容量。
 - 排查可用 `sqlite3 /var/lib/cma/upload.db 'select count(*), min(seq), max(seq) from upload_queue'`。
+
+### 凭据保险箱（T2-01）
+
+节点在 `data_dir/vault/` 下保存经 mTLS 流下发的凭据：
+
+| 文件 | 权限 | 说明 |
+|---|---|---|
+| `vault/master.key` | `0600` | 32 字节 AES-256-GCM 主密钥；首次启动自动生成，已有文件权限会被收紧为 `0600` |
+| `vault/credentials.json` | `0600` | 各别名凭据的密文（AES-256-GCM，含随机 nonce）；磁盘上不保存明文 |
+| `vault/` | `0700` | 目录权限 |
+
+- 控制台只在请求内存中经节点 mTLS 长连接下发凭据（`CredentialStoreRequest` / `CredentialDeleteRequest`），节点用 vault 加密保存并回传 `CredentialResponse`（`seq = 0`）确认后，控制台才保存别名与元数据；控制台不保存用户名、密码、私钥或口令，不写日志。
+- 主密钥丢失后已保存凭据无法解密，需要重新录入；备份 `data_dir` 时按客户要求决定是否包含 `vault/`（不包含时需保留控制台侧别名元数据并重新下发凭据）。
+- 控制台侧凭据下发确认超时固定为 5 秒（`cma.node-gateway.credential-timeout-ms`）；节点离线返回 `50301`，未确认/确认失败/超时返回 `50303`。
 
 ### 节点注册命令（T1-09）
 

@@ -3,6 +3,7 @@ package com.cma;
 import com.cma.auth.app.AuthService;
 import com.cma.auth.app.InvitationAcceptService;
 import com.cma.config.OpenApiConfig;
+import com.cma.discovery.app.CredentialService;
 import com.cma.platform.audit.AuditQueryService;
 import com.cma.platform.audit.AuditService;
 import com.cma.nodegateway.api.NodeStatusStream;
@@ -123,6 +124,11 @@ class OpenApiExportTest {
         @Bean
         NodeStatusStream nodeStatusStream() {
             return Mockito.mock(NodeStatusStream.class);
+        }
+
+        @Bean
+        CredentialService credentialService() {
+            return Mockito.mock(CredentialService.class);
         }
     }
 

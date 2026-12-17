@@ -30,7 +30,8 @@ public enum ErrorCode {
     DB_TYPE_NOT_SUPPORTED(42203, 422, "该数据库类型一期不支持迁移"),
     INTERNAL_ERROR(50001, 500, "服务内部错误"),
     NODE_OFFLINE(50301, 503, "节点离线"),
-    MODEL_UNAVAILABLE(50302, 503, "模型不可用，已切换规则问答");
+    MODEL_UNAVAILABLE(50302, 503, "模型不可用，已切换规则问答"),
+    CREDENTIAL_SYNC_FAILED(50303, 503, "凭据同步到节点失败");
 
     private static final Map<Integer, ErrorCode> BY_CODE =
             Arrays.stream(values()).collect(Collectors.toUnmodifiableMap(ErrorCode::code, Function.identity()));

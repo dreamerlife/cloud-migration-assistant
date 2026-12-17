@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V6 |
+| 当前版本 | V7 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -23,6 +23,7 @@
 | [`node_registration_token`](#node_registration_token) | 节点注册令牌（24 小时、单次） | — |
 | [`node_directory`](#node_directory) | 节点目录（握手前按 node_id 解析租户；不启用行级安全） | — |
 | [`node_upload`](#node_upload) | 上报序号账本（按序号幂等） | — |
+| [`credential`](#credential) | 凭据元数据（控制台只存别名与必要元数据，T2-01） | — |
 | [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
@@ -183,6 +184,24 @@
 | seq | `bigint` | not null | 上报序号 |
 | kind | `varchar(32)` | not null | 消息类型（`NodeMessage.BodyCase` 名） |
 | received_at | `timestamptz` | not null default now() | — |
+
+### credential
+
+凭据元数据（T2-01）：控制台只保存别名与必要元数据，凭据明文只在采集节点 vault 加密保存。
+启用并强制行级安全；按项目 + 别名唯一，更新时保留 `created_at`、刷新 `updated_at`。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | 与 alias 组成主键 |
+| alias | `varchar(64)` | not null | 凭据别名（项目内唯一） |
+| credential_type | `varchar(32)` | not null | `ssh_password` / `ssh_key` / `winrm_password` |
+| node_id | `uuid` | not null references node(id) | 保存凭据的采集节点 |
+| auto_delete | `boolean` | not null default false | 任务完成后自动删除 |
+| created_at | `timestamptz` | not null default now() | — |
+| updated_at | `timestamptz` | not null default now() | — |
+
+索引：`credential_node_idx (tenant_id, node_id)`。
 
 ### application
 

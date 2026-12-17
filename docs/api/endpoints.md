@@ -80,7 +80,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 导出返回 `text/csv`（UTF-8 带 BOM）附件 `audit-logs.csv`，表头为「时间,操作人,动作,对象,详情」；导出动作本身写入一条 `EXPORT` 审计。归档项目仍可查询与导出。
 
-已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`；凭据使用、采集命令、人工调整、定版、模型调用在对应任务落地时接入（`CREDENTIAL_USE`、`COLLECT_COMMAND`、`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
+已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`、凭据使用 `CREDENTIAL_USE`（T2-01）；采集命令、人工调整、定版、模型调用在对应任务落地时接入（`COLLECT_COMMAND`、`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
 
 ## 采集任务
 
@@ -97,13 +97,20 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 ## 凭据
 
-计划任务：T2-01
+计划任务：无（凭据流转已完成）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| GET | `/projects/{projectId}/credentials` | 凭据别名列表 | VIEW | 计划 |
-| POST | `/projects/{projectId}/credentials` | 录入凭据（经节点保存，控制台只存别名） | TASK | 计划 |
-| DELETE | `/projects/{projectId}/credentials/{alias}` | 删除 | TASK | 计划 |
+| GET | `/projects/{projectId}/credentials` | 凭据别名与元数据列表 | VIEW | 已实现（T2-01） |
+| POST | `/projects/{projectId}/credentials` | 录入/更新凭据（经选中在线采集节点 vault 保存，控制台只存别名与元数据） | TASK | 已实现（T2-01） |
+| DELETE | `/projects/{projectId}/credentials/{alias}` | 删除（先删除节点 vault 中的凭据） | TASK | 已实现（T2-01） |
+
+录入请求体 `{ "alias", "nodeId", "type": "ssh_password" | "ssh_key" | "winrm_password", "username", "secret", "passphrase"?, "autoDelete": true|false }`：`secret` 为密码或私钥（私钥口令为可选 `passphrase`），只在请求内存中经节点 mTLS 长连接下发到选中的在线采集节点（`mode=collect`），由节点 vault 以 AES-256-GCM 加密保存（主密钥 0600），节点确认后控制台才写入元数据。控制台不保存 `username`、`secret`、`passphrase`，不写日志，响应不回显明文；列表项为 `{ alias, type, nodeId, autoDelete, createdAt, updatedAt }`。
+
+- 同一别名更新同一节点时覆盖节点 vault 中的凭据并保留 `createdAt`；已绑定到其他节点时返回 `40901`，需先删除旧凭据，避免旧节点残留加密副本。
+- 节点离线返回 `50301`，节点未确认/确认失败/超时返回 `50303`，均不写入元数据、不写审计；删除时节点未确认则保留元数据以便重试。
+- `autoDelete=true` 表示采集任务完成后自动删除：由 T2-07 在任务结束时调用 `CredentialService.releaseAfterTask`，从节点 vault 与控制台元数据一并删除并写审计。
+- 归档项目上的 POST / DELETE 返回 `40302`，GET 仍可查看；审计动作 `CREDENTIAL_USE` 的 `detail` 记录 `action`（`store`/`delete`/`auto_delete`）、`alias`、`type`、`nodeId`、`autoDelete`，不记录任何敏感值。
 
 ## 主机与清单
 

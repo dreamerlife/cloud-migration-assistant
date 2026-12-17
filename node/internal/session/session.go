@@ -491,6 +491,21 @@ func (s *Session) Send(seq uint64, body *nodev1.NodeMessage) error {
 	return s.send(&nodev1.NodeMessage{Seq: seq, Body: body.GetBody()})
 }
 
+// SendControl 发送不占用上报序号的控制响应（seq = 0，T2-01 的 CredentialResponse）。
+// 控制响应不入本地队列、不消耗业务上报序号，控制台也不会回复 Ack。
+func (s *Session) SendControl(body *nodev1.NodeMessage) error {
+	if body == nil {
+		return errors.New("message is required")
+	}
+	if body.GetHello() != nil || body.GetHeartbeat() != nil || body.GetCertRenewRequest() != nil {
+		return errors.New("hello, heartbeat and certificate renewal are managed by session")
+	}
+	if body.GetCredentialResponse() == nil {
+		return errors.New("unsupported control message")
+	}
+	return s.send(&nodev1.NodeMessage{Body: body.GetBody()})
+}
+
 // NextSeq 分配下一个上报序号，供本地队列在入队时取号（T1-10）。
 func (s *Session) NextSeq() uint64 { return s.seq.Next() }
 
