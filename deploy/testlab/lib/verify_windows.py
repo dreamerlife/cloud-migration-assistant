@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """验证用户提供的真实 Windows 测试主机（T2-12）。
 
-主机清单为 TSV，列：名称、IP、版本、WinRM 端口、SSH 端口、SSH 用户、SSH 私钥；
-无某项时填 "-"。凭据不写入仓库，清单放在 state/windows-hosts.tsv（已 gitignore）。
+主机清单为 TSV，列：名称、IP、版本、WinRM 端口、SSH 端口、SSH 用户、SSH 私钥、
+WinRM 用户、WinRM 密码；无某项时填 "-"。凭据只放在 state/windows-hosts.tsv（已 gitignore），
+不写入仓库、日志或验证结果。
 """
 import argparse
 import json
@@ -20,12 +21,13 @@ def load_hosts(path):
             continue
         parts = line.split("\t")
         if len(parts) < 4:
-            raise ValueError("Windows 主机清单列数不足（需要 7 列，缺失项用 -）: " + raw)
-        parts += ["-"] * (7 - len(parts))
+            raise ValueError("Windows 主机清单列数不足（需要 9 列，缺失项用 -）: " + raw)
+        parts += ["-"] * (9 - len(parts))
         hosts.append({
             "name": parts[0], "ip": parts[1], "version": parts[2],
             "winrm_port": parts[3], "ssh_port": parts[4],
             "ssh_user": parts[5], "ssh_key": parts[6],
+            "winrm_user": parts[7], "winrm_password": parts[8],
         })
     return hosts
 

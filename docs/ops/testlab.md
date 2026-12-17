@@ -74,7 +74,7 @@ Makefile 等价目标：`make testlab-up`、`make testlab-down`、`make testlab-
 
 ## 5. Windows 主机池（用户提供）
 
-1. 复制 `deploy/testlab/windows/hosts.example.tsv` 为 `deploy/testlab/state/windows-hosts.tsv`（已 gitignore，不入库），填写 4 台真实主机：名称、IP、版本、WinRM 端口（5985/5986）、SSH 端口/用户/私钥（无则填 `-`）。**不要把密码写入仓库**。
+1. 复制 `deploy/testlab/windows/hosts.example.tsv` 为 `deploy/testlab/state/windows-hosts.tsv`（已 gitignore，不入库），填写 4 台真实主机：名称、IP、版本、WinRM 端口（5985/5986）、SSH 端口/用户/私钥、WinRM 用户/密码（无则填 `-`）。**凭据只保存在 `state/windows-hosts.tsv`，不写入仓库、日志或验证结果**。
 2. 执行 `bash deploy/testlab/windows/verify-windows.sh` 或 `bash deploy/testlab/verify.sh`：检查 WinRM 端口 TCP 可达；配置了 SSH 私钥时额外校验 SSH 登录。`verify.sh` 在未配置清单时标记 Windows 为 skipped，不判失败；配置后纳入总体结果。
 3. 开工 T2-05（Windows 采集器）前需要用户提供：4 台主机的版本对应关系、IP/主机名、登录方式（WinRM 是否已开启、端口与凭据，凭据单独提供且不写仓库/日志），或提供 SSH 用于执行开启 WinRM 的脚本。
 
