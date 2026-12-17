@@ -107,6 +107,7 @@ Windows WinRM 采集器（T2-05）：使用节点 vault 中的 `winrm_password` 
 - 握手、心跳与证书续签不入队列；被拒绝的消息不消耗序号。
 - 队列参数固定，无需配置；磁盘占用随断连时长与上报量增长，**当前没有条数或字节上限**，长时间断网需关注 `data_dir` 所在分区容量。
 - 排查可用 `sqlite3 /var/lib/cma/upload.db 'select count(*), min(seq), max(seq) from upload_queue'`。
+- 任务检查点（T2-06）：同一 `upload.db` 中的 `task_checkpoint` 表保存未完成任务已成功主机列表（`task_id`、`completed` 主机、`updated_at`），用于任务中断后从中断处续跑并跳过已成功主机；任务取消时保留，任务完成/失败后删除；排查可用 `sqlite3 /var/lib/cma/upload.db 'select task_id, updated_at from task_checkpoint'`。
 
 ### 凭据保险箱（T2-01）
 

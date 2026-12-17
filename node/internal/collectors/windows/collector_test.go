@@ -296,6 +296,18 @@ func TestWinRMSessionFallbackAndErrorClassification(t *testing.T) {
 	}
 }
 
+func TestWinRMClassificationPermissionDenied(t *testing.T) {
+	runner := &fakePSRunner{fn: func(context.Context, string) (string, string, int, error) {
+		return "", "", 1, os.ErrPermission
+	}}
+	session := &winrmSession{runners: []psRunner{runner}, active: -1}
+	_, err := session.Exec(context.Background(), "Get-Process", false)
+	var reasoned executor.ReasonedError
+	if !errors.As(err, &reasoned) || reasoned.FailureReason() != executor.ReasonPermissionDenied {
+		t.Fatalf("expected permission_denied, got %v", err)
+	}
+}
+
 func TestParseHelpers(t *testing.T) {
 	servers := parseWindowsNTP("time.windows.com,0x9 10.0.0.2,0x9")
 	if len(servers) != 2 || servers[0] != "time.windows.com" || servers[1] != "10.0.0.2" {

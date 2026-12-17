@@ -80,7 +80,7 @@ func runSession(args []string) {
 		Credentials: windowsCredentialProvider{service: credentialService},
 		Logf:        log.Printf,
 	}))
-	taskExecutor := executor.New(collectorRouter, queue, executor.Options{Logf: log.Printf})
+	taskExecutor := executor.New(collectorRouter, queue, executor.Options{Checkpoints: queue, Logf: log.Printf})
 	taskManager := executor.NewManager(taskExecutor)
 
 	ctx, cancel := context.WithCancel(context.Background())

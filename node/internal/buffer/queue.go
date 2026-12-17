@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS queue_meta (
     key   TEXT    PRIMARY KEY,
     value INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS task_checkpoint (
+    task_id    TEXT    PRIMARY KEY,
+    payload    BLOB    NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 `
 
 // Options 队列参数；零值使用默认值。

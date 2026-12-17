@@ -82,6 +82,7 @@ type Options struct {
 	MaxConcurrency int
 	HostTimeout    time.Duration
 	Classifier     ErrorClassifier
+	Checkpoints    CheckpointStore
 	Now            func() time.Time
 	Logf           func(format string, args ...any)
 }
@@ -135,10 +136,11 @@ type Summary struct {
 }
 
 type outcome struct {
-	target  string
-	result  CollectResult
-	audits  []*nodev1.AuditEntry
-	failure *Failure
+	target    string
+	result    CollectResult
+	audits    []*nodev1.AuditEntry
+	failure   *Failure
+	cancelled bool
 }
 
 type auditCollector struct {
@@ -210,7 +212,8 @@ func (e *Executor) effectiveConcurrency(requested int32) int {
 	return value
 }
 
-// Run 执行一次采集任务；ctx 取消时停止未完成主机并上报 cancelled。
+// Run 执行一次采集任务；支持检查点续跑（跳过已成功主机）、只重试失败主机与取消释放资源。
+// 取消时保留检查点，任务完成/失败时删除检查点；ctx 取消不计入 HostFailure（任务状态为 cancelled）。
 func (e *Executor) Run(ctx context.Context, task Task) Summary {
 	total := len(task.Targets)
 	summary := Summary{TaskID: task.TaskID, Total: total}
@@ -219,20 +222,55 @@ func (e *Executor) Run(ctx context.Context, task Task) Summary {
 		e.emitTaskEvent(task.TaskID, StatusFailed, 0, nil)
 		return summary
 	}
-	e.emitTaskEvent(task.TaskID, StatusRunning, 0, nil)
+
+	completedSet := map[string]bool{}
+	var priorCompleted []string
+	if e.opts.Checkpoints != nil && task.TaskID != "" {
+		checkpoint, found, err := e.opts.Checkpoints.LoadCheckpoint(task.TaskID)
+		if err != nil {
+			e.opts.Logf("executor: load checkpoint %s: %v", task.TaskID, err)
+		} else if found {
+			for _, target := range checkpoint.Completed {
+				if !completedSet[target] {
+					completedSet[target] = true
+					priorCompleted = append(priorCompleted, target)
+				}
+			}
+		}
+	}
+	tracker := newCheckpointTracker(e.opts.Checkpoints, task.TaskID, priorCompleted, e.opts.Now, e.opts.Logf)
+
+	pending := make([]string, 0, total)
+	skipped := 0
+	for _, target := range task.Targets {
+		if completedSet[target] {
+			skipped++
+			continue
+		}
+		pending = append(pending, target)
+	}
+	e.emitTaskEvent(task.TaskID, StatusRunning, percentOf(skipped, total), nil)
 	if total == 0 {
 		summary.Status = StatusCompleted
+		tracker.delete()
+		e.emitTaskEvent(task.TaskID, StatusCompleted, 100, nil)
+		return summary
+	}
+	if len(pending) == 0 {
+		summary.Completed = total
+		summary.Status = StatusCompleted
+		tracker.delete()
 		e.emitTaskEvent(task.TaskID, StatusCompleted, 100, nil)
 		return summary
 	}
 
 	concurrency := e.effectiveConcurrency(task.Concurrency)
-	results := make([]outcome, total)
+	results := make([]outcome, len(pending))
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
-	var completed int32
+	done := int32(skipped)
 
-	for i, target := range task.Targets {
+	for i, target := range pending {
 		wg.Add(1)
 		go func(idx int, target string) {
 			defer wg.Done()
@@ -240,28 +278,35 @@ func (e *Executor) Run(ctx context.Context, task Task) Summary {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
 			case <-ctx.Done():
-				results[idx] = outcome{target: target, failure: &Failure{
-					Target: target, Reason: string(ReasonCancelled), Detail: "task cancelled",
-				}}
+				results[idx] = outcome{target: target, cancelled: true}
 				return
 			}
 			if ctx.Err() != nil {
-				results[idx] = outcome{target: target, failure: &Failure{
-					Target: target, Reason: string(ReasonCancelled), Detail: "task cancelled",
-				}}
+				results[idx] = outcome{target: target, cancelled: true}
 				return
 			}
 			out := e.runHost(ctx, task, target)
+			if ctx.Err() != nil && out.failure != nil && out.failure.Reason == string(ReasonCancelled) {
+				out.cancelled = true
+				out.failure = nil
+			}
 			e.emitHostResults(task.TaskID, out)
+			if out.failure == nil && !out.cancelled {
+				tracker.markCompleted(target)
+			}
 			results[idx] = out
-			done := atomic.AddInt32(&completed, 1)
-			e.emitTaskEvent(task.TaskID, StatusRunning, int(done)*100/total, nil)
+			processed := atomic.AddInt32(&done, 1)
+			e.emitTaskEvent(task.TaskID, StatusRunning, percentOf(int(processed), total), nil)
 		}(i, target)
 	}
 	wg.Wait()
 
-	var failures []Failure
+	failures := make([]Failure, 0)
+	summary.Completed = skipped
 	for _, out := range results {
+		if out.cancelled {
+			continue
+		}
 		if out.failure != nil {
 			failures = append(failures, *out.failure)
 			continue
@@ -275,19 +320,35 @@ func (e *Executor) Run(ctx context.Context, task Task) Summary {
 		summary.Connections += len(out.result.Connections)
 		summary.Audits += len(out.audits)
 	}
+	processed := int(atomic.LoadInt32(&done))
 	switch {
 	case ctx.Err() != nil:
 		summary.Status = StatusCancelled
-		percent := int(completed) * 100 / total
-		e.emitTaskEvent(task.TaskID, StatusCancelled, percent, failures)
+		e.emitTaskEvent(task.TaskID, StatusCancelled, percentOf(processed, total), failures)
 	case summary.Failed > 0 && summary.Completed == 0:
 		summary.Status = StatusFailed
+		tracker.delete()
 		e.emitTaskEvent(task.TaskID, StatusFailed, 100, failures)
 	default:
 		summary.Status = StatusCompleted
+		tracker.delete()
 		e.emitTaskEvent(task.TaskID, StatusCompleted, 100, failures)
 	}
 	return summary
+}
+
+func percentOf(done, total int) int {
+	if total <= 0 {
+		return 0
+	}
+	percent := done * 100 / total
+	if percent > 100 {
+		return 100
+	}
+	if percent < 0 {
+		return 0
+	}
+	return percent
 }
 
 func (e *Executor) runHost(ctx context.Context, task Task, target string) outcome {

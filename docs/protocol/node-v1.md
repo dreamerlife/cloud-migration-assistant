@@ -195,7 +195,8 @@
   - `HostBatch` / `ConnectionBatch`：每台主机完成后上报该主机的采集结果与连接记录。
   - `AuditBatch`：每台主机完成后上报该主机执行的命令审计。
 - 每条命令执行前按 OS 精确比对白名单（禁止前缀、任意 shell、写操作与 `;|&$` 等元字符；sudo 仅 PRD 3.2.3 四条，见 `docs/delivery/whitelist.md`）。每条命令（含被拒绝的命令）生成 `AuditEntry{ host, command, operator, ts, result }`，`result` 取 `ok` / `denied` / `error` / `timeout`；控制台写入 `audit_log` 动作 `COLLECT_COMMAND`，操作人取 `CollectTask.operator`（无法解析时退回节点标识），时间为命令执行时间。
-- `HostFailure.reason` 初始原因码：`credential_invalid` / `network_unreachable` / `connect_timeout` / `permission_denied` / `winrm_disabled` / `os_unsupported` / `whitelist_denied` / `cancelled` / `unknown`（T2-06 定稿完整分类并保证六类失败全部归类）。
+- `HostFailure.reason` 定稿六类（PRD D-08，T2-06）：`credential_invalid` / `network_unreachable` / `connect_timeout` / `permission_denied` / `winrm_disabled` / `os_unsupported`；仅无法识别的内部错误回落 `unknown`（不驱动业务分支）；任务取消不写入 `failures`（由 `TaskEvent.status = cancelled` 表达）。采集器在传输边界把库错误映射为结构化原因码，executor 与重试/续跑逻辑只读取原因码与错误类型，不解析错误字符串。
+- 失败处理与续跑（T2-06）：节点把任务检查点持久化到 `data_dir/upload.db` 的 `task_checkpoint` 表（`task_id`、已成功完成并已入队上报的主机列表、更新时间）；同一 `task_id` 中断后重新下发时跳过已完成主机、继续未完成主机（不重复成功主机）；任务取消保留检查点，任务完成/失败后删除检查点；只重试失败主机由控制台按失败主机列表创建新任务（节点提供 `FailedTargets`/`RetryTask` 确定性范围），成功主机不重复采集；单主机 30 秒超时、并发 50/上限 200 与取消语义保持不变。
 
 ### TaskEvent
 

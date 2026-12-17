@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -88,8 +90,7 @@ func New(opts Options) *Collector {
 	default:
 		// 安全默认：未配置 known_hosts 且未显式跳过时拒绝未知主机密钥（跳板机与目标主机均适用）。
 		c.hostKey = func(hostname string, _ net.Addr, _ ssh.PublicKey) error {
-			return fmt.Errorf("linux: unknown host key for %s (configure ssh_known_hosts or ssh_insecure_ignore_host_key)",
-				hostname)
+			return &hostKeyError{hostname: hostname}
 		}
 	}
 	return c
@@ -279,24 +280,52 @@ func authMethods(cred Credential) ([]ssh.AuthMethod, error) {
 	}
 }
 
+type hostKeyError struct {
+	hostname string
+}
+
+func (e *hostKeyError) Error() string {
+	return fmt.Sprintf("linux: unknown host key for %s (configure ssh_known_hosts or ssh_insecure_ignore_host_key)",
+		e.hostname)
+}
+
 func classifyDialError(ctx context.Context, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return &collectorError{reason: executor.ReasonConnectTimeout, err: err}
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return &collectorError{reason: executor.ReasonCancelled, err: err}
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return &collectorError{reason: executor.ReasonConnectTimeout, err: err}
 	}
-	msg := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(msg, "host key"):
+	var keyErr *knownhosts.KeyError
+	if errors.As(err, &keyErr) {
 		return &collectorError{reason: executor.ReasonPermissionDenied, err: err}
-	case strings.Contains(msg, "unable to authenticate"), strings.Contains(msg, "no supported methods remain"),
-		strings.Contains(msg, "handshake failed"):
-		return &collectorError{reason: executor.ReasonCredentialInvalid, err: err}
-	default:
+	}
+	var unknownKey *hostKeyError
+	if errors.As(err, &unknownKey) {
+		return &collectorError{reason: executor.ReasonPermissionDenied, err: err}
+	}
+	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
+		return &collectorError{reason: executor.ReasonPermissionDenied, err: err}
+	}
+	if errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
 		return &collectorError{reason: executor.ReasonNetworkUnreachable, err: err}
 	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return &collectorError{reason: executor.ReasonNetworkUnreachable, err: err}
+	}
+	// x/crypto/ssh 未导出认证失败类型，仅在此传输边界映射一次为结构化原因码。
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "unable to authenticate") || strings.Contains(msg, "no supported methods remain") ||
+		strings.Contains(msg, "handshake failed") {
+		return &collectorError{reason: executor.ReasonCredentialInvalid, err: err}
+	}
+	return &collectorError{reason: executor.ReasonNetworkUnreachable, err: err}
 }
 
 func withStage(stage string, err error) error {

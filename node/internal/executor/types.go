@@ -2,10 +2,7 @@ package executor
 
 import (
 	"context"
-	"errors"
 	"time"
-
-	"cma/node/internal/whitelist"
 )
 
 // JumpHost 跳板机配置（T2-04 实现连接）。
@@ -99,12 +96,11 @@ const (
 	ReasonPermissionDenied   FailureReason = "permission_denied"
 	ReasonWinRMDisabled      FailureReason = "winrm_disabled"
 	ReasonOSUnsupported      FailureReason = "os_unsupported"
-	ReasonWhitelistDenied    FailureReason = "whitelist_denied"
 	ReasonCancelled          FailureReason = "cancelled"
 	ReasonUnknown            FailureReason = "unknown"
 )
 
-// ErrorClassifier 错误分类接口（T2-06 实现完整六类分类）。
+// ErrorClassifier 错误分类接口（T2-06 结构化六类分类，默认实现见 DefaultClassifier）。
 type ErrorClassifier interface {
 	Classify(err error) FailureReason
 }
@@ -112,29 +108,4 @@ type ErrorClassifier interface {
 // ReasonedError 由采集器/传输层返回、自带原因码的错误（executor 优先采用）。
 type ReasonedError interface {
 	FailureReason() FailureReason
-}
-
-// DefaultClassifier 基础分类：优先采用 ReasonedError，其次识别白名单拒绝、超时与取消。
-type DefaultClassifier struct{}
-
-func (DefaultClassifier) Classify(err error) FailureReason {
-	if err == nil {
-		return ""
-	}
-	var reasoned ReasonedError
-	if errors.As(err, &reasoned) {
-		return reasoned.FailureReason()
-	}
-	switch {
-	case errors.Is(err, whitelist.ErrDenied):
-		return ReasonWhitelistDenied
-	case errors.Is(err, ErrUnsupportedMethod):
-		return ReasonOSUnsupported
-	case errors.Is(err, context.DeadlineExceeded):
-		return ReasonConnectTimeout
-	case errors.Is(err, context.Canceled):
-		return ReasonCancelled
-	default:
-		return ReasonUnknown
-	}
 }

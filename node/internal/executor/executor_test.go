@@ -203,8 +203,8 @@ func TestWhitelistDeniedIsRecordedAndNeverExecuted(t *testing.T) {
 	if summary.Status != StatusFailed || summary.Failed != 1 {
 		t.Fatalf("unexpected summary: %+v", summary)
 	}
-	if len(summary.Failures) != 1 || summary.Failures[0].Reason != string(ReasonWhitelistDenied) {
-		t.Fatalf("expected whitelist_denied failure, got %+v", summary.Failures)
+	if len(summary.Failures) != 1 || summary.Failures[0].Reason != string(ReasonPermissionDenied) {
+		t.Fatalf("expected permission_denied failure, got %+v", summary.Failures)
 	}
 	if executed.Load() != 0 {
 		t.Fatal("denied command must never reach the transport")

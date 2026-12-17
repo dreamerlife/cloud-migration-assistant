@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/masterzen/winrm"
@@ -221,6 +223,33 @@ func classifyWinRMError(ctx context.Context, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return &collectorError{reason: executor.ReasonCancelled, err: err}
 	}
+	var reasoned executor.ReasonedError
+	if errors.As(err, &reasoned) {
+		return err
+	}
+	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
+		return &collectorError{reason: executor.ReasonPermissionDenied, err: err}
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		// Windows 目标 5985/5986 拒绝连接归类为「WinRM 未开启」（PRD D-06/D-08）
+		return &collectorError{reason: executor.ReasonWinRMDisabled, err: err}
+	}
+	if errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ECONNRESET) {
+		return &collectorError{reason: executor.ReasonNetworkUnreachable, err: err}
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return &collectorError{reason: executor.ReasonNetworkUnreachable, err: err}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		if netErr.Timeout() {
+			return &collectorError{reason: executor.ReasonConnectTimeout, err: err}
+		}
+		return &collectorError{reason: executor.ReasonNetworkUnreachable, err: err}
+	}
+	// masterzen/winrm 对 HTTP 状态码只返回字符串错误；仅在此传输边界映射一次为结构化原因码。
 	msg := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(msg, "connection refused"), strings.Contains(msg, "actively refused"),
@@ -233,9 +262,6 @@ func classifyWinRMError(ctx context.Context, err error) error {
 		strings.Contains(msg, "access is denied"), strings.Contains(msg, "invalid credentials"),
 		strings.Contains(msg, "logon failure"):
 		return &collectorError{reason: executor.ReasonCredentialInvalid, err: err}
-	case strings.Contains(msg, "no route to host"), strings.Contains(msg, "network is unreachable"),
-		strings.Contains(msg, "dial tcp"):
-		return &collectorError{reason: executor.ReasonNetworkUnreachable, err: err}
 	default:
 		return &collectorError{reason: executor.ReasonNetworkUnreachable, err: err}
 	}

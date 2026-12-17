@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -266,6 +268,52 @@ func TestClassifyDialError(t *testing.T) {
 		}
 	} else {
 		t.Fatal("expected reasoned network error")
+	}
+}
+
+func TestClassifyDialErrorStructured(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		err  error
+		want executor.FailureReason
+	}{
+		{"network unreachable", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ENETUNREACH},
+			executor.ReasonNetworkUnreachable},
+		{"connection refused", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
+			executor.ReasonNetworkUnreachable},
+		{"unknown host key", &hostKeyError{hostname: "10.0.0.5"}, executor.ReasonPermissionDenied},
+		{"permission", os.ErrPermission, executor.ReasonPermissionDenied},
+		{"auth", errors.New("ssh: unable to authenticate, attempted methods"), executor.ReasonCredentialInvalid},
+		{"timeout", context.DeadlineExceeded, executor.ReasonConnectTimeout},
+	}
+	for _, tc := range cases {
+		err := classifyDialError(ctx, tc.err)
+		var reasoned executor.ReasonedError
+		if !errors.As(err, &reasoned) || reasoned.FailureReason() != tc.want {
+			t.Fatalf("%s: got %v, want %s", tc.name, err, tc.want)
+		}
+	}
+}
+
+type commandFunc func(ctx context.Context, command string, sudo bool) (executor.CommandResult, error)
+
+func (f commandFunc) Run(ctx context.Context, command string, sudo bool) (executor.CommandResult, error) {
+	return f(ctx, command, sudo)
+}
+
+func TestCollectUnsupportedOS(t *testing.T) {
+	collector := New(Options{Now: time.Now})
+	runner := commandFunc(func(_ context.Context, command string, _ bool) (executor.CommandResult, error) {
+		if command == "uname -a" {
+			return executor.CommandResult{Stdout: []byte("MINGW64_NT-10.0 host 3.4.10 x86_64 Msys")}, nil
+		}
+		return executor.CommandResult{}, errors.New("unexpected command")
+	})
+	_, err := collector.Collect(context.Background(), executor.Request{Target: "10.0.0.5"}, nil, runner)
+	var reasoned executor.ReasonedError
+	if !errors.As(err, &reasoned) || reasoned.FailureReason() != executor.ReasonOSUnsupported {
+		t.Fatalf("expected os_unsupported, got %v", err)
 	}
 }
 
