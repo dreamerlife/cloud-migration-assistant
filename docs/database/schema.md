@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V8 |
+| 当前版本 | V9 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -244,7 +244,7 @@
 
 ### host
 
-合并后的主机记录（D-04）
+合并后的主机记录（D-04；同项目按 IP 合并，IP 为空按主机名匹配，字段按来源优先级 Agent > 无代理 > 云 API > 导入清单取值）
 
 | 列 | 类型 | 约束 / 默认 | 说明 |
 |---|---|---|---|
@@ -252,31 +252,34 @@
 | tenant_id | `uuid` | not null | — |
 | project_id | `uuid` | not null references project(id) | — |
 | ip | `inet` | — | — |
-| hostname | `varchar(255)` | — | — |
+| hostname | `varchar(255)` | — | 统一小写、去末尾点 |
 | os_name | `varchar(64)` | — | — |
 | os_version | `varchar(64)` | — | — |
 | vcpu | `int` | — | — |
-| mem_gb | `int` | — | — |
+| mem_gb | `int` | — | 由 `resources.mem_bytes` 四舍五入到 GiB（至少 1） |
 | app_id | `uuid` | references application(id) | — |
-| sources | `varchar(16)[]` | not null default '{}' | — |
+| sources | `varchar(16)[]` | not null default '{}' | 来源枚举（`agent` / `ssh` / `winrm` / `cloud_api` / `import`）按优先级排序（T2-08） |
 | flags | `varchar(32)[]` | not null default '{}' | — |
 | strategy | `varchar(16)` | — | 冗余当前策略，加速列表 |
-| field_sources | `jsonb` | not null default '{}' | — |
+| field_sources | `jsonb` | not null default '{}' | 逐字段取值来源 `{field: source}`（T2-08） |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |
+| （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |
+| （约束） | `host_project_hostname_noip_uniq` | `unique (tenant_id, project_id, lower(hostname)) where ip is null and hostname is not null` | 同一项目仅一条无 IP 同名主机（V9，T2-08） |
 
 ### host_snapshot
 
-每个来源的原始采集结果
+每个来源的原始采集结果（T2-08 合并依据）
 
 | 列 | 类型 | 约束 / 默认 | 说明 |
 |---|---|---|---|
 | id | `uuid` | primary key | — |
 | tenant_id | `uuid` | not null | — |
 | host_id | `uuid` | not null references host(id) | — |
-| source | `varchar(16)` | not null | — |
+| source | `varchar(16)` | not null | 来源枚举（`agent` / `ssh` / `winrm` / `cloud_api` / `import`） |
 | collected_at | `timestamptz` | not null | — |
-| payload | `jsonb` | not null | — |
+| payload | `jsonb` | not null | 原始采集结果（字段合同见 `docs/protocol/node-v1.md`） |
+| （索引） | `host_snapshot_host_collected_idx` | `(tenant_id, host_id, collected_at desc)` | 按主机读取快照（V9，T2-08） |
 
 ### metric_1m
 

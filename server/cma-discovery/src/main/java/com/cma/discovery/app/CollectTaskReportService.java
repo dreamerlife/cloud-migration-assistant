@@ -9,6 +9,7 @@ import com.cma.discovery.domain.CollectTaskRepository;
 import com.cma.discovery.domain.ConnectionReport;
 import com.cma.discovery.domain.HostReport;
 import com.cma.discovery.domain.HostReportRepository;
+import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.IpAddresses;
 import com.cma.discovery.domain.TaskEventReport;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,7 +26,7 @@ import java.util.UUID;
 
 /**
  * 节点上报的采集结果处理（T2-07）：TaskEvent 更新任务状态/进度/失败明细，
- * HostBatch 写入主机快照（基础落库，T2-08 负责多来源合并），ConnectionBatch 合并连接记录。
+ * HostBatch 写入主机与快照并按来源优先级合并（T2-08），ConnectionBatch 合并连接记录。
  * 按 (node_id, seq) 的幂等由 cma-node-gateway 的上报账本保证；归档项目上报在此拒绝（40302）。
  */
 @Service
@@ -99,7 +100,7 @@ public class CollectTaskReportService {
         }
     }
 
-    /** 应用节点上报的主机采集结果（HostBatch） */
+    /** 应用节点上报的主机采集结果（HostBatch）：校验来源枚举与 payload 后合并落库 */
     public void applyHostBatch(UUID tenantId, UUID projectId, UUID nodeId, String taskId, List<HostReport> reports) {
         projectGuard.requireWritable(projectId);
         if (reports == null || reports.isEmpty()) {
@@ -115,13 +116,19 @@ public class CollectTaskReportService {
             if ((ip == null || ip.isEmpty()) && (hostname == null || hostname.isEmpty())) {
                 continue;
             }
+            HostSource source = HostSource.parse(report.source()).orElse(null);
+            if (source == null) {
+                log.warn("skip host report with unknown source '{}' from node {} task {}",
+                        report.source(), nodeId, taskId);
+                continue;
+            }
             String payload = report.payloadJson() == null || report.payloadJson().isBlank()
                     ? "{}" : report.payloadJson();
             if (!validJson(payload)) {
                 log.warn("skip host report with invalid payload json from node {} task {}", nodeId, taskId);
                 continue;
             }
-            hosts.saveHost(tenantId, projectId, ip, hostname, report.source(), payload,
+            hosts.saveHost(tenantId, projectId, ip, hostname, source, payload,
                     report.collectedAt() == null ? now : report.collectedAt());
         }
     }

@@ -203,7 +203,7 @@
 - 控制台创建任务时解析并去重目标（IP / CIDR / 主机名，展开去重后 ≤ 500），写入 `collect_task`（初始 `pending`），随后经项目在线采集节点的 mTLS 长连接下发 `CollectTask`；`operator` 为创建任务的用户标识（UUID），用于 `AuditBatch` 命令审计。节点离线返回 `50301` 且不保留任务记录。
 - 节点上报 `TaskEvent`：控制台按 `(node_id, seq)` 幂等更新 `status` / `percent` / `failures` 与 `started_at` / `finished_at`；终态（`completed` / `failed` / `cancelled`）时按任务凭据的 `autoDelete` 自动删除凭据（T2-01）。
 - 重试失败主机：控制台按原任务 `failures` 中不重复的 `target` 创建新任务（新 `task_id`、`retryOf` 指向原任务），复用原选项下发；成功主机不重复采集。取消：控制台下发 `TaskControl{ task_id, action: "cancel" }` 并把任务置为 `cancelled`。
-- `HostBatch` / `ConnectionBatch` 按 `(node_id, seq)` 幂等落库（`host` / `host_snapshot` / `connection` 基础落库，多来源合并与字段来源由 T2-08 完成）；已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
+- `HostBatch` / `ConnectionBatch` 按 `(node_id, seq)` 幂等落库并做多来源合并（T2-08，D-04）：同一项目内按 IP 合并，IP 为空（或非 IP 字面量）按主机名匹配；字段按来源优先级 `agent` > `ssh` / `winrm`（无代理）> `cloud_api` > `import` 取值，逐字段来源记录在 `host.field_sources`，贡献过的来源记录在 `host.sources`（按优先级排序）；每个来源的原始结果追加到 `host_snapshot`。`HostRecord.source` 必须是上述五种枚举之一，未知来源、非法 payload 或既无 IP 又无主机名的记录被忽略并记录日志；`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
 - 节点侧任务结果经本地队列入队（`seq > 0`）；在线期间入队即唤醒续传协程发送，断连期间缓存并在下次握手成功后按序号续传（收到 `Ack` 删除），控制台按 `(node_id, seq)` 幂等处理。
 
 ### TaskEvent
@@ -239,6 +239,13 @@
 | source | `string` | 3 | `ssh` / `winrm` / `agent` / `cloud_api` / `import` |
 | payload_json | `bytes` | 4 | 结构化采集结果（见下） |
 | collected_at | `int64` | 5 | — |
+
+**主机来源枚举与合并规则（T2-08，D-04 / 架构 6.4）**：
+
+- 来源统一枚举与字段取值优先级（数值越小优先级越高）：`agent`（1）> `ssh` / `winrm`（2，无代理）> `cloud_api`（3）> `import`（4）。
+- 匹配合并：同一项目内按 IP 合并；IP 为空（或非 IP 字面量）按主机名匹配（主机名大小写不敏感，统一小写并去掉末尾点）。先以无 IP 主机名入库的记录（如导入清单）在后续带 IP 的同名记录到达时补齐 IP，合并为同一条主机记录；不同项目或不同租户互不影响。
+- 字段映射：`hostname` ← `system.hostname`（缺失时取 `HostRecord.hostname`）、`os_name` ← `system.os_name`、`os_version` ← `system.os_version`、`vcpu` ← `resources.vcpu`、`mem_gb` ← `resources.mem_bytes` 按 GiB 四舍五入（至少 1）；`ip` 取记录 IP。未采集字段不覆盖已有值。
+- 冲突与重复：高优先级来源覆盖低优先级来源并更新 `host.field_sources[field]`；低优先级来源不覆盖已有高优先级字段，但仍记入 `host.sources` 并保存原始快照；同来源再次采集刷新字段值；字段为空时由任意来源补齐；同一优先级的不同来源保持已有取值。`host_snapshot` 保留每个来源每次上报的原始 `payload`（`source` / `collected_at` / `payload`）。
 
 **Linux SSH 采集 payload_json 字段合同（T2-03）**：顶层固定包含 `schema_version`、`collected_at`（RFC3339）、`source`（`ssh`）、`system`（hostname、os_name、os_version、os_id、os_version_id、kernel、arch、cpu_model、timezone、ntp_servers、ntp_synced）、`resources`（vcpu、mem_bytes、disks、partitions）、`network`（interfaces、routes、dns_servers、listening_ports、connections）、`software`（packages、processes、services、autostart、scheduled_tasks）、`storage`（mounts，仅 NFS/SMB/CIFS）、`web`（nginx/apache 配置可用性、server_names、listen、certificates）、`certificates`（source、path、domains、subject、not_after）、`gaps`（item、reason：命令不可用/权限不足等缺失标记）；字段供 T2-08 合并与 T2-09 中间件/数据库识别复用。快照测试覆盖 CentOS 7、RHEL 8、Ubuntu 22.04、openEuler 22.03（`node/internal/collectors/linux/testdata/`）。
 

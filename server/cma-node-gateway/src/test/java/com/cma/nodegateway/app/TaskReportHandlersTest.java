@@ -21,6 +21,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -88,6 +89,31 @@ class TaskReportHandlersTest {
         assertEquals("ssh", host.source());
         assertEquals("{\"schema_version\":1}", host.payloadJson());
         assertEquals(NOW, host.collectedAt());
+    }
+
+    @Test
+    void hostBatchHandlerMapsMultipleRecordsAndKeepsMissingCollectedAtNull() {
+        HostBatchHandler handler = new HostBatchHandler(sink);
+        NodeMessage message = NodeMessage.newBuilder()
+                .setHostBatch(HostBatch.newBuilder().setTaskId("task-2")
+                        .addHosts(HostRecord.newBuilder().setIp("10.0.0.5").setHostname("db-01").setSource("ssh")
+                                .setPayloadJson(ByteString.copyFromUtf8("{\"schema_version\":1}"))
+                                .setCollectedAt(NOW.getEpochSecond()))
+                        .addHosts(HostRecord.newBuilder().setIp("10.0.0.6").setSource("winrm")
+                                .setPayloadJson(ByteString.copyFromUtf8("{}"))))
+                .build();
+
+        handler.handle(NODE_RECORD, message);
+
+        ArgumentCaptor<List<NodeTaskReportSink.HostReport>> captor = listCaptor();
+        verify(sink).hostBatch(eq(NODE_RECORD), eq("task-2"), captor.capture());
+        List<NodeTaskReportSink.HostReport> hosts = captor.getValue();
+        assertEquals(2, hosts.size());
+        assertEquals("10.0.0.5", hosts.get(0).ip());
+        assertEquals(NOW, hosts.get(0).collectedAt());
+        assertEquals("10.0.0.6", hosts.get(1).ip());
+        assertEquals("winrm", hosts.get(1).source());
+        assertNull(hosts.get(1).collectedAt());
     }
 
     @Test

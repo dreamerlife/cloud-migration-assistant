@@ -10,6 +10,7 @@ import com.cma.discovery.domain.CollectTaskRepository;
 import com.cma.discovery.domain.ConnectionReport;
 import com.cma.discovery.domain.HostReport;
 import com.cma.discovery.domain.HostReportRepository;
+import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.TaskEventReport;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -143,24 +144,26 @@ class CollectTaskReportServiceTest {
     }
 
     @Test
-    void hostBatchSavesValidReportsAndSkipsInvalidPayload() {
+    void hostBatchSavesValidReportsAndSkipsInvalidPayloadOrUnknownSource() {
         Instant at = NOW.minusSeconds(5);
         service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(), List.of(
                 new HostReport("10.0.0.5", "db-01", "ssh", "{\"schema_version\":1}", at),
                 new HostReport("10.0.0.6", "db-02", "ssh", "not-json", at),
+                new HostReport("10.0.0.7", "db-03", "bogus", "{\"schema_version\":1}", at),
                 new HostReport(" ", " ", "ssh", "{}", at)));
 
-        verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.5", "db-01", "ssh", "{\"schema_version\":1}", at);
+        verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.5", "db-01", HostSource.SSH, "{\"schema_version\":1}", at);
         verify(hosts, never()).saveHost(eq(TENANT), eq(PROJECT), eq("10.0.0.6"), any(), any(), any(), any());
+        verify(hosts, never()).saveHost(eq(TENANT), eq(PROJECT), eq("10.0.0.7"), any(), any(), any(), any());
         verify(hosts, never()).saveHost(eq(TENANT), eq(PROJECT), eq(" "), any(), any(), any(), any());
     }
 
     @Test
     void hostBatchDefaultsBlankPayloadAndCollectedAt() {
         service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
-                List.of(new HostReport("10.0.0.5", null, "ssh", " ", null)));
+                List.of(new HostReport("10.0.0.5", null, "AGENT", " ", null)));
 
-        verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.5", null, "ssh", "{}", NOW);
+        verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.5", null, HostSource.AGENT, "{}", NOW);
     }
 
     @Test
@@ -194,5 +197,6 @@ class CollectTaskReportServiceTest {
                 .errorCode());
         verify(tasks, never()).updateRuntime(any());
         verify(hosts, never()).saveHost(any(), any(), any(), any(), any(), any(), any());
+        verify(hosts, never()).saveConnection(any(), any(), any(), any(), anyInt(), any(), any(), any(), anyLong());
     }
 }

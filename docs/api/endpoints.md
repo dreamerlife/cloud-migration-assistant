@@ -106,7 +106,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 - 重试失败主机：仅允许终态且 `failures` 非空的任务（`pending` / `running` / `stopped` 或无失败主机返回 `40901`），按 `failures` 中不重复的 `target` 创建新任务（新 `id`、`retryOf` 为原任务、沿用原任务选项），再下发到原节点；成功主机不重复采集。原凭据被自动删除时需先重新录入凭据。
 - 取消：仅允许 `pending` / `running` 任务（已结束返回 `40901`），向节点下发 `TaskControl{ task_id, action: "cancel" }` 成功后任务置为 `cancelled`；节点离线返回 `50301`。
 - 凭据自动删除：节点上报终态 `TaskEvent` 时，若任务凭据 `autoDelete=true`，调用 T2-01 的 `releaseAfterTask` 删除节点 vault 与元数据并写 `CREDENTIAL_USE`（`action=auto_delete`）。
-- 节点上报：`TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 由节点网关按 `(node_id, seq)` 幂等分发；`HostBatch` 写入 `host` 与 `host_snapshot`（基础落库，多来源合并与字段来源由 T2-08 完成），`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
+- 节点上报：`TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 由节点网关按 `(node_id, seq)` 幂等分发；`HostBatch` 写入 `host` 与 `host_snapshot` 并按 T2-08 规则做多来源合并（同项目按 IP、IP 为空按主机名；字段优先级 Agent > 无代理 > 云 API > 导入清单；`host.sources` / `host.field_sources` 记录来源；每个来源原始结果保存在 `host_snapshot`），`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
 - 进度推送为 `text/event-stream`：订阅时立即下发一次最近 200 个任务的 JSON 数组快照，之后每 2 秒比对、有变化才推送；无变化每 15 秒发 `: ping` 注释帧；单条连接最长 5 分钟，单个项目并发订阅上限默认 20（超出 `40901`）。客户端 `Accept` 须同时包含 `application/json`。
 - 归档项目上的写接口（创建、重试、取消）返回 `40302`；读接口与 SSE 仍可访问。非项目成员或权限不足返回 `40301`，任务不存在或跨项目访问返回 `40401`，未登录返回 `40101`。
 
@@ -129,7 +129,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 ## 主机与清单
 
-计划任务：T2-08、T3-09
+计划任务：T2-11、T3-09
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|

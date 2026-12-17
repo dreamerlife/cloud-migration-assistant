@@ -70,6 +70,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -300,9 +301,14 @@ class CollectTaskIT extends IntegrationTestBase {
     }
 
     private void sendHostBatch(FakeNode node, String taskId, long seq, String ip, String hostname, String payload) {
+        sendHostBatch(node, taskId, seq, ip, hostname, "ssh", payload);
+    }
+
+    private void sendHostBatch(FakeNode node, String taskId, long seq, String ip, String hostname, String source,
+                               String payload) {
         NodeMessage message = NodeMessage.newBuilder().setSeq(seq)
                 .setHostBatch(HostBatch.newBuilder().setTaskId(taskId)
-                        .addHosts(HostRecord.newBuilder().setIp(ip).setHostname(hostname).setSource("ssh")
+                        .addHosts(HostRecord.newBuilder().setIp(ip).setHostname(hostname).setSource(source)
                                 .setPayloadJson(ByteString.copyFromUtf8(payload))
                                 .setCollectedAt(Instant.now().truncatedTo(ChronoUnit.SECONDS).getEpochSecond())))
                 .build();
@@ -627,6 +633,148 @@ class CollectTaskIT extends IntegrationTestBase {
                 engineer.token(), null).getBody().path("code").asInt());
         assertEquals(HttpStatus.OK, call(HttpMethod.GET, tasksPath(projectId) + "/" + taskId, engineer.token(),
                 null).getStatusCode());
+    }
+
+    @Test
+    void mergesHostsFromMultipleSourcesWithFieldPriorityAndSnapshots() throws Exception {
+        Account manager = account("merge");
+        String projectId = createProject(manager, "主机合并项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "merge-engineer");
+        String nodeId = registerNode(projectId, engineer, "collect");
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "prod-ssh", false);
+        String taskId = createTask(projectId, engineer,
+                taskBody("合并任务", nodeId, "ssh", List.of("10.0.0.20", "web-01"), "prod-ssh"))
+                .getBody().path("data").path("id").asText();
+
+        String sshPayload = "{\"schema_version\":1,\"source\":\"ssh\",\"system\":{\"hostname\":\"db-01\","
+                + "\"os_name\":\"centos\",\"os_version\":\"7.9\"},"
+                + "\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592}}";
+        String importPayload = "{\"schema_version\":1,\"source\":\"import\","
+                + "\"system\":{\"hostname\":\"import-host\",\"os_name\":\"import-os\",\"os_version\":\"1.0\"},"
+                + "\"resources\":{\"vcpu\":2,\"mem_bytes\":2147483648}}";
+        String agentPayload = "{\"schema_version\":1,\"source\":\"agent\",\"system\":{\"hostname\":\"db-01\"},"
+                + "\"resources\":{\"vcpu\":8,\"mem_bytes\":17179869184}}";
+
+        sendHostBatch(node, taskId, 2, "10.0.0.20", "db-01", "ssh", sshPayload);
+        sendHostBatch(node, taskId, 3, "10.0.0.20", "db-01", "import", importPayload);
+        sendHostBatch(node, taskId, 4, "10.0.0.20", "db-01", "agent", agentPayload);
+
+        UUID projectUuid = UUID.fromString(projectId);
+        Map<String, Object> merged = TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            assertEquals(1, countRows("host", "project_id = ? and ip = '10.0.0.20'::inet", projectUuid));
+            return jdbc.queryForMap("select hostname, os_name, os_version, vcpu, mem_gb,"
+                    + " array_to_string(sources, ',') as sources, field_sources::text as field_sources,"
+                    + " host(ip) as ip from host where project_id = ? and ip = '10.0.0.20'::inet", projectUuid);
+        });
+        assertEquals("10.0.0.20", merged.get("ip"));
+        assertEquals("db-01", merged.get("hostname"));
+        assertEquals("centos", merged.get("os_name"));
+        assertEquals("7.9", merged.get("os_version"));
+        assertEquals(8, ((Number) merged.get("vcpu")).intValue());
+        assertEquals(16, ((Number) merged.get("mem_gb")).intValue());
+        assertEquals("agent,ssh,import", merged.get("sources"));
+        JsonNode fieldSources = new ObjectMapper().readTree((String) merged.get("field_sources"));
+        assertEquals("agent", fieldSources.path("hostname").asText());
+        assertEquals("ssh", fieldSources.path("os_name").asText());
+        assertEquals("ssh", fieldSources.path("os_version").asText());
+        assertEquals("agent", fieldSources.path("vcpu").asText());
+        assertEquals("agent", fieldSources.path("mem_gb").asText());
+
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            assertEquals(3, countRows("host_snapshot", "tenant_id = ? and source in ('ssh','import','agent')",
+                    manager.tenantId()));
+            assertEquals(1, countRows("host_snapshot", "tenant_id = ? and source = 'ssh'"
+                    + " and payload->'system'->>'os_name' = 'centos'", manager.tenantId()));
+            assertEquals(1, countRows("host_snapshot", "tenant_id = ? and source = 'import'"
+                    + " and payload->'system'->>'os_name' = 'import-os'", manager.tenantId()));
+            assertEquals(1, countRows("host_snapshot", "tenant_id = ? and source = 'agent'"
+                    + " and payload->'resources'->>'vcpu' = '8'", manager.tenantId()));
+            return null;
+        });
+
+        // IP 为空按主机名匹配；后续带 IP 的同名记录补齐 IP 合并为同一条主机记录
+        sendHostBatch(node, taskId, 5, "", "web-01", "import",
+                "{\"schema_version\":1,\"system\":{\"os_name\":\"import-os\"}}");
+        Map<String, Object> nameOnly = TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> jdbc.queryForMap("select host(ip) as ip, hostname, os_name from host"
+                        + " where project_id = ? and hostname = 'web-01'", projectUuid));
+        assertNull(nameOnly.get("ip"));
+        assertEquals("import-os", nameOnly.get("os_name"));
+
+        sendHostBatch(node, taskId, 6, "10.0.0.30", "web-01", "ssh",
+                "{\"schema_version\":1,\"system\":{\"os_name\":\"ubuntu\"},\"resources\":{\"vcpu\":2}}");
+        Map<String, Object> adopted = TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            assertEquals(1, countRows("host", "project_id = ? and lower(hostname) = 'web-01'", projectUuid));
+            return jdbc.queryForMap("select host(ip) as ip, hostname, os_name, vcpu,"
+                    + " array_to_string(sources, ',') as sources from host where project_id = ?"
+                    + " and lower(hostname) = 'web-01'", projectUuid);
+        });
+        assertEquals("10.0.0.30", adopted.get("ip"));
+        assertEquals("ubuntu", adopted.get("os_name"));
+        assertEquals(2, ((Number) adopted.get("vcpu")).intValue());
+        assertEquals("ssh,import", adopted.get("sources"));
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            assertEquals(2, countRows("host_snapshot", "tenant_id = ? and source in ('ssh','import')"
+                    + " and host_id = (select id from host where project_id = ? and hostname = 'web-01')",
+                    manager.tenantId(), projectUuid));
+            return null;
+        });
+    }
+
+    @Test
+    void isolatesHostMergeByProjectAndRejectsArchivedProjectWrites() throws Exception {
+        Account manager = account("isolation");
+        String projectA = createProject(manager, "合并隔离项目A");
+        String projectB = createProject(manager, "合并隔离项目B");
+        Account engineerA = member(manager, projectA, "ENGINEER", "isolation-a");
+        Account engineerB = member(manager, projectB, "ENGINEER", "isolation-b");
+        String nodeA = registerNode(projectA, engineerA, "collect");
+        String nodeB = registerNode(projectB, engineerB, "collect");
+        FakeNode fakeA = new FakeNode(manager.tenantId(), UUID.fromString(projectA), nodeA);
+        FakeNode fakeB = new FakeNode(manager.tenantId(), UUID.fromString(projectB), nodeB);
+        fakeA.connect();
+        fakeB.connect();
+        saveCredential(projectA, engineerA, nodeA, "ssh-a", false);
+        saveCredential(projectB, engineerB, nodeB, "ssh-b", false);
+        String taskA = createTask(projectA, engineerA,
+                taskBody("A任务", nodeA, "ssh", List.of("10.0.0.50"), "ssh-a"))
+                .getBody().path("data").path("id").asText();
+        String taskB = createTask(projectB, engineerB,
+                taskBody("B任务", nodeB, "ssh", List.of("10.0.0.50"), "ssh-b"))
+                .getBody().path("data").path("id").asText();
+
+        sendHostBatch(fakeA, taskA, 2, "10.0.0.50", "db-a", "ssh",
+                "{\"schema_version\":1,\"system\":{\"hostname\":\"db-a\",\"os_name\":\"centos\"}}");
+        sendHostBatch(fakeB, taskB, 2, "10.0.0.50", "db-b", "ssh",
+                "{\"schema_version\":1,\"system\":{\"hostname\":\"db-b\",\"os_name\":\"ubuntu\"}}");
+
+        UUID projectAUuid = UUID.fromString(projectA);
+        UUID projectBUuid = UUID.fromString(projectB);
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            assertEquals("db-a", jdbc.queryForObject("select hostname from host where project_id = ?"
+                    + " and ip = '10.0.0.50'::inet", String.class, projectAUuid));
+            assertEquals("db-b", jdbc.queryForObject("select hostname from host where project_id = ?"
+                    + " and ip = '10.0.0.50'::inet", String.class, projectBUuid));
+            return null;
+        });
+
+        // 归档项目拒绝主机上报写入
+        assertEquals(HttpStatus.OK, call(HttpMethod.POST, "/api/v1/projects/" + projectA + "/archive",
+                manager.token(), null).getStatusCode());
+        BizException archived = assertThrows(BizException.class,
+                () -> sendHostBatch(fakeA, taskA, 3, "10.0.0.50", "db-a-changed", "agent",
+                        "{\"schema_version\":1,\"system\":{\"os_name\":\"changed\"}}"));
+        assertEquals(ErrorCode.PROJECT_ARCHIVED, archived.errorCode());
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            assertEquals(1, countRows("host", "project_id = ?", projectAUuid));
+            assertEquals(1, countRows("host_snapshot", "tenant_id = ? and host_id ="
+                    + " (select id from host where project_id = ?)", manager.tenantId(), projectAUuid));
+            assertEquals("centos", jdbc.queryForObject("select os_name from host where project_id = ?"
+                    + " and ip = '10.0.0.50'::inet", String.class, projectAUuid));
+            return null;
+        });
     }
 
     @Test

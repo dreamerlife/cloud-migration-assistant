@@ -1,5 +1,8 @@
 package com.cma.discovery.infra;
 
+import com.cma.discovery.domain.Host;
+import com.cma.discovery.domain.HostSource;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -12,17 +15,19 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** T2-07 主机/连接基础落库：IP 与主机名路径、快照追加、连接去重合并与非法输入跳过 */
+/** T2-08 主机合并落库：按 IP / 主机名查找、插入或更新、快照追加、并发冲突重试与连接去重合并 */
 @ExtendWith(MockitoExtension.class)
 class JdbcHostReportRepositoryTest {
 
@@ -30,6 +35,8 @@ class JdbcHostReportRepositoryTest {
     private static final UUID PROJECT = UUID.randomUUID();
     private static final UUID HOST = UUID.randomUUID();
     private static final Instant NOW = Instant.parse("2026-12-17T00:00:00Z");
+    private static final String FULL_PAYLOAD = "{\"system\":{\"hostname\":\"db-01\",\"os_name\":\"centos\","
+            + "\"os_version\":\"7.9\"},\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592}}";
 
     @Mock
     private JdbcTemplate jdbc;
@@ -38,48 +45,105 @@ class JdbcHostReportRepositoryTest {
 
     @BeforeEach
     void setUp() {
-        repository = new JdbcHostReportRepository(jdbc, Clock.fixed(NOW, ZoneOffset.UTC));
+        repository = new JdbcHostReportRepository(jdbc, Clock.fixed(NOW, ZoneOffset.UTC), new ObjectMapper());
+    }
+
+    private static Host existing(String ip, String hostname, List<HostSource> sources,
+                                 Map<String, String> fieldSources) {
+        return new Host(HOST, TENANT, PROJECT, ip, hostname, "centos", "7.9", 4, 8, sources, fieldSources);
     }
 
     @Test
-    void savesHostByIpUpsertAndAppendsSnapshot() {
-        when(jdbc.query(contains("on conflict (project_id, ip)"), any(RowMapper.class), any(Object[].class)))
-                .thenReturn(List.of(HOST));
-
-        repository.saveHost(TENANT, PROJECT, "10.0.0.5", "db-01", "ssh", "{\"schema_version\":1}", NOW);
-
-        verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), eq(HOST), eq("ssh"),
-                eq(java.sql.Timestamp.from(NOW)), eq("{\"schema_version\":1}"));
-    }
-
-    @Test
-    void savesHostByHostnameCreatesHostWhenMissing() {
-        when(jdbc.query(contains("hostname = ?"), any(RowMapper.class), any(Object[].class)))
+    void insertsNewHostByIpWithMergedFieldsAndSnapshot() {
+        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());
+        when(jdbc.update(contains("insert into host ("), any(Object[].class))).thenReturn(1);
 
-        repository.saveHost(TENANT, PROJECT, "web-01.example.com", "web-01", "ssh", " ", NOW);
+        repository.saveHost(TENANT, PROJECT, "10.0.0.5", "DB-01.Example.com.", HostSource.SSH, FULL_PAYLOAD, NOW);
 
-        verify(jdbc).update(contains("insert into host (id, tenant_id, project_id, hostname"),
-                any(UUID.class), eq(TENANT), eq(PROJECT), eq("web-01"), eq("ssh"));
+        verify(jdbc).update(contains("insert into host ("), any(UUID.class), eq(TENANT), eq(PROJECT),
+                eq("10.0.0.5"), eq("db-01"), eq("centos"), eq("7.9"), eq(4), eq(8), eq("{ssh}"),
+                eq("{\"hostname\":\"ssh\",\"ip\":\"ssh\",\"mem_gb\":\"ssh\",\"os_name\":\"ssh\","
+                        + "\"os_version\":\"ssh\",\"vcpu\":\"ssh\"}"));
         verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), any(UUID.class),
-                eq("ssh"), eq(java.sql.Timestamp.from(NOW)), eq("{}"));
+                eq("ssh"), eq(java.sql.Timestamp.from(NOW)), eq(FULL_PAYLOAD));
     }
 
     @Test
-    void updatesExistingHostByHostnameAndAppendsSnapshot() {
-        when(jdbc.query(contains("hostname = ?"), any(RowMapper.class), any(Object[].class)))
-                .thenReturn(List.of(HOST));
+    void updatesExistingHostByIpApplyingFieldPriority() {
+        Host current = existing("10.0.0.5", "db-01", List.of(HostSource.SSH),
+                Map.of("ip", "ssh", "hostname", "ssh", "os_name", "ssh", "os_version", "ssh", "vcpu", "ssh",
+                        "mem_gb", "ssh"));
+        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(current));
+        String agentPayload = "{\"system\":{\"hostname\":\"db-01\"},\"resources\":{\"vcpu\":8,"
+                + "\"mem_bytes\":17179869184}}";
 
-        repository.saveHost(TENANT, PROJECT, null, "web-01", "winrm", "{}", null);
+        repository.saveHost(TENANT, PROJECT, "10.0.0.5", "db-01", HostSource.AGENT, agentPayload, NOW);
 
-        verify(jdbc).update(contains("update host set sources"), eq("winrm"), eq(HOST), eq(TENANT));
+        verify(jdbc).update(contains("update host set"), eq("10.0.0.5"), eq("db-01"), eq("centos"), eq("7.9"),
+                eq(8), eq(16), eq("{agent,ssh}"),
+                eq("{\"hostname\":\"agent\",\"ip\":\"agent\",\"mem_gb\":\"agent\",\"os_name\":\"ssh\","
+                        + "\"os_version\":\"ssh\",\"vcpu\":\"agent\"}"),
+                eq(HOST), eq(TENANT));
         verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), eq(HOST),
-                eq("winrm"), eq(java.sql.Timestamp.from(NOW)), eq("{}"));
+                eq("agent"), eq(java.sql.Timestamp.from(NOW)), eq(agentPayload));
     }
 
     @Test
-    void skipsHostWithoutIpAndHostname() {
-        repository.saveHost(TENANT, PROJECT, " ", null, "ssh", "{}", NOW);
+    void insertsHostnameOnlyHostWhenNoIpMatch() {
+        when(jdbc.query(contains("project_id = ? and lower(hostname)"), any(RowMapper.class),
+                any(Object[].class))).thenReturn(List.of());
+        when(jdbc.update(contains("insert into host ("), any(Object[].class))).thenReturn(1);
+
+        repository.saveHost(TENANT, PROJECT, "WEB-01.Example.com.", "WEB-01.", HostSource.IMPORT, " ", NOW);
+
+        verify(jdbc).update(contains("insert into host ("), any(UUID.class), eq(TENANT), eq(PROJECT), eq(""),
+                eq("web-01"), isNull(), isNull(), isNull(), isNull(), eq("{import}"),
+                eq("{\"hostname\":\"import\"}"));
+        verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), any(UUID.class),
+                eq("import"), eq(java.sql.Timestamp.from(NOW)), eq("{}"));
+    }
+
+    @Test
+    void adoptsHostnameOnlyHostWhenIpArrivesLater() {
+        Host nameOnly = new Host(HOST, TENANT, PROJECT, null, "web-01", null, null, null, null,
+                List.of(HostSource.IMPORT), Map.of("hostname", "import"));
+        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of());
+        when(jdbc.query(contains("ip is null and lower(hostname)"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(nameOnly));
+
+        repository.saveHost(TENANT, PROJECT, "10.0.0.30", "web-01", HostSource.SSH,
+                "{\"system\":{\"os_name\":\"ubuntu\"}}", NOW);
+
+        verify(jdbc).update(contains("update host set"), eq("10.0.0.30"), eq("web-01"), eq("ubuntu"), isNull(),
+                isNull(), isNull(), eq("{ssh,import}"),
+                eq("{\"hostname\":\"ssh\",\"ip\":\"ssh\",\"os_name\":\"ssh\"}"), eq(HOST), eq(TENANT));
+        verify(jdbc, never()).update(contains("insert into host ("), any(Object[].class));
+    }
+
+    @Test
+    void retriesMergeWhenConcurrentInsertConflicts() {
+        Host current = existing("10.0.0.5", "db-01", List.of(HostSource.SSH),
+                Map.of("ip", "ssh", "hostname", "ssh", "os_name", "ssh", "os_version", "ssh", "vcpu", "ssh",
+                        "mem_gb", "ssh"));
+        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(), List.of(current));
+        when(jdbc.update(contains("insert into host ("), any(Object[].class))).thenReturn(0);
+
+        repository.saveHost(TENANT, PROJECT, "10.0.0.5", "db-01", HostSource.AGENT, FULL_PAYLOAD, NOW);
+
+        verify(jdbc).update(contains("update host set"), eq("10.0.0.5"), eq("db-01"), eq("centos"), eq("7.9"),
+                eq(4), eq(8), eq("{agent,ssh}"), anyString(), eq(HOST), eq(TENANT));
+        verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), eq(HOST),
+                eq("agent"), eq(java.sql.Timestamp.from(NOW)), eq(FULL_PAYLOAD));
+    }
+
+    @Test
+    void skipsHostWithoutIpAndHostnameOrWithoutSource() {
+        repository.saveHost(TENANT, PROJECT, " ", null, HostSource.SSH, "{}", NOW);
+        repository.saveHost(TENANT, PROJECT, "10.0.0.5", "db-01", null, "{}", NOW);
         verify(jdbc, never()).query(anyString(), any(RowMapper.class), any(Object[].class));
         verify(jdbc, never()).update(anyString(), any(Object[].class));
     }
