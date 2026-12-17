@@ -69,6 +69,9 @@ type Options struct {
 	AckPollInterval time.Duration
 	// Now 当前时间，零值取 time.Now；测试用固定时钟控制 created_at。
 	Now func() time.Time
+	// OnEnqueue 消息成功入队后回调（参数为分配的序号），用于唤醒已连接会话的续传协程（T2-07）。
+	// 回调在队列锁释放后执行，不得阻塞。
+	OnEnqueue func(seq uint64)
 	// Logf 记录丢弃等事件，零值不记录。
 	Logf func(format string, args ...any)
 }
@@ -182,6 +185,17 @@ func (q *Queue) Enqueue(body *nodev1.NodeMessage) (uint64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("buffer: encode message: %w", err)
 	}
+	seq, err := q.enqueue(payload)
+	if err != nil {
+		return 0, err
+	}
+	if q.opts.OnEnqueue != nil {
+		q.opts.OnEnqueue(seq)
+	}
+	return seq, nil
+}
+
+func (q *Queue) enqueue(payload []byte) (uint64, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	tx, err := q.db.Begin()

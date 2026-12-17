@@ -10,7 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sync"
+	"sync/atomic"
+
 	"syscall"
 	"time"
 
@@ -48,7 +49,19 @@ func runSession(args []string) {
 		log.Fatalf("load config: %v", err)
 	}
 
-	queue, err := buffer.Open(cfg.DataDir, buffer.Options{Logf: log.Printf})
+	// drainWake 唤醒上报队列续传协程：握手成功与业务入队（任务结果上报）都会触发，
+	// 保证在线期间新产生的 TaskEvent / HostBatch 等立即发送，而不是等到下一次重连（T2-07）。
+	drainWake := make(chan struct{}, 1)
+	wakeDrain := func() {
+		select {
+		case drainWake <- struct{}{}:
+		default:
+		}
+	}
+	queue, err := buffer.Open(cfg.DataDir, buffer.Options{
+		Logf:      log.Printf,
+		OnEnqueue: func(uint64) { wakeDrain() },
+	})
 	if err != nil {
 		log.Fatalf("open upload queue: %v", err)
 	}
@@ -86,8 +99,9 @@ func runSession(args []string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// 同一时刻只允许一个续传协程：重连后旧协程会在下一次发送失败时退出。
-	var drainMu sync.Mutex
+	// 单一续传协程：握手成功或业务消息入队时唤醒，仅在会话已连接时续传；
+	// 发送失败（连接断开）立即返回，等待下次 OnReady 唤醒，避免并发续传与重复发送。
+	var sessionReady atomic.Bool
 	var s *session.Session
 	s = session.NewWithOptions(cfg, *mode, session.Options{
 		SeqSource: queue,
@@ -111,9 +125,27 @@ func runSession(args []string) {
 		},
 		OnReady: func(protocol string) {
 			log.Printf("session: connected to %s (protocol %s)", cfg.ConsoleAddr, protocol)
-			go func() {
-				drainMu.Lock()
-				defer drainMu.Unlock()
+			sessionReady.Store(true)
+			wakeDrain()
+		},
+		OnDisconnect: func(err error) {
+			sessionReady.Store(false)
+		},
+		OnAck: func(seq uint64) {
+			if _, err := queue.Ack(seq); err != nil {
+				log.Printf("upload queue: acknowledge %d: %v", seq, err)
+			}
+		},
+	})
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-drainWake:
+				if !sessionReady.Load() {
+					continue
+				}
 				sent, err := queue.Drain(ctx, s)
 				switch {
 				case errors.Is(err, context.Canceled):
@@ -122,14 +154,9 @@ func runSession(args []string) {
 				case sent > 0:
 					log.Printf("upload queue: drained %d message(s)", sent)
 				}
-			}()
-		},
-		OnAck: func(seq uint64) {
-			if _, err := queue.Ack(seq); err != nil {
-				log.Printf("upload queue: acknowledge %d: %v", seq, err)
 			}
-		},
-	})
+		}
+	}()
 	go s.Run()
 
 	sig := make(chan os.Signal, 1)

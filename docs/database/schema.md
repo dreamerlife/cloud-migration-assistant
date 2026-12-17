@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V7 |
+| 当前版本 | V8 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -228,13 +228,19 @@
 | project_id | `uuid` | not null references project(id) | — |
 | node_id | `uuid` | references node(id) | — |
 | name | `varchar(128)` | not null | — |
-| method | `varchar(16)` | not null | — |
-| targets | `jsonb` | not null | — |
-| options | `jsonb` | not null default '{}' | — |
-| status | `varchar(16)` | not null | 词表由 T2-07 定稿；T1-04 归档项目时把未结束的 `pending` / `running` 任务置为 `stopped`，已结束的任务不改动 |
-| percent | `int` | not null default 0 | — |
-| created_by | `uuid` | not null | — |
+| method | `varchar(16)` | not null | `ssh` / `winrm`（T2-07） |
+| targets | `jsonb` | not null | 解析去重后的目标数组（IP / 主机名，展开去重后 ≤ 500） |
+| options | `jsonb` | not null default '{}' | 采集选项：`credentialAlias`、`jumpHosts`、`items`、`perfDays`、`concurrency`（T2-07） |
+| status | `varchar(16)` | not null | 状态词表（T2-07 定稿）：`pending` / `running` / `completed` / `failed` / `cancelled` / `stopped`，终态为后四者；归档项目把未结束的 `pending` / `running` 置为 `stopped`，已结束的任务不改动 |
+| percent | `int` | not null default 0 | 完成主机百分比（0 ~ 100） |
+| failures | `jsonb` | not null default '[]' | 失败主机明细（`HostFailure` 数组：`target` / `reason` / `detail`），重试失败主机依据（V8，T2-07） |
+| retry_of | `uuid` | references collect_task(id) | 重试任务对应的原任务标识（V8，T2-07） |
+| created_by | `uuid` | not null | 创建人（同时作为下发 `CollectTask.operator` 与命令审计操作人） |
 | created_at | `timestamptz` | not null default now() | — |
+| updated_at | `timestamptz` | not null default now() | 最近状态/进度更新时间（V8，T2-07） |
+| started_at | `timestamptz` | — | 首次收到节点上报或取消的时间（V8，T2-07） |
+| finished_at | `timestamptz` | — | 进入终态的时间（V8，T2-07） |
+| （索引） | `collect_task_project_created_idx` | `(tenant_id, project_id, created_at desc)` | 项目任务列表与 SSE 快照（V8，T2-07） |
 
 ### host
 

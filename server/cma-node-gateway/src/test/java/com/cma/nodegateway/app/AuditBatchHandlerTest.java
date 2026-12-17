@@ -1,5 +1,9 @@
 package com.cma.nodegateway.app;
 
+import com.cma.common.BizException;
+import com.cma.common.ErrorCode;
+import com.cma.common.ProjectStatus;
+import com.cma.common.ProjectStatusResolver;
 import com.cma.node.v1.AuditBatch;
 import com.cma.node.v1.AuditEntry;
 import com.cma.node.v1.NodeMessage;
@@ -11,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
@@ -18,10 +23,12 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -39,14 +46,17 @@ class AuditBatchHandlerTest {
 
     @Mock
     private AuditService auditService;
+    @Mock
+    private ProjectStatusResolver statusResolver;
 
     private AuditBatchHandler handler;
     private NodeRecord node;
 
     @BeforeEach
     void setUp() {
-        handler = new AuditBatchHandler(auditService, Clock.fixed(NOW, ZoneOffset.UTC));
+        handler = new AuditBatchHandler(auditService, statusResolver, Clock.fixed(NOW, ZoneOffset.UTC));
         node = new NodeRecord(NODE, TENANT, PROJECT, "collect", "采集节点", "1.0.0", null, null, NOW, null, 0, null);
+        Mockito.lenient().when(statusResolver.resolve(PROJECT)).thenReturn(Optional.of(ProjectStatus.ACTIVE));
     }
 
     @Test
@@ -103,6 +113,20 @@ class AuditBatchHandlerTest {
     void ignoresMessagesWithoutAuditBatch() {
         handler.handle(node, NodeMessage.newBuilder().setHeartbeat(com.cma.node.v1.Heartbeat.newBuilder().setTs(1))
                 .build());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    void rejectsAuditBatchForArchivedProject() {
+        Mockito.when(statusResolver.resolve(PROJECT)).thenReturn(Optional.of(ProjectStatus.ARCHIVED));
+        NodeMessage message = NodeMessage.newBuilder()
+                .setAuditBatch(AuditBatch.newBuilder().addItems(AuditEntry.newBuilder()
+                        .setHost("10.0.0.5").setCommand("hostname").setResult("ok")))
+                .build();
+
+        BizException error = assertThrows(BizException.class, () -> handler.handle(node, message));
+
+        assertEquals(ErrorCode.PROJECT_ARCHIVED, error.errorCode());
         verifyNoInteractions(auditService);
     }
 }

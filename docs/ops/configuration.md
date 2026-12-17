@@ -173,6 +173,17 @@ cma-node register \
 
 推送内容与 `GET /api/v1/projects/{projectId}/nodes` 同构；单条连接最长 5 分钟，到期由前端自动重连。
 
+## 采集任务（T2-07）
+
+控制台创建采集任务（目标解析 IP / CIDR / 主机名并去重，展开去重后 ≤ 500；超过返回 `40002`）后经选中在线采集节点的 mTLS 长连接下发 `CollectTask`；节点离线返回 `50301` 且不保留任务记录。节点上报 `TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 按 `(node_id, seq)` 幂等落库；归档项目拒绝节点上报（`40302`）；任务进入终态时按凭据 `autoDelete` 自动删除凭据。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `CMA_COLLECT_TASK_STREAM_INTERVAL_MS` | `2000` | 采集任务进度 SSE 推送的比对周期（`cma.discovery.collect-task-stream-interval-ms`） |
+| `CMA_COLLECT_TASK_STREAM_MAX_SUBSCRIBERS` | `20` | 单个项目的采集任务 SSE 并发订阅上限（`cma.discovery.collect-task-stream-max-subscribers`），超出返回 `40901` |
+
+推送内容与 `GET /api/v1/projects/{projectId}/collect-tasks` 条目同构（最近 200 个任务快照）；单条连接最长 5 分钟，无变化每 15 秒发 `: ping` 注释帧，到期由前端自动重连。
+
 ## 节点网关 keepalive（T1-09）
 
 节点每 30 秒发送 HTTP/2 PING。net.devh 默认 `permit-keep-alive-time` 为 5 分钟，节点的 PING 会被判为 `too_many_pings` 并被 GOAWAY 断开，因此控制台必须显式放行：

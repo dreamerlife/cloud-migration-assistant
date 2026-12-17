@@ -9,3 +9,4 @@
 | V4__audit_log.sql | 迭代 1 / T1-06 | 2026-12-16 | `audit_log` 增加 `project_id` 与索引 `(tenant_id, project_id, created_at desc)`，用于按项目查询与导出；预建当月与下月分区，后续由 `AuditPartitionMaintainer` 每日补建并清理 |
 | V6__force_row_level_security.sql | 迭代 1 / 任务 #14 | 2026-12-16 | 新增 `node_directory`（节点目录：握手前按 node_id 解析租户，不启用行级安全，回填已有节点）；18 张业务表重建 `tenant_isolation` 策略为 `nullif(current_setting('app.tenant_id', true), '')::uuid` 并启用 `force row level security`（表属主同样受策略约束） |
 | V7__credential_meta.sql | 迭代 2 / T2-01 | 2026-12-17 | 新增 `credential` 表（凭据元数据：别名、类型、所在节点、任务完成后自动删除标记；控制台不保存凭据明文），启用并强制行级安全（`tenant_isolation` 策略同 V6） |
+| V8__collect_task_runtime.sql | 迭代 2 / T2-07 | 2026-12-17 | `collect_task` 增加 `failures`（失败主机明细，重试依据）、`retry_of`（重试来源）、`started_at`、`finished_at`、`updated_at` 与索引 `(tenant_id, project_id, created_at desc)`；状态词表定稿为 `pending` / `running` / `completed` / `failed` / `cancelled` / `stopped` |

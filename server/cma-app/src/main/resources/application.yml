@@ -73,6 +73,9 @@ cma:
     base-url: ${CMA_MAIL_BASE_URL:}       # 控制台前端地址，用于拼接邀请链接
   retention:
     archived-days: 180
+  discovery:
+    collect-task-stream-interval-ms: ${CMA_COLLECT_TASK_STREAM_INTERVAL_MS:2000}  # 采集任务 SSE 推送比对周期
+    collect-task-stream-max-subscribers: ${CMA_COLLECT_TASK_STREAM_MAX_SUBSCRIBERS:20} # 单个项目的采集任务 SSE 订阅上限
   node-gateway:
     heartbeat-seconds: 30                 # Welcome 下发给节点的心跳间隔，控制台 90 秒未收到判定离线
     sweep-interval-ms: ${CMA_NODE_SWEEP_INTERVAL_MS:30000}  # 离线会话清理周期

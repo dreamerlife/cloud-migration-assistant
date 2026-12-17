@@ -156,3 +156,44 @@ if [ "$RECOVERED" -gt 60 ]; then
 fi
 echo
 echo "T1-09 端到端联调通过：控制台重启后 ${RECOVERED}s 恢复（标准 ≤ 60s）"
+
+log "10. T2-07 迭代 1 退出标准补验：节点收到测试任务并回报"
+curl -fsS -X POST "$HTTP/api/v1/projects/$PROJECT_ID/credentials" "${ENG_AUTH[@]}" \
+  -d "{\"alias\":\"e2e-ssh\",\"nodeId\":\"$NODE_ID\",\"type\":\"ssh_password\",\"username\":\"readonly\",\"secret\":\"wrong-password-for-e2e\",\"autoDelete\":false}" >/dev/null
+TASK_ID="$(curl -fsS -X POST "$HTTP/api/v1/projects/$PROJECT_ID/collect-tasks" "${ENG_AUTH[@]}" \
+  -d "{\"name\":\"迭代1补验任务\",\"nodeId\":\"$NODE_ID\",\"method\":\"ssh\",\"targets\":[\"127.0.0.1\"],\"credentialAlias\":\"e2e-ssh\"}" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["code"]==0, d; print(d["data"]["id"])')"
+echo "采集任务已创建并下发 taskId=$TASK_ID"
+
+TASK_RESULT=""
+for i in $(seq 1 60); do
+  TASK_RESULT="$(curl -fsS "$HTTP/api/v1/projects/$PROJECT_ID/collect-tasks/$TASK_ID" \
+    -H "Authorization: Bearer $ENG_TOKEN")"
+  TASK_STATUS="$(printf '%s' "$TASK_RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["status"])')"
+  case "$TASK_STATUS" in failed|completed|cancelled) break;; esac
+  sleep 1
+done
+TASK_SUMMARY="$(printf '%s' "$TASK_RESULT" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)["data"]
+assert d["status"] in ("failed","completed"), d
+assert d["percent"] == 100, d
+assert len(d["failures"]) == 1 and d["failures"][0]["target"] == "127.0.0.1", d
+reason=d["failures"][0]["reason"]
+assert reason in ("credential_invalid","network_unreachable","connect_timeout","permission_denied","winrm_disabled","os_unsupported","unknown"), reason
+assert d["failures"][0]["detail"], d
+assert d["startedAt"] and d["finishedAt"], d
+print(d["status"] + " " + reason)
+')"
+TASK_STATUS="${TASK_SUMMARY%% *}"
+TASK_REASON="${TASK_SUMMARY##* }"
+echo "控制台任务状态与节点回报一致：status=$TASK_STATUS percent=100 reason=$TASK_REASON"
+python3 - "$RESULT" "$TASK_ID" "$TASK_STATUS" "$TASK_REASON" <<'PY'
+import json, sys
+path, task_id, status, reason = sys.argv[1:5]
+data = json.load(open(path))
+data.update({"t207TaskId": task_id, "t207TaskStatus": status, "t207TaskReason": reason})
+open(path, "w").write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+PY
+echo
+echo "T2-07 迭代 1 退出标准补验通过：节点在线收到 CollectTask 并回报（状态/进度/失败明细一致）"

@@ -40,6 +40,27 @@ func TestEnqueueAssignsMonotonicSeq(t *testing.T) {
 	}
 }
 
+// OnEnqueue 在消息成功入队后回调（唤醒在线会话续传协程，T2-07）；校验失败不入队也不回调。
+func TestEnqueueNotifiesAfterCommitOnly(t *testing.T) {
+	var notified []uint64
+	queue := openQueue(t, t.TempDir(), Options{OnEnqueue: func(seq uint64) {
+		notified = append(notified, seq)
+	}})
+
+	if _, err := queue.Enqueue(taskEvent("task-a")); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if _, err := queue.Enqueue(&nodev1.NodeMessage{}); err == nil {
+		t.Fatal("expected validation error for empty message")
+	}
+	if _, err := queue.Enqueue(taskEvent("task-b")); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if len(notified) != 2 || notified[0] != 1 || notified[1] != 2 {
+		t.Fatalf("notified = %v, want [1 2]", notified)
+	}
+}
+
 func TestSeqSurvivesReopenAndQueueDrain(t *testing.T) {
 	dir := t.TempDir()
 	first := openQueue(t, dir, Options{})

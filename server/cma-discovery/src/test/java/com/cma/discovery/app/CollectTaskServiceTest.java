@@ -1,0 +1,314 @@
+package com.cma.discovery.app;
+
+import com.cma.common.BizException;
+import com.cma.common.CollectTaskStatus;
+import com.cma.common.ErrorCode;
+import com.cma.common.PageQuery;
+import com.cma.common.PageResult;
+import com.cma.discovery.domain.CollectTask;
+import com.cma.discovery.domain.CollectTaskDispatch;
+import com.cma.discovery.domain.CollectTaskFailure;
+import com.cma.discovery.domain.CollectTaskJumpHost;
+import com.cma.discovery.domain.CollectTaskOptions;
+import com.cma.discovery.domain.CollectTaskRepository;
+import com.cma.discovery.domain.CredentialMetadata;
+import com.cma.discovery.domain.CredentialRepository;
+import com.cma.discovery.domain.CredentialType;
+import com.cma.discovery.domain.NodeTaskChannel;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** T2-07 采集任务用例：创建校验与下发、节点离线回滚、重试只针对失败主机、取消、归档拒绝 */
+@ExtendWith(MockitoExtension.class)
+class CollectTaskServiceTest {
+
+    private static final UUID TENANT = UUID.randomUUID();
+    private static final UUID PROJECT = UUID.randomUUID();
+    private static final UUID ACTOR = UUID.randomUUID();
+    private static final UUID NODE = UUID.randomUUID();
+    private static final UUID OTHER_NODE = UUID.randomUUID();
+    private static final Instant NOW = Instant.parse("2026-12-17T00:00:00Z");
+
+    @Mock
+    private CollectTaskRepository repository;
+    @Mock
+    private CredentialRepository credentialRepository;
+    @Mock
+    private NodeTaskChannel channel;
+    @Mock
+    private ActiveProjectGuard projectGuard;
+
+    private CollectTaskService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new CollectTaskService(repository, credentialRepository, channel, projectGuard,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private void credential(String alias, UUID nodeId, CredentialType type) {
+        org.mockito.Mockito.lenient().when(credentialRepository.find(TENANT, PROJECT, alias))
+                .thenReturn(Optional.of(new CredentialMetadata(TENANT, PROJECT, alias, type, nodeId, false, NOW, NOW)));
+    }
+
+    private CollectTaskService.CreateCommand sshCommand() {
+        return new CollectTaskService.CreateCommand("生产采集", NODE, "ssh", List.of("10.0.0.2", "10.0.0.1"),
+                "prod-ssh", List.of(new CollectTaskJumpHost("JUMP:22", "jump-ssh")), List.of("system", "system"),
+                14, 100);
+    }
+
+    @Test
+    void createsResolvesTargetsPersistsAndDispatchesCollectTask() {
+        credential("prod-ssh", NODE, CredentialType.SSH_KEY);
+        credential("jump-ssh", NODE, CredentialType.SSH_PASSWORD);
+
+        CollectTask created = service.create(TENANT, PROJECT, ACTOR, sshCommand());
+
+        verify(projectGuard).requireWritable(PROJECT);
+        assertEquals(CollectTaskStatus.PENDING, created.status());
+        assertEquals(0, created.percent());
+        assertEquals(ACTOR, created.createdBy());
+        assertNull(created.retryOf());
+        assertEquals(List.of("10.0.0.2", "10.0.0.1"), created.targets());
+        assertEquals("prod-ssh", created.options().credentialAlias());
+        assertEquals(List.of("jump:22"), created.options().jumpHosts().stream()
+                .map(CollectTaskJumpHost::address).toList());
+        assertEquals(List.of("system"), created.options().items(), "采集项去重");
+        assertEquals(14, created.options().perfDays());
+        assertEquals(100, created.options().concurrency());
+        assertEquals(NOW, created.createdAt());
+        assertEquals(NOW, created.updatedAt());
+        assertNull(created.startedAt());
+        assertNull(created.finishedAt());
+
+        verify(repository).insert(created);
+        ArgumentCaptor<CollectTaskDispatch> dispatch = ArgumentCaptor.forClass(CollectTaskDispatch.class);
+        verify(channel).dispatch(eq(TENANT), eq(PROJECT), eq(NODE), dispatch.capture());
+        assertEquals(created.id().toString(), dispatch.getValue().taskId());
+        assertEquals(PROJECT.toString(), dispatch.getValue().projectId());
+        assertEquals("ssh", dispatch.getValue().method());
+        assertEquals(List.of("10.0.0.2", "10.0.0.1"), dispatch.getValue().targets());
+        assertEquals("prod-ssh", dispatch.getValue().credentialAlias());
+        assertEquals(ACTOR.toString(), dispatch.getValue().operator());
+        verify(repository, never()).delete(any(), any(), any());
+    }
+
+    @Test
+    void createAppliesDefaultsWhenOptionalFieldsMissing() {
+        credential("prod-ssh", NODE, CredentialType.SSH_PASSWORD);
+        CollectTask created = service.create(TENANT, PROJECT, ACTOR,
+                new CollectTaskService.CreateCommand("默认参数", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh",
+                        null, null, null, null));
+
+        assertEquals(CollectTaskOptions.DEFAULT_PERF_DAYS, created.options().perfDays());
+        assertEquals(CollectTaskOptions.DEFAULT_CONCURRENCY, created.options().concurrency());
+        assertTrue(created.options().jumpHosts().isEmpty());
+        assertTrue(created.options().items().isEmpty());
+    }
+
+    @Test
+    void createRejectsInvalidFieldsBeforePersistingOrDispatching() {
+        credential("prod-ssh", NODE, CredentialType.SSH_PASSWORD);
+        List<CollectTaskService.CreateCommand> bad = List.of(
+                new CollectTaskService.CreateCommand(" ", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
+                        null, null),
+                new CollectTaskService.CreateCommand("n", null, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
+                        null, null),
+                new CollectTaskService.CreateCommand("n", NODE, "telnet", List.of("10.0.0.1"), "prod-ssh", null,
+                        null, null, null),
+                new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("bad host"), "prod-ssh", null, null,
+                        null, null),
+                new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "missing", null, null,
+                        null, null),
+                new CollectTaskService.CreateCommand("n", OTHER_NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null,
+                        null, null, null),
+                new CollectTaskService.CreateCommand("n", NODE, "winrm", List.of("10.0.0.1"), "prod-ssh", null, null,
+                        null, null),
+                new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh",
+                        List.of(new CollectTaskJumpHost("jump:22", "missing-jump")), null, null, null),
+                new CollectTaskService.CreateCommand("n", NODE, "winrm", List.of("10.0.0.1"), "winrm-cred",
+                        List.of(new CollectTaskJumpHost("jump:22", "prod-ssh")), null, null, null),
+                new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
+                        8, null),
+                new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
+                        null, 201),
+                new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null,
+                        List.of("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q",
+                                "r", "s", "t", "u", "v", "w", "x", "y", "z", "aa", "ab", "ac", "ad", "ae", "af",
+                                "ag"), null, null));
+        org.mockito.Mockito.lenient().when(credentialRepository.find(TENANT, PROJECT, "winrm-cred")).thenReturn(
+                Optional.of(new CredentialMetadata(TENANT, PROJECT, "winrm-cred", CredentialType.WINRM_PASSWORD, NODE,
+                        false, NOW, NOW)));
+
+        for (CollectTaskService.CreateCommand command : bad) {
+            BizException error = assertThrows(BizException.class,
+                    () -> service.create(TENANT, PROJECT, ACTOR, command), String.valueOf(command));
+            assertEquals(ErrorCode.BAD_REQUEST, error.errorCode(), String.valueOf(command));
+        }
+        verify(repository, never()).insert(any());
+        verify(channel, never()).dispatch(any(), any(), any(), any());
+    }
+
+    @Test
+    void createRejectsMoreThan500TargetsWith40002() {
+        BizException error = assertThrows(BizException.class, () -> service.create(TENANT, PROJECT, ACTOR,
+                new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.0/23"), "prod-ssh", null, null,
+                        null, null)));
+        assertEquals(ErrorCode.TOO_MANY_TARGETS, error.errorCode());
+        verify(repository, never()).insert(any());
+    }
+
+    @Test
+    void createRemovesTaskWhenDispatchFails() {
+        credential("prod-ssh", NODE, CredentialType.SSH_PASSWORD);
+        doThrow(new BizException(ErrorCode.NODE_OFFLINE, "节点离线"))
+                .when(channel).dispatch(any(), any(), any(), any());
+
+        BizException error = assertThrows(BizException.class, () -> service.create(TENANT, PROJECT, ACTOR,
+                new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
+                        null, null)));
+
+        assertEquals(ErrorCode.NODE_OFFLINE, error.errorCode());
+        ArgumentCaptor<CollectTask> inserted = ArgumentCaptor.forClass(CollectTask.class);
+        verify(repository).insert(inserted.capture());
+        verify(repository).delete(TENANT, PROJECT, inserted.getValue().id());
+    }
+
+    @Test
+    void createRejectedWhenProjectArchived() {
+        doThrow(new BizException(ErrorCode.PROJECT_ARCHIVED)).when(projectGuard).requireWritable(PROJECT);
+        BizException error = assertThrows(BizException.class,
+                () -> service.create(TENANT, PROJECT, ACTOR, sshCommand()));
+        assertEquals(ErrorCode.PROJECT_ARCHIVED, error.errorCode());
+        verify(repository, never()).insert(any());
+    }
+
+    @Test
+    void retryCreatesNewTaskOnlyForFailedTargets() {
+        credential("prod-ssh", NODE, CredentialType.SSH_PASSWORD);
+        UUID originalId = UUID.randomUUID();
+        CollectTask original = new CollectTask(originalId, TENANT, PROJECT, NODE, "生产采集", "ssh",
+                List.of("10.0.0.1", "10.0.0.2", "10.0.0.3"),
+                new CollectTaskOptions("prod-ssh", List.of(), List.of("system"), 7, 50),
+                CollectTaskStatus.COMPLETED, 100,
+                List.of(new CollectTaskFailure("10.0.0.2", "connect_timeout", "timeout"),
+                        new CollectTaskFailure("10.0.0.2", "connect_timeout", "timeout"),
+                        new CollectTaskFailure("10.0.0.3", "credential_invalid", "bad password")),
+                ACTOR, null, NOW.minusSeconds(60), NOW.minusSeconds(10), NOW.minusSeconds(50), NOW.minusSeconds(10));
+        when(repository.find(TENANT, PROJECT, originalId)).thenReturn(Optional.of(original));
+
+        CollectTask retry = service.retry(TENANT, PROJECT, ACTOR, originalId);
+
+        assertEquals(originalId, retry.retryOf());
+        assertEquals(List.of("10.0.0.2", "10.0.0.3"), retry.targets(), "只重试失败主机并去重");
+        assertEquals("生产采集（重试）", retry.name());
+        assertEquals(CollectTaskStatus.PENDING, retry.status());
+        assertEquals("prod-ssh", retry.options().credentialAlias());
+        verify(repository).insert(retry);
+        verify(channel).dispatch(eq(TENANT), eq(PROJECT), eq(NODE), any());
+    }
+
+    @Test
+    void retryRejectsRunningStoppedOrNoFailureTasks() {
+        UUID runningId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, runningId)).thenReturn(Optional.of(task(runningId,
+                CollectTaskStatus.RUNNING, List.of())));
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.retry(TENANT, PROJECT, ACTOR, runningId)).errorCode());
+
+        UUID stoppedId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, stoppedId)).thenReturn(Optional.of(task(stoppedId,
+                CollectTaskStatus.STOPPED, List.of())));
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.retry(TENANT, PROJECT, ACTOR, stoppedId)).errorCode());
+
+        UUID completedId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, completedId)).thenReturn(Optional.of(task(completedId,
+                CollectTaskStatus.COMPLETED, List.of())));
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.retry(TENANT, PROJECT, ACTOR, completedId)).errorCode());
+
+        UUID missingId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, missingId)).thenReturn(Optional.empty());
+        assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
+                () -> service.retry(TENANT, PROJECT, ACTOR, missingId)).errorCode());
+        verify(channel, never()).dispatch(any(), any(), any(), any());
+    }
+
+    @Test
+    void cancelSendsTaskControlAndMarksCancelled() {
+        UUID taskId = UUID.randomUUID();
+        CollectTask running = task(taskId, CollectTaskStatus.RUNNING, List.of());
+        when(repository.find(TENANT, PROJECT, taskId)).thenReturn(Optional.of(running));
+
+        CollectTask cancelled = service.cancel(TENANT, PROJECT, ACTOR, taskId);
+
+        verify(channel).cancel(TENANT, PROJECT, NODE, taskId.toString());
+        assertEquals(CollectTaskStatus.CANCELLED, cancelled.status());
+        assertEquals(NOW, cancelled.finishedAt());
+        verify(repository).updateRuntime(cancelled);
+    }
+
+    @Test
+    void cancelRejectsTerminalTasksAndKeepsStateWhenNodeOffline() {
+        UUID completedId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, completedId)).thenReturn(Optional.of(task(completedId,
+                CollectTaskStatus.COMPLETED, List.of())));
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.cancel(TENANT, PROJECT, ACTOR, completedId)).errorCode());
+
+        UUID runningId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, runningId)).thenReturn(Optional.of(task(runningId,
+                CollectTaskStatus.RUNNING, List.of())));
+        doThrow(new BizException(ErrorCode.NODE_OFFLINE, "节点离线"))
+                .when(channel).cancel(TENANT, PROJECT, NODE, runningId.toString());
+        assertEquals(ErrorCode.NODE_OFFLINE, assertThrows(BizException.class,
+                () -> service.cancel(TENANT, PROJECT, ACTOR, runningId)).errorCode());
+        verify(repository, never()).updateRuntime(any());
+    }
+
+    @Test
+    void listAndGetDelegateToRepository() {
+        CollectTask task = task(UUID.randomUUID(), CollectTaskStatus.PENDING, List.of());
+        when(repository.findPage(TENANT, PROJECT, 0, 20)).thenReturn(List.of(task));
+        when(repository.count(TENANT, PROJECT)).thenReturn(1L);
+
+        PageResult<CollectTask> page = service.list(TENANT, PROJECT, PageQuery.of(1, 20, null));
+        assertEquals(1, page.total());
+        assertEquals(1, page.items().size());
+        assertEquals(task, page.items().get(0));
+
+        when(repository.find(TENANT, PROJECT, task.id())).thenReturn(Optional.of(task));
+        assertEquals(task, service.get(TENANT, PROJECT, task.id()));
+        assertNotNull(service.listRecent(TENANT, PROJECT));
+    }
+
+    private CollectTask task(UUID id, CollectTaskStatus status, List<CollectTaskFailure> failures) {
+        return new CollectTask(id, TENANT, PROJECT, NODE, "任务", "ssh", List.of("10.0.0.1"),
+                new CollectTaskOptions("prod-ssh", List.of(), List.of(), 7, 50), status, 50, failures, ACTOR, null,
+                NOW.minusSeconds(60), NOW.minusSeconds(10), NOW.minusSeconds(50), null);
+    }
+}

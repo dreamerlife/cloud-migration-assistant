@@ -3,6 +3,8 @@ package com.cma;
 import com.cma.auth.app.AuthService;
 import com.cma.auth.app.InvitationAcceptService;
 import com.cma.config.OpenApiConfig;
+import com.cma.discovery.api.CollectTaskStream;
+import com.cma.discovery.app.CollectTaskService;
 import com.cma.discovery.app.CredentialService;
 import com.cma.platform.audit.AuditQueryService;
 import com.cma.platform.audit.AuditService;
@@ -129,6 +131,16 @@ class OpenApiExportTest {
         @Bean
         CredentialService credentialService() {
             return Mockito.mock(CredentialService.class);
+        }
+
+        @Bean
+        CollectTaskService collectTaskService() {
+            return Mockito.mock(CollectTaskService.class);
+        }
+
+        @Bean
+        CollectTaskStream collectTaskStream() {
+            return Mockito.mock(CollectTaskStream.class);
         }
     }
 

@@ -84,16 +84,31 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 ## 采集任务
 
-计划任务：T2-07
+计划任务：无（采集任务后端已在 T2-07 实现；前端页面为 T2-10）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| GET | `/projects/{projectId}/collect-tasks` | 任务列表 | WORKBENCH | 计划 |
-| POST | `/projects/{projectId}/collect-tasks` | 创建任务 | TASK | 计划 |
-| GET | `/projects/{projectId}/collect-tasks/{taskId}` | 任务详情与失败明细 | WORKBENCH | 计划 |
-| POST | `/projects/{projectId}/collect-tasks/{taskId}/retry` | 重试失败主机 | TASK | 计划 |
-| POST | `/projects/{projectId}/collect-tasks/{taskId}/cancel` | 取消 | TASK | 计划 |
-| GET | `/stream/projects/{projectId}/collect-tasks` | 进度推送（SSE） | WORKBENCH | 计划 |
+| GET | `/projects/{projectId}/collect-tasks` | 任务列表（分页） | WORKBENCH | 已实现（T2-07） |
+| POST | `/projects/{projectId}/collect-tasks` | 创建任务并下发到在线采集节点 | TASK | 已实现（T2-07） |
+| GET | `/projects/{projectId}/collect-tasks/{taskId}` | 任务详情与失败明细 | WORKBENCH | 已实现（T2-07） |
+| POST | `/projects/{projectId}/collect-tasks/{taskId}/retry` | 重试失败主机（仅失败目标创建新任务） | TASK | 已实现（T2-07） |
+| POST | `/projects/{projectId}/collect-tasks/{taskId}/cancel` | 取消（下发 `TaskControl`） | TASK | 已实现（T2-07） |
+| GET | `/stream/projects/{projectId}/collect-tasks` | 进度推送（SSE） | WORKBENCH | 已实现（T2-07） |
+
+创建请求体 `{ "name", "nodeId", "method": "ssh" | "winrm", "targets": ["IP" | "CIDR" | "主机名"], "credentialAlias", "jumpHosts"?: [{ "address", "credentialAlias" }], "items"?: ["system", ...], "perfDays"?: 7 | 14 | 30, "concurrency"?: 1 ~ 200 }`：
+
+- `targets` 在服务层解析、校验并去重（保留输入顺序）：IPv4 / IPv6 字面量按规范形式保存；IPv4 CIDR 前缀 ≤ 30 时排除网络地址与广播地址，`/31`、`/32` 保留全部地址；IPv6 CIDR 展开全部地址；主机名按 RFC 1123 校验并转小写、去掉末尾点。展开去重后仍超过 500 个返回 `40002`，非法地址或空目标返回 `40001`（`data` 含字段错误）。
+- 缺省值：`items=[]`、`perfDays=7`、`concurrency=50`、`jumpHosts=[]`；`jumpHosts` 仅 SSH 支持且最多 8 级，地址为 `host` 或 `host:port`（默认端口 22 由节点补齐，IPv6 带端口用 `[addr]:port`）。
+- `credentialAlias` 与各级跳板机 `credentialAlias` 必须已在项目凭据中登记且绑定到 `nodeId`，类型与采集方式匹配（SSH 用 `ssh_password` / `ssh_key`，WinRM 用 `winrm_password`）；否则 `40001`。
+- 任务写入 `collect_task`（初始 `pending`）后经选中节点的 mTLS 长连接下发 `CollectTask`；节点必须是本项目未注销的采集节点且在线（90 秒内有上行消息），离线返回 `50301` 且不保留任务记录。
+- 列表为通用分页（`page` / `size`，按 `createdAt` 倒序）；列表、详情、创建、重试、取消与 SSE 条目同构：`{ id, projectId, nodeId, name, method, targets, options: { credentialAlias, jumpHosts, items, perfDays, concurrency }, status, percent, failures: [{ target, reason, detail }], createdBy, retryOf, createdAt, updatedAt, startedAt, finishedAt }`。
+- 状态词表（`collect_task.status`）：`pending` / `running` / `completed` / `failed` / `cancelled` / `stopped`，终态为 `completed` / `failed` / `cancelled` / `stopped`。节点 `TaskEvent` 仅上报 `running` / `completed` / `failed` / `cancelled`（部分主机失败时状态仍为 `completed`，失败主机见 `failures`）；项目归档把未结束的 `pending` / `running` 置为 `stopped`。
+- 重试失败主机：仅允许终态且 `failures` 非空的任务（`pending` / `running` / `stopped` 或无失败主机返回 `40901`），按 `failures` 中不重复的 `target` 创建新任务（新 `id`、`retryOf` 为原任务、沿用原任务选项），再下发到原节点；成功主机不重复采集。原凭据被自动删除时需先重新录入凭据。
+- 取消：仅允许 `pending` / `running` 任务（已结束返回 `40901`），向节点下发 `TaskControl{ task_id, action: "cancel" }` 成功后任务置为 `cancelled`；节点离线返回 `50301`。
+- 凭据自动删除：节点上报终态 `TaskEvent` 时，若任务凭据 `autoDelete=true`，调用 T2-01 的 `releaseAfterTask` 删除节点 vault 与元数据并写 `CREDENTIAL_USE`（`action=auto_delete`）。
+- 节点上报：`TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 由节点网关按 `(node_id, seq)` 幂等分发；`HostBatch` 写入 `host` 与 `host_snapshot`（基础落库，多来源合并与字段来源由 T2-08 完成），`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
+- 进度推送为 `text/event-stream`：订阅时立即下发一次最近 200 个任务的 JSON 数组快照，之后每 2 秒比对、有变化才推送；无变化每 15 秒发 `: ping` 注释帧；单条连接最长 5 分钟，单个项目并发订阅上限默认 20（超出 `40901`）。客户端 `Accept` 须同时包含 `application/json`。
+- 归档项目上的写接口（创建、重试、取消）返回 `40302`；读接口与 SSE 仍可访问。非项目成员或权限不足返回 `40301`，任务不存在或跨项目访问返回 `40401`，未登录返回 `40101`。
 
 ## 凭据
 

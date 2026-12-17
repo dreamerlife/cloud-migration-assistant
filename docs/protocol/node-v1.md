@@ -191,12 +191,20 @@
 - 控制台经 `CollectTask` 下发任务；节点按 `method` 路由到采集器（`ssh` / `winrm` 由 T2-03 / T2-05 实现），并发默认 50、上限 200，单主机执行超时 30 秒；单台主机失败不影响其他主机。
 - `TaskControl{ task_id, action: "cancel" }` 取消任务：节点取消未完成主机、关闭已建立连接并上报 `TaskEvent.status = cancelled`。
 - 节点上报的消息（均 `seq > 0`，入本地 SQLite 队列，断连后按序续传，收到 `Ack` 后删除）：
-  - `TaskEvent`：`status` 取 `running` / `completed` / `failed` / `cancelled`，`percent` 为完成主机百分比，`failures` 为失败主机列表（T2-07 定稿任务状态词表后保持一致）；`running` 事件不带 `failures`。
+  - `TaskEvent`：`status` 取 `running` / `completed` / `failed` / `cancelled`（与 T2-07 定稿的 `collect_task.status` 一致；控制台侧另有 `pending` 与归档产生的 `stopped`，不由节点上报），`percent` 为完成主机百分比，`failures` 为失败主机列表；`running` 事件不带 `failures`。
   - `HostBatch` / `ConnectionBatch`：每台主机完成后上报该主机的采集结果与连接记录。
   - `AuditBatch`：每台主机完成后上报该主机执行的命令审计。
 - 每条命令执行前按 OS 精确比对白名单（禁止前缀、任意 shell、写操作与 `;|&$` 等元字符；sudo 仅 PRD 3.2.3 四条，见 `docs/delivery/whitelist.md`）。每条命令（含被拒绝的命令）生成 `AuditEntry{ host, command, operator, ts, result }`，`result` 取 `ok` / `denied` / `error` / `timeout`；控制台写入 `audit_log` 动作 `COLLECT_COMMAND`，操作人取 `CollectTask.operator`（无法解析时退回节点标识），时间为命令执行时间。
 - `HostFailure.reason` 定稿六类（PRD D-08，T2-06）：`credential_invalid` / `network_unreachable` / `connect_timeout` / `permission_denied` / `winrm_disabled` / `os_unsupported`；仅无法识别的内部错误回落 `unknown`（不驱动业务分支）；任务取消不写入 `failures`（由 `TaskEvent.status = cancelled` 表达）。采集器在传输边界把库错误映射为结构化原因码，executor 与重试/续跑逻辑只读取原因码与错误类型，不解析错误字符串。
 - 失败处理与续跑（T2-06）：节点把任务检查点持久化到 `data_dir/upload.db` 的 `task_checkpoint` 表（`task_id`、已成功完成并已入队上报的主机列表、更新时间）；同一 `task_id` 中断后重新下发时跳过已完成主机、继续未完成主机（不重复成功主机）；任务取消保留检查点，任务完成/失败后删除检查点；只重试失败主机由控制台按失败主机列表创建新任务（节点提供 `FailedTargets`/`RetryTask` 确定性范围），成功主机不重复采集；单主机 30 秒超时、并发 50/上限 200 与取消语义保持不变。
+
+### 控制台侧采集任务流程（T2-07）
+
+- 控制台创建任务时解析并去重目标（IP / CIDR / 主机名，展开去重后 ≤ 500），写入 `collect_task`（初始 `pending`），随后经项目在线采集节点的 mTLS 长连接下发 `CollectTask`；`operator` 为创建任务的用户标识（UUID），用于 `AuditBatch` 命令审计。节点离线返回 `50301` 且不保留任务记录。
+- 节点上报 `TaskEvent`：控制台按 `(node_id, seq)` 幂等更新 `status` / `percent` / `failures` 与 `started_at` / `finished_at`；终态（`completed` / `failed` / `cancelled`）时按任务凭据的 `autoDelete` 自动删除凭据（T2-01）。
+- 重试失败主机：控制台按原任务 `failures` 中不重复的 `target` 创建新任务（新 `task_id`、`retryOf` 指向原任务），复用原选项下发；成功主机不重复采集。取消：控制台下发 `TaskControl{ task_id, action: "cancel" }` 并把任务置为 `cancelled`。
+- `HostBatch` / `ConnectionBatch` 按 `(node_id, seq)` 幂等落库（`host` / `host_snapshot` / `connection` 基础落库，多来源合并与字段来源由 T2-08 完成）；已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
+- 节点侧任务结果经本地队列入队（`seq > 0`）；在线期间入队即唤醒续传协程发送，断连期间缓存并在下次握手成功后按序号续传（收到 `Ack` 删除），控制台按 `(node_id, seq)` 幂等处理。
 
 ### TaskEvent
 
