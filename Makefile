@@ -1,19 +1,23 @@
-.PHONY: help lint dev-check test-scripts infra infra-down proto openapi web server node db-sync build verify
+.PHONY: help lint dev-check test-scripts infra infra-down proto openapi web server node db-sync build verify testlab-up testlab-down testlab-rebuild testlab-verify
 
 help:
-	@echo "make dev-check     检查本机 JDK 21、Maven、Go、Node.js、Docker、protoc 版本"
-	@echo "make lint          前端 ESLint 与类型检查、Java Checkstyle、Go vet 与 gofmt"
-	@echo "make build         打包前端、控制台服务、节点、db-sync"
-	@echo "make verify        全部构建与测试（与 CI 的构建、测试阶段一致）"
-	@echo "make infra         启动依赖服务（PostgreSQL、Redis、MinIO）"
-	@echo "make proto         生成 Go 协议代码（node 构建、lint、verify 会自动执行；Java 由 mvn 生成）"
-	@echo "make openapi       导出 docs/api/openapi.json 并生成前端类型"
-	@echo "make test-scripts  运行开发脚本的测试"
-	@echo "make infra-down    停止依赖服务"
-	@echo "make web           安装依赖并打包前端"
-	@echo "make server        打包控制台服务"
-	@echo "make node          编译节点与 Agent"
-	@echo "make db-sync       打包 db-sync"
+	@echo "make dev-check      检查本机 JDK 21、Maven、Go、Node.js、Docker、protoc 版本"
+	@echo "make lint           前端 ESLint 与类型检查、Java Checkstyle、Go vet 与 gofmt"
+	@echo "make build          打包前端、控制台服务、节点、db-sync"
+	@echo "make verify         全部构建与测试（与 CI 的构建、测试阶段一致）"
+	@echo "make infra          启动依赖服务（PostgreSQL、Redis、MinIO）"
+	@echo "make proto          生成 Go 协议代码（node 构建、lint、verify 会自动执行；Java 由 mvn 生成）"
+	@echo "make openapi        导出 docs/api/openapi.json 并生成前端类型"
+	@echo "make test-scripts   运行开发脚本与测试环境拓扑测试"
+	@echo "make infra-down     停止依赖服务"
+	@echo "make testlab-up     启动测试环境（Linux 70 台容器池 + 二级跳板机 + 验收夹具）"
+	@echo "make testlab-down   停止并清理测试环境"
+	@echo "make testlab-rebuild 一键重建并验证测试环境"
+	@echo "make testlab-verify 验证测试环境容器、SSH、跳板链路与夹具"
+	@echo "make web            安装依赖并打包前端"
+	@echo "make server         打包控制台服务"
+	@echo "make node           编译节点与 Agent"
+	@echo "make db-sync        打包 db-sync"
 
 dev-check:
 	@bash scripts/dev-check.sh
@@ -26,12 +30,25 @@ lint: proto
 
 test-scripts:
 	@bash scripts/test/dev-check_test.sh
+	@python3 -m unittest discover -s deploy/testlab/tests -p 'test_*.py'
 
 infra:
 	docker compose -f deploy/compose/docker-compose.infra.yml up -d
 
 infra-down:
 	docker compose -f deploy/compose/docker-compose.infra.yml down
+
+testlab-up:
+	@bash deploy/testlab/up.sh
+
+testlab-down:
+	@bash deploy/testlab/down.sh
+
+testlab-rebuild:
+	@bash deploy/testlab/rebuild.sh
+
+testlab-verify:
+	@bash deploy/testlab/verify.sh
 
 proto:
 	@mkdir -p node/internal/pb

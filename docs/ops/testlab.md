@@ -1,0 +1,93 @@
+# 测试环境（T2-12）
+
+仅用于开发与验收的本地测试主机池，不进入生产 compose，也不进入默认 CI（`make verify` 不启动）。脚本位于 `deploy/testlab/`。
+
+## 1. 目标与资源约定
+
+- 支撑迭代 2 退出标准与 PRD 第 8 章资源发现、依赖分析的验收数据：Linux 70 台（60 台直连 + 10 台经二级跳板机）、二级跳板机 2 台、50 条跨主机连接与 1 条未归属主机连接数据库端口的夹具、含 10 条差异的导入清单。
+- Linux 池用本机 Docker 容器实现，不占用云主机：每容器限制 `--memory 64m --cpus 0.2`，实测常驻内存约 2–6 MiB，72 个容器合计约 0.3–0.5 GiB；16 GB 内存、Docker Desktop 分配 7.75 GB 的 macOS 可运行，实测一键重建约 53 秒。
+- **Windows 池由用户提供 4 台真实主机**（Windows Server 2012 R2 / 2016 / 2019 / 2022 各 1 台）。30 台 Windows 主机当前无法提供，迭代 2 按 4 台真实主机验收并如实记录偏差，不使用模拟容器冒充；迭代 9 最终验收前可用同一清单与验证脚本扩展。Windows 配置见第 5 节。
+- 容器共享 Docker 虚拟机内核，不代表各 Linux 发行版命令差异；CentOS 7 / RHEL 8 / Ubuntu 22.04 / openEuler 22.03 的采集兼容性由 T2-03 的快照/容器矩阵测试覆盖。中间件 10 类识别样例由 T2-09 的快照夹具覆盖，不在主机池内伪造 IIS、Oracle、SQL Server 等商业中间件。
+
+## 2. 拓扑
+
+```
+macOS 宿主机 / 采集节点容器（加入 cma-testlab-edge）
+  ├─ 直连 60 台：cma-lab-linux-01 ~ 60（edge 172.30.0.11 ~ 172.30.0.70:22）
+  │    宿主调试端口 127.0.0.1:22001 ~ 22060
+  └─ 一级跳板：cma-lab-jump1（edge 172.30.0.2，inner 172.31.0.2；宿主发布 127.0.0.1:22101）
+        └─ 二级跳板：cma-lab-jump2（inner 172.31.0.3:22）
+              └─ 经二级跳板 10 台：cma-lab-linux-61 ~ 70（inner 172.31.0.11 ~ 172.31.0.20:22）
+```
+
+- 网络：`cma-testlab-edge`（`172.30.0.0/24`）与 `cma-testlab-inner`（`172.31.0.0/24`，`--internal` 仅容器内可达）。`jump2` 与 61 ~ 70 号主机只挂在 inner 网络，只能经 `jump1` 访问。
+- 每级独立凭据：目标主机使用 `state/keys/host.key`，`jump1` 使用 `jump1.key`，`jump2` 使用 `jump2.key`；首次 `up.sh` 生成 ed25519 密钥（私钥权限 600），仅公钥只读挂载到容器，密钥在 `state/`（已 gitignore）。
+- 容器镜像 `cma-testlab-linux:local`（`debian:12-slim` + OpenSSH）：用户 `cma`，仅公钥认证、禁止 root 登录、允许 TCP 转发（ProxyJump 需要），每容器健康检查确认 22 端口监听。
+- **采集节点接入方式**：Docker Desktop（macOS）宿主机不能直连容器网段，采集节点或测试工具需以容器方式加入 `cma-testlab-edge` 网络，按 `state/inventory.json` 的 IP 与 22 端口访问（无需端口映射）；宿主手动调试可用 `state/ssh_config.host`（直连走 `127.0.0.1:22001..`，跳板链路走 `127.0.0.1:22101` 再 ProxyJump）。
+
+## 3. 一键操作
+
+```bash
+bash deploy/testlab/rebuild.sh            # 清理 → 启动 → 验证（默认 60 直连 + 10 经二级跳板）
+bash deploy/testlab/rebuild.sh --purge    # 同时删除 state（重新生成密钥与清单）
+bash deploy/testlab/up.sh                 # 启动（已存在容器/网络时拒绝并提示先 down）
+bash deploy/testlab/down.sh [--purge]     # 清理容器与网络；--purge 一并删除 state
+bash deploy/testlab/verify.sh             # 验证容器、SSH、二级跳板、连接夹具与 Windows 主机
+```
+
+Makefile 等价目标：`make testlab-up`、`make testlab-down`、`make testlab-rebuild`、`make testlab-verify`。
+
+可覆盖环境变量（快速验证时可缩小池子）：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `TESTLAB_DIRECT_HOSTS` | `60` | 直连 Linux 主机数（1 ~ 200） |
+| `TESTLAB_JUMP_HOSTS` | `10` | 经二级跳板机的 Linux 主机数（0 ~ 200） |
+| `TESTLAB_STATE_DIR` | `deploy/testlab/state` | 密钥、清单与验证结果目录 |
+| `TESTLAB_IMAGE` | `cma-testlab-linux:local` | 主机镜像 |
+| `TESTLAB_EDGE_NETWORK` / `TESTLAB_INNER_NETWORK` | `cma-testlab-edge` / `cma-testlab-inner` | 网络名 |
+| `TESTLAB_EDGE_SUBNET` / `TESTLAB_INNER_SUBNET` | `172.30.0.0/24` / `172.31.0.0/24` | 子网 |
+| `TESTLAB_WINDOWS_HOSTS` | `state/windows-hosts.tsv` | Windows 主机清单 |
+
+生成文件（`state/`，不入库）：
+
+| 文件 | 内容 |
+|---|---|
+| `inventory.json` | 拓扑、跳板机、Linux 主机（名称/访问方式/IP/密钥/宿主端口/跳板链）、`direct_targets`、`jump_targets`、汇总 |
+| `inventory.tsv` | 同上的制表符清单，供脚本与后续任务消费 |
+| `containers.tsv` | 容器启动清单（名称、角色、密钥、edge/inner IP、宿主端口） |
+| `fixtures.json` | 连接夹具计划（监听主机与端口、客户端与目标、预期条数） |
+| `ssh_config` | 供加入 edge 网络的辅助容器使用（密钥路径 `/testlab/keys`） |
+| `ssh_config.host` | 供宿主机手动调试（直连走 `127.0.0.1:220xx`，跳板经 `jump1`） |
+
+## 4. 预置验收数据
+
+| 数据 | 内容 | 验证方式 |
+|---|---|---|
+| Linux 主机池 | 70 台：60 台直连 + 10 台经二级跳板（`cma-lab-linux-01` ~ `70`） | 容器 72/72 运行且健康；SSH 72/72（含 2 台跳板机） |
+| 二级跳板链路 | `jump1 → jump2 → linux-61..70`，每级独立密钥 | `verify.sh` 逐台校验主机名（10/10） |
+| 跨主机连接 | 50 条：直连主机 11 ~ 60 各连到监听主机 01 ~ 10 的 8080 端口（每个客户端 1 条） | 监听主机 `ss` 已建立连接计数 50/50 |
+| 未归属主机连接数据库 | 1 条：直连主机 60 → 主机 01 的 3306 端口 | 监听主机 3306 已建立连接计数 1/1 |
+| 导入差异清单 | `deploy/testlab/fixtures/asset-import-10-diff.csv`：4 条已匹配（11 ~ 14）、4 条字段冲突（15 ~ 18）、2 条清单有未采集（172.30.0.201 / .202） | 供 T3-09 导入验收；默认 70 台 Linux 全采集时「已采集清单无」为 62 台（不含 Windows 4 台；Windows 接入后为 66 台） |
+
+连接夹具由主机镜像内的 `/opt/testlab/tcp_hold.py` 保持：监听主机在 8080/3306 接受并持有连接，客户端主机重试连接后常驻。连接记录在 `ss -tnp` / `/proc/net/tcp` 中可见，进程为 `python3`；依赖分析需按端口（8080/3306）与进程区分夹具连接与 SSH 自身连接。
+
+## 5. Windows 主机池（用户提供）
+
+1. 复制 `deploy/testlab/windows/hosts.example.tsv` 为 `deploy/testlab/state/windows-hosts.tsv`（已 gitignore，不入库），填写 4 台真实主机：名称、IP、版本、WinRM 端口（5985/5986）、SSH 端口/用户/私钥（无则填 `-`）。**不要把密码写入仓库**。
+2. 执行 `bash deploy/testlab/windows/verify-windows.sh` 或 `bash deploy/testlab/verify.sh`：检查 WinRM 端口 TCP 可达；配置了 SSH 私钥时额外校验 SSH 登录。`verify.sh` 在未配置清单时标记 Windows 为 skipped，不判失败；配置后纳入总体结果。
+3. 开工 T2-05（Windows 采集器）前需要用户提供：4 台主机的版本对应关系、IP/主机名、登录方式（WinRM 是否已开启、端口与凭据，凭据单独提供且不写仓库/日志），或提供 SSH 用于执行开启 WinRM 的脚本。
+
+## 6. 验证记录（2026-12-17）
+
+- `bash deploy/testlab/rebuild.sh`（默认 60 + 10）：清理 → 构建镜像 → 72 容器就绪 → 夹具启动 → 验证全部通过，耗时约 53 秒。
+- `deploy/testlab/verify-result.json`：容器 72/72 运行且健康（`direct` 60、`jump-target` 10、`jump1`/`jump2` 各 1）；SSH 72/72（直连 60/60、经二级跳板 10/10、跳板机 2/2）；夹具跨主机连接 50/50、数据库连接 1/1；Windows skipped（未配置用户主机）。
+- 宿主手动调试：`ssh -F deploy/testlab/state/ssh_config.host cma-lab-linux-01 hostname` 与 `cma-lab-linux-03`（二级跳板）均返回主机名。
+- `make test-scripts`：新增 `deploy/testlab/tests/test_plan.py` 7 个单元测试（拓扑、IP/端口唯一、连接夹具、小规模与无跳板场景、非法输入、生成文件、CLI），无需 Docker。
+
+## 7. 边界与遗留
+
+- 迭代 2 退出标准原为「Linux 70 台、Windows 30 台、经跳板机 10 台」，按用户决定 Windows 使用 4 台真实主机，30 台偏差记录在迭代 2 报告；不修改 `docs/REQUIREMENTS.md` 第 8 章。
+- 长耗时容器池不进入默认 CI；CI 只运行不依赖 Docker 的拓扑单元测试。
+- 宿主无法直连容器网段是 Docker Desktop（macOS）的限制；Linux 宿主或采集节点容器加入 `cma-testlab-edge` 后可直接访问容器 IP:22。
+- 中间件 10 类识别、性能 14 天数据、对象存储/数据库迁移的大数据量验收数据不在本迭代预置范围，分别由 T2-09 快照夹具与迭代 3 / 7 / 8 环境任务覆盖。

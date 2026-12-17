@@ -1,0 +1,71 @@
+{
+  "generated_at": "2026-12-17T04:30:53+00:00",
+  "ok": true,
+  "image": "cma-testlab-linux:local",
+  "linux_hosts": 70,
+  "direct_hosts": 60,
+  "jump_target_hosts": 10,
+  "jump_hosts": 2,
+  "containers": {
+    "ok": true,
+    "expected": 72,
+    "running": 72,
+    "healthy": 72,
+    "missing": [],
+    "extra": [],
+    "by_role": {
+      "jump-target": 10,
+      "jump2": 1,
+      "jump1": 1,
+      "direct": 60
+    }
+  },
+  "ssh": {
+    "total": 72,
+    "passed": 72,
+    "failed": 0,
+    "groups": {
+      "linux": {
+        "total": 70,
+        "passed": 70
+      },
+      "direct": {
+        "total": 60,
+        "passed": 60
+      },
+      "jump_targets": {
+        "total": 10,
+        "passed": 10
+      },
+      "jump_hosts": {
+        "total": 2,
+        "passed": 2
+      }
+    },
+    "failures": [],
+    "ok": true
+  },
+  "jump_chain": {
+    "via_jump_hosts": 10,
+    "passed": 10,
+    "jump_hosts": 2
+  },
+  "fixtures": {
+    "ok": true,
+    "cross": {
+      "actual": 50,
+      "expected": 50
+    },
+    "db": {
+      "actual": 1,
+      "expected": 1
+    },
+    "errors": []
+  },
+  "windows": {
+    "configured": false,
+    "ok": true,
+    "status": "skipped",
+    "reason": "未配置 Windows 主机清单（用户提供 4 台真实主机后填写）"
+  }
+}
