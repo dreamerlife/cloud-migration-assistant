@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
 import Components from 'unplugin-vue-components/vite'
+import Icons from 'unplugin-icons/vite'
 import { fileURLToPath, URL } from 'node:url'
 
 // 按组件子路径导入 Element Plus，避免入口文件把全部组件带进产物；样式统一由 main.ts 引入
@@ -43,7 +44,6 @@ function elementPlusSubpathResolver() {
     type: 'component' as const,
     resolve(name: string) {
       if (!/^El[A-Z]/.test(name)) return undefined
-      if (/^ElIcon[A-Z]/.test(name)) return { name: name.slice(2), from: '@element-plus/icons-vue' }
       const folder = EP_GROUPED_COMPONENTS[name] ?? toKebab(name)
       return { name, from: `element-plus/es/components/${folder}/index` }
     }
@@ -54,7 +54,8 @@ export default defineConfig({
   plugins: [
     vue(),
     UnoCSS(),
-    Components({ dts: false, resolvers: [elementPlusSubpathResolver()] })
+    Components({ dts: false, resolvers: [elementPlusSubpathResolver()] }),
+    Icons({ compiler: 'vue3' })
   ],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: { port: 5173, proxy: { '/api': 'http://localhost:8080' } },

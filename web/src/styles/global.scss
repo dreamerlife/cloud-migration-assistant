@@ -1,9 +1,26 @@
+:root {
+  // 规范 2.5 / 4.2 / 4.3 中写死的设计值，统一收进变量
+  --menu-text-color: #29343d;
+  --menu-icon-color: #6b6b6b;
+  --avatar-bg: linear-gradient(135deg, #165dff, #5d87ff);
+  --badge-color: #ff3860;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 html,
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
   color: var(--art-gray-900);
   background: var(--default-bg-color);
+  -webkit-font-smoothing: antialiased;
 }
 
 .page-content {
@@ -11,4 +28,89 @@ body {
   background: var(--default-box-color);
   border: 1px solid var(--art-card-border);
   border-radius: var(--radius-page);
+}
+
+// 卡片与圆角派生（QDS-FE 2.4）
+.art-card {
+  padding: 20px;
+  background: var(--default-box-color);
+  border: 1px solid var(--art-card-border);
+  border-radius: var(--radius-card);
+  transition: box-shadow 0.2s;
+}
+
+.art-card-sm {
+  border-radius: var(--radius-card-sm);
+}
+
+.art-card-xs {
+  border-radius: var(--radius-card-xs);
+}
+
+.rounded-custom-sm {
+  border-radius: var(--radius-sm);
+}
+
+.rounded-custom-xs {
+  border-radius: var(--radius-xs);
+}
+
+// 列表页根节点：撑满内容区剩余高度（QDS-FE 4.5）
+.art-full-height {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+// 表格卡片：圆角 r/2 + 2px，卡片主体内部滚动（QDS-FE 2.4 / 4.5）
+.art-table-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--default-box-color);
+  border: 1px solid var(--art-card-border);
+  border-radius: var(--radius-page);
+
+  .el-card__body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+}
+
+// 折叠菜单弹出层（QDS-FE 4.2：内边距 8px、项高 40px、项间距 5px、圆角 6px）
+.el-menu--popup {
+  padding: 8px;
+
+  .el-menu-item,
+  .el-sub-menu__title {
+    height: 40px;
+    margin-bottom: 5px;
+    font-size: var(--menu-font-size, 14px);
+    line-height: 40px;
+    border-radius: 6px;
+
+    &:last-child {
+      margin-bottom: 0;
+    }
+
+    &:hover {
+      background: var(--art-gray-200);
+    }
+
+    &.is-active {
+      color: var(--theme-color);
+      background: var(--el-color-primary-light-9);
+    }
+  }
+}
+
+// 移动端去除点击高亮（QDS-FE 4.6）
+@media (width <= 1180px) {
+  html,
+  body {
+    -webkit-tap-highlight-color: transparent;
+  }
 }

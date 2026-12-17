@@ -4,39 +4,34 @@ import { PERMS, READ_PERMS } from '@/types/role'
 import type { AuthUser, TokenResponse } from '@/api/auth'
 import type { Project } from '@/api/projects'
 
-const TOKEN_KEY = 'cma.token'
-const REFRESH_KEY = 'cma.refreshToken'
-const PROJECT_KEY = 'cma.projectId'
+const PERSIST_KEY = 'cma.session'
 
-function readStorage(key: string): string {
-  try {
-    return typeof localStorage === 'undefined' ? '' : (localStorage.getItem(key) ?? '')
-  } catch {
-    return ''
-  }
-}
-
-function writeStorage(key: string, value: string) {
-  try {
+/** 持久化存储适配：令牌、刷新令牌与当前项目都为空时移除存储项 */
+const sessionStorage = {
+  getItem: (key: string) => (typeof localStorage === 'undefined' ? null : localStorage.getItem(key)),
+  setItem: (key: string, value: string) => {
     if (typeof localStorage === 'undefined') return
-    if (value) localStorage.setItem(key, value)
-    else localStorage.removeItem(key)
-  } catch {
-    // 存储不可用时仅在内存中保留
+    try {
+      const state = JSON.parse(value) as { token?: string; refreshToken?: string; projectId?: string }
+      if (!state.token && !state.refreshToken && !state.projectId) localStorage.removeItem(key)
+      else localStorage.setItem(key, value)
+    } catch {
+      // 存储不可用时仅在内存中保留
+    }
   }
 }
 
 export const useSession = defineStore('session', {
   state: () => ({
-    token: readStorage(TOKEN_KEY),
-    refreshToken: readStorage(REFRESH_KEY),
+    token: '',
+    refreshToken: '',
     userId: '',
     tenantId: '',
     email: '',
     name: '',
     /** 当前项目中的角色；未选择项目时为空 */
     role: '' as Role | '',
-    projectId: readStorage(PROJECT_KEY),
+    projectId: '',
     projectName: '',
     archived: false,
     /** 客户角色只能查看已定版结果（PRD 2.1）；定版接口在 T5 落地 */
@@ -45,6 +40,11 @@ export const useSession = defineStore('session', {
     /** 会话与项目是否已加载完成 */
     ready: false
   }),
+  persist: {
+    key: PERSIST_KEY,
+    storage: sessionStorage,
+    pick: ['token', 'refreshToken', 'projectId']
+  },
   getters: {
     isAuthenticated: (s) => s.token.length > 0,
     /** 当前角色是否具备该权限码，不考虑归档与定版（取消归档等归档后仍需可用的入口用它判断） */
@@ -61,7 +61,6 @@ export const useSession = defineStore('session', {
   actions: {
     setToken(token: string) {
       this.token = token
-      writeStorage(TOKEN_KEY, token)
     },
     setRole(role: Role) {
       this.role = role
@@ -76,7 +75,6 @@ export const useSession = defineStore('session', {
     applyTokens(result: TokenResponse) {
       this.setToken(result.accessToken)
       this.refreshToken = result.refreshToken
-      writeStorage(REFRESH_KEY, result.refreshToken)
       this.applyUser(result.user)
     },
     /** 载入项目列表；保留仍可访问的已选项目，否则选第一个 */
@@ -94,7 +92,6 @@ export const useSession = defineStore('session', {
       this.role = project.role ?? ''
       this.archived = project.status === 'archived'
       this.hasFrozenVersion = false
-      writeStorage(PROJECT_KEY, project.id)
       return true
     },
     /** 项目列表中某一项更新后同步当前项目状态（编辑、归档、取消归档） */
@@ -110,7 +107,6 @@ export const useSession = defineStore('session', {
       this.role = ''
       this.archived = false
       this.hasFrozenVersion = false
-      writeStorage(PROJECT_KEY, '')
     },
     clear() {
       this.token = ''
@@ -122,8 +118,6 @@ export const useSession = defineStore('session', {
       this.projects = []
       this.ready = true
       this.resetProject()
-      writeStorage(TOKEN_KEY, '')
-      writeStorage(REFRESH_KEY, '')
     }
   }
 })
