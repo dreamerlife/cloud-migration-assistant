@@ -20,7 +20,7 @@
 | V1.2 | 2026-12-11 | 郑鑫 | 与 PRD V1.4 对齐：迁移执行节点独立镜像、数据库前置检查；定稿 |
 | V1.3 | 2026-12-15 | 郑鑫 | 写回迭代 0 实施决定：实施补充设计决定 5 处、Go 1.26、GitHub Actions CI、MinIO 自建镜像、OpenAPI 生成方式；补登记 ADR-09、ADR-14 ~ ADR-16 |
 | V1.4 | 2026-12-16 | 郑鑫 | 按迭代 0 技术验证评审写回：Agent 短连接采集按内核能力分档与回退标记（ADR-10）、rclone 固定版本与属性同步步骤（ADR-12）、云 API 缺失项经能力上报与主机内采集/客户导入补齐（ADR-13）；需求依据更新为 PRD V1.5 |
-| V1.5 | 2026-12-16 | 郑鑫 | 按迭代 1 评审修订 5.4 多租户隔离：FORCE ROW LEVEL SECURITY、`node_directory` 与无租户上下文路径（节点注册/握手/gRPC 回调/定时任务）、非超级用户应用账号与备份恢复约束；10.1 仓库目录同步根目录管理与报告文档布局 |
+| V1.5 | 2026-12-16 | 郑鑫 | 按迭代 1 评审修订 5.4 多租户隔离：FORCE ROW LEVEL SECURITY、`node_directory` 与无租户上下文路径（节点注册/握手/gRPC 回调/定时任务）、非超级用户应用账号与备份恢复约束；10.1 注明仓库只发布工程与发布文档，实施计划/任务进展/迭代报告由项目本地维护 |
 
 ---
 
@@ -459,8 +459,6 @@ public interface CloudProvider {
 cloud-migration-assistant/
 ├── README.md                    # 项目说明
 ├── CHANGELOG.md                 # 版本变更记录
-├── IMPLEMENTATION.md            # 一期实施计划与任务进展（附录 B）
-├── iterations/                  # 迭代交付报告与模板
 ├── web/                         # 前端（Vue 3 + QDS-FE）
 │   ├── src/
 │   │   ├── api/                 # 由 OpenAPI 生成的请求与类型
@@ -510,7 +508,7 @@ cloud-migration-assistant/
 │   ├── images/                  # 自建镜像构建（MinIO，ADR-15）
 │   ├── offline/                 # 离线包构建脚本
 │   └── test/                    # 技术验证环境（不进入生产部署）
-├── docs/                        # 工程技术文档（PRD、架构、接口、数据库、协议、ADR、运维、交付材料、界面规则）
+├── docs/                        # 工程技术文档（PRD 与架构唯一版本、接口、数据库、协议、ADR、运维、交付材料、界面规则）
 └── .github/workflows/           # GitHub Actions 流水线（ADR-14）
 ```
 
