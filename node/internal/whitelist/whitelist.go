@@ -46,6 +46,7 @@ var windowsCommands = []string{
 	`Get-CimInstance Win32_ComputerSystem | Select-Object Name,TotalPhysicalMemory,NumberOfLogicalProcessors | ConvertTo-Json -Compress`,
 	`Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | ConvertTo-Json -Compress`,
 	`Get-TimeZone | Select-Object Id,DisplayName | ConvertTo-Json -Compress`,
+	`Get-CimInstance Win32_TimeZone | Select-Object Caption,StandardName | ConvertTo-Json -Compress`,
 	`Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' | Select-Object NtpServer,Type | ConvertTo-Json -Compress`,
 	`Get-Service w32time | Select-Object Name,Status | ConvertTo-Json -Compress`,
 	`Get-CimInstance Win32_DiskDrive | Select-Object Index,Model,Size,MediaType | ConvertTo-Json -Compress`,

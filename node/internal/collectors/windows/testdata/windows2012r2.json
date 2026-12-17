@@ -17,7 +17,12 @@
       "exit": 0
     },
     "Get-TimeZone | Select-Object Id,DisplayName | ConvertTo-Json -Compress": {
-      "stdout": "{\"Id\": \"China Standard Time\", \"DisplayName\": \"(UTC+08:00) Beijing, Chongqing, Hong Kong, Urumqi\"}",
+      "stdout": "",
+      "stderr": "Get-TimeZone : The term 'Get-TimeZone' is not recognized as the name of a cmdlet.",
+      "exit": 1
+    },
+    "Get-CimInstance Win32_TimeZone | Select-Object Caption,StandardName | ConvertTo-Json -Compress": {
+      "stdout": "{\"Caption\": \"(UTC+08:00) Beijing, Chongqing, Hong Kong, Urumqi\", \"StandardName\": \"China Standard Time\"}",
       "stderr": "",
       "exit": 0
     },

@@ -185,8 +185,25 @@ func collectSystem(s *collectState) error {
 		if parseErr == nil {
 			s.payload.System.Timezone = tz.Id
 		}
-	} else {
-		s.gap("timezone", "Get-TimeZone failed")
+	}
+	if s.payload.System.Timezone == "" {
+		// Windows Server 2012 R2 默认 PowerShell 4 无 Get-TimeZone，回退 Win32_TimeZone（CIM）
+		fallback, err := s.run(CmdTimeZoneFallback)
+		if err != nil {
+			return err
+		}
+		if ok(fallback) {
+			tz, parseErr := decodeObject[struct {
+				Caption      string
+				StandardName string
+			}](fallback.Stdout)
+			if parseErr == nil {
+				s.payload.System.Timezone = firstNonEmpty(tz.StandardName, tz.Caption)
+			}
+		}
+	}
+	if s.payload.System.Timezone == "" {
+		s.gap("timezone", "Get-TimeZone and Win32_TimeZone failed")
 	}
 
 	ntpRes, err := s.run(CmdNTP)

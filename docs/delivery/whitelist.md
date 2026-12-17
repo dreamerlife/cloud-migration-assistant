@@ -69,6 +69,7 @@ Windows 命令按整条只读 PowerShell 精确匹配（允许管道与 `$` 变�
 | `Get-CimInstance Win32_ComputerSystem \| Select-Object Name,TotalPhysicalMemory,NumberOfLogicalProcessors \| ConvertTo-Json -Compress` | 主机名、内存、逻辑 CPU |
 | `Get-CimInstance Win32_Processor \| Select-Object Name,NumberOfCores,NumberOfLogicalProcessors \| ConvertTo-Json -Compress` | CPU |
 | `Get-TimeZone \| Select-Object Id,DisplayName \| ConvertTo-Json -Compress` | 时区 |
+| `Get-CimInstance Win32_TimeZone \| Select-Object Caption,StandardName \| ConvertTo-Json -Compress` | 时区回退（Windows Server 2012 R2 无 `Get-TimeZone`） |
 | `Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' \| Select-Object NtpServer,Type \| ConvertTo-Json -Compress` | NTP 服务器 |
 | `Get-Service w32time \| Select-Object Name,Status \| ConvertTo-Json -Compress` | 时间服务状态 |
 | `Get-CimInstance Win32_DiskDrive \| Select-Object Index,Model,Size,MediaType \| ConvertTo-Json -Compress` | 磁盘设备 |

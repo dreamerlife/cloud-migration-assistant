@@ -21,6 +21,11 @@
       "stderr": "",
       "exit": 0
     },
+    "Get-CimInstance Win32_TimeZone | Select-Object Caption,StandardName | ConvertTo-Json -Compress": {
+      "stdout": "{\"Caption\": \"(UTC+08:00) Beijing, Chongqing, Hong Kong, Urumqi\", \"StandardName\": \"China Standard Time\"}",
+      "stderr": "",
+      "exit": 0
+    },
     "Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters' | Select-Object NtpServer,Type | ConvertTo-Json -Compress": {
       "stdout": "{\"NtpServer\": \"time.windows.com,0x9 10.0.0.2,0x9\", \"Type\": \"NT5DS\"}",
       "stderr": "",
