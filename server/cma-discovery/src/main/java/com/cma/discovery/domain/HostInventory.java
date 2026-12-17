@@ -18,7 +18,11 @@ public record HostInventory(List<ProcessInfo> processes, List<PortInfo> listenin
                             List<PackageInfo> packages, List<ServiceInfo> services,
                             List<MountInfo> mounts) {
 
-    public record ProcessInfo(int pid, String comm, String args) {
+    public record ProcessInfo(int pid, String user, String comm, String args) {
+
+        public ProcessInfo(int pid, String comm, String args) {
+            this(pid, null, comm, args);
+        }
     }
 
     public record PortInfo(String protocol, String address, int port, String process, int pid) {
@@ -49,6 +53,20 @@ public record HostInventory(List<ProcessInfo> processes, List<PortInfo> listenin
     public boolean hasData() {
         return !processes.isEmpty() || !listeningPorts.isEmpty() || !packages.isEmpty() || !services.isEmpty()
                 || !mounts.isEmpty();
+    }
+
+    /** 按给定顺序取首个含运行时数据的快照清单；全部为空时返回空清单（T2-09、T2-11 共用） */
+    public static HostInventory firstWithData(List<String> payloads, ObjectMapper mapper) {
+        if (payloads == null) {
+            return empty();
+        }
+        for (String payload : payloads) {
+            HostInventory candidate = parse(payload, mapper);
+            if (candidate.hasData()) {
+                return candidate;
+            }
+        }
+        return empty();
     }
 
     /** 解析单个 payload；非法 JSON 或非对象返回空清单，缺失/类型不符的数组项被忽略并去重 */
@@ -83,6 +101,7 @@ public record HostInventory(List<ProcessInfo> processes, List<PortInfo> listenin
             if (node == null || !node.isObject()) {
                 continue;
             }
+            String user = text(node, "user");
             String comm = text(node, "comm");
             String args = text(node, "args");
             if (comm == null && args == null) {
@@ -90,7 +109,7 @@ public record HostInventory(List<ProcessInfo> processes, List<PortInfo> listenin
             }
             int pid = integer(node, "pid");
             if (seen.add(pid + "|" + lower(comm) + "|" + args)) {
-                result.add(new ProcessInfo(pid, comm, args));
+                result.add(new ProcessInfo(pid, user, comm, args));
             }
         }
         return result;

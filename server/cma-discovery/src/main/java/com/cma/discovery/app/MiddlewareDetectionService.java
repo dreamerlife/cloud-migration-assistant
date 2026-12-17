@@ -36,14 +36,7 @@ public class MiddlewareDetectionService {
             return;
         }
         List<String> payloads = repository.findPayloadsByPriority(tenantId, projectId, hostId);
-        HostInventory inventory = HostInventory.empty();
-        for (String payload : payloads) {
-            HostInventory candidate = HostInventory.parse(payload, mapper);
-            if (candidate.hasData()) {
-                inventory = candidate;
-                break;
-            }
-        }
+        HostInventory inventory = HostInventory.firstWithData(payloads, mapper);
         MiddlewareDetector.Result result = MiddlewareDetector.detect(inventory);
         repository.replace(tenantId, projectId, hostId, result.roles(), result.middleware(), clock.instant());
     }

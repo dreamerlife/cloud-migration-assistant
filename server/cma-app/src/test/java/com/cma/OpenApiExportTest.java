@@ -6,6 +6,7 @@ import com.cma.config.OpenApiConfig;
 import com.cma.discovery.api.CollectTaskStream;
 import com.cma.discovery.app.CollectTaskService;
 import com.cma.discovery.app.CredentialService;
+import com.cma.discovery.app.HostQueryService;
 import com.cma.platform.audit.AuditQueryService;
 import com.cma.platform.audit.AuditService;
 import com.cma.nodegateway.api.NodeStatusStream;
@@ -141,6 +142,11 @@ class OpenApiExportTest {
         @Bean
         CollectTaskStream collectTaskStream() {
             return Mockito.mock(CollectTaskStream.class);
+        }
+
+        @Bean
+        HostQueryService hostQueryService() {
+            return Mockito.mock(HostQueryService.class);
         }
     }
 

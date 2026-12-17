@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V10 |
+| 当前版本 | V11 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -268,6 +268,10 @@
 | （约束） | `unique (project_id, ip)` | — | — |
 | （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |
 | （约束） | `host_project_hostname_noip_uniq` | `unique (tenant_id, project_id, lower(hostname)) where ip is null and hostname is not null` | 同一项目仅一条无 IP 同名主机（V9，T2-08） |
+| （索引） | `host_project_updated_idx` | `(tenant_id, project_id, updated_at desc, id desc)` | 资源清单分页（V11，T2-11） |
+| （索引） | `host_project_app_idx` | `(tenant_id, project_id, app_id) where app_id is not null` | 按应用筛选（V11，T2-11） |
+| （索引） | `host_sources_gin_idx` | `gin (sources)` | 按来源筛选（V11，T2-11） |
+| （索引） | `host_flags_gin_idx` | `gin (flags)` | 按标签筛选（V11，T2-11） |
 
 ### host_snapshot
 
