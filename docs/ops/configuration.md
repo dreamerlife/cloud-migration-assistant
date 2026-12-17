@@ -90,6 +90,8 @@ chmod 600 "$CA_DIR/ca.key"
 
 跳板机（T2-04）：按 `CollectTask.jump_hosts` 顺序经 SSH `direct-tcpip` 建立多级 ProxyJump 隧道（支持一级或多级），每级按各自 `credential_alias` 从节点 vault 读取独立凭据（`ssh_password` / `ssh_key`，支持私钥口令）；任一跳或目标主机失败按原因码分类并关闭已建立的全部连接；会话关闭时按建立顺序逆序关闭全部连接。主机密钥校验对跳板机与目标主机统一生效（`ssh_known_hosts` / `ssh_insecure_ignore_host_key`），默认拒绝未知主机密钥。
 
+Windows WinRM 采集器（T2-05）：使用节点 vault 中的 `winrm_password` 凭据，经 NTLM 认证连接 WinRM；目标未指定端口时先尝试 `5985 HTTP`，连接被拒绝/非 WinRM 响应再尝试 `5986 HTTPS`（HTTPS 使用系统根证书校验，可由 `windows.Options.TLSConfig` 注入自定义信任根），目标写成 `host:port` 时只尝试该端口（5986 自动 HTTPS）；连接失败归类 `winrm_disabled`（WinRM 未开启）、认证失败 `credential_invalid`、超时 `connect_timeout`、其他网络错误 `network_unreachable`。开启脚本与组策略步骤见 `deploy/scripts/enable-winrm.ps1` 与 `docs/ops/winrm-gpo.md`；只读 PowerShell 白名单见 `docs/delivery/whitelist.md`。
+
 ### 本地上报队列（T1-10）
 
 节点在 `data_dir` 下维护 SQLite 数据库 `upload.db`（WAL 模式、单连接），缓存断连期间的业务上报：

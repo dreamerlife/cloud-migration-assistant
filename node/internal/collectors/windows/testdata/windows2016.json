@@ -1,0 +1,120 @@
+{
+  "distro": "windows2016",
+  "commands": {
+    "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture,CSName | ConvertTo-Json -Compress": {
+      "stdout": "{\"Caption\": \"Microsoft Windows Server 2016 Standard\", \"Version\": \"10.0\", \"BuildNumber\": \"14393\", \"OSArchitecture\": \"64-bit\", \"CSName\": \"WIN-WEB-01\"}",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-CimInstance Win32_ComputerSystem | Select-Object Name,TotalPhysicalMemory,NumberOfLogicalProcessors | ConvertTo-Json -Compress": {
+      "stdout": "{\"Name\": \"WIN-WEB-01\", \"TotalPhysicalMemory\": 8589934592, \"NumberOfLogicalProcessors\": 4}",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | ConvertTo-Json -Compress": {
+      "stdout": "[{\"Name\": \"Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz\", \"NumberOfCores\": 2, \"NumberOfLogicalProcessors\": 4}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-TimeZone | Select-Object Id,DisplayName | ConvertTo-Json -Compress": {
+      "stdout": "{\"Id\": \"China Standard Time\", \"DisplayName\": \"(UTC+08:00) Beijing, Chongqing, Hong Kong, Urumqi\"}",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters' | Select-Object NtpServer,Type | ConvertTo-Json -Compress": {
+      "stdout": "{\"NtpServer\": \"time.windows.com,0x9 10.0.0.2,0x9\", \"Type\": \"NT5DS\"}",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-Service w32time | Select-Object Name,Status | ConvertTo-Json -Compress": {
+      "stdout": "{\"Name\": \"w32time\", \"Status\": \"Running\"}",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-CimInstance Win32_DiskDrive | Select-Object Index,Model,Size,MediaType | ConvertTo-Json -Compress": {
+      "stdout": "[{\"Index\": 0, \"Model\": \"Virtual Disk\", \"Size\": 107374182400, \"MediaType\": \"Fixed hard disk media\"}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-CimInstance Win32_LogicalDisk -Filter \"DriveType=3\" | Select-Object DeviceID,VolumeName,FileSystem,Size,FreeSpace | ConvertTo-Json -Compress": {
+      "stdout": "[{\"DeviceID\": \"C:\", \"VolumeName\": \"System\", \"FileSystem\": \"NTFS\", \"Size\": 107374182400, \"FreeSpace\": 64424509440}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-Volume | Select-Object DriveLetter,FileSystemLabel,FileSystem,Size,SizeRemaining,DriveType | ConvertTo-Json -Compress": {
+      "stdout": "[{\"DriveLetter\": \"C\", \"FileSystemLabel\": \"System\", \"FileSystem\": \"NTFS\", \"Size\": 107374182400, \"SizeRemaining\": 64424509440, \"DriveType\": \"Fixed\"}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-NetIPAddress | Select-Object InterfaceAlias,InterfaceIndex,IPAddress,AddressFamily,PrefixLength | ConvertTo-Json -Compress": {
+      "stdout": "[{\"InterfaceAlias\": \"Ethernet0\", \"InterfaceIndex\": 12, \"IPAddress\": \"10.0.0.20\", \"AddressFamily\": \"IPv4\", \"PrefixLength\": 24}, {\"InterfaceAlias\": \"Loopback Pseudo-Interface 1\", \"InterfaceIndex\": 1, \"IPAddress\": \"127.0.0.1\", \"AddressFamily\": \"IPv4\", \"PrefixLength\": 8}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-NetRoute -AddressFamily IPv4 | Select-Object DestinationPrefix,NextHop,InterfaceIndex,RouteMetric | ConvertTo-Json -Compress": {
+      "stdout": "[{\"DestinationPrefix\": \"0.0.0.0/0\", \"NextHop\": \"10.0.0.1\", \"InterfaceIndex\": 12, \"RouteMetric\": 0}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-NetTCPConnection | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,State,OwningProcess | ConvertTo-Json -Compress": {
+      "stdout": "[{\"LocalAddress\": \"0.0.0.0\", \"LocalPort\": 3389, \"RemoteAddress\": \"0.0.0.0\", \"RemotePort\": 0, \"State\": \"Listen\", \"OwningProcess\": 1000}, {\"LocalAddress\": \"0.0.0.0\", \"LocalPort\": 5985, \"RemoteAddress\": \"0.0.0.0\", \"RemotePort\": 0, \"State\": \"Listen\", \"OwningProcess\": 1001}, {\"LocalAddress\": \"10.0.0.20\", \"LocalPort\": 50000, \"RemoteAddress\": \"10.0.0.30\", \"RemotePort\": 443, \"State\": \"Established\", \"OwningProcess\": 2000}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-NetUDPEndpoint | Select-Object LocalAddress,LocalPort,OwningProcess | ConvertTo-Json -Compress": {
+      "stdout": "[{\"LocalAddress\": \"0.0.0.0\", \"LocalPort\": 123, \"OwningProcess\": 3000}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-CimInstance Win32_NetworkAdapterConfiguration -Filter \"IPEnabled=True\" | Select-Object Description,MACAddress,IPAddress,DefaultIPGateway,DNSServerSearchOrder | ConvertTo-Json -Compress -Depth 4": {
+      "stdout": "[{\"Description\": \"Microsoft Hyper-V Network Adapter\", \"MACAddress\": \"00-15-5D-01-02-03\", \"IPAddress\": [\"10.0.0.20\"], \"DefaultIPGateway\": [\"10.0.0.1\"], \"DNSServerSearchOrder\": [\"10.0.0.2\", \"8.8.8.8\"]}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress": {
+      "stdout": "[{\"ProcessId\": 1000, \"Name\": \"svchost.exe\", \"CommandLine\": \"C:\\\\Windows\\\\System32\\\\svchost.exe -k termsvcs\"}, {\"ProcessId\": 1001, \"Name\": \"svchost.exe\", \"CommandLine\": \"C:\\\\Windows\\\\System32\\\\svchost.exe -k winrm\"}, {\"ProcessId\": 2000, \"Name\": \"w3wp.exe\", \"CommandLine\": null}, {\"ProcessId\": 3000, \"Name\": \"w32time.exe\", \"CommandLine\": \"C:\\\\Windows\\\\System32\\\\w32time.exe\"}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-CimInstance Win32_Service | Select-Object Name,DisplayName,State,StartMode,PathName | ConvertTo-Json -Compress": {
+      "stdout": "[{\"Name\": \"WinRM\", \"DisplayName\": \"Windows Remote Management (WS-Management)\", \"State\": \"Running\", \"StartMode\": \"Auto\", \"PathName\": \"svchost.exe -k winrm\"}, {\"Name\": \"W3SVC\", \"DisplayName\": \"World Wide Web Publishing Service\", \"State\": \"Running\", \"StartMode\": \"Auto\", \"PathName\": \"svchost.exe -k iissvcs\"}, {\"Name\": \"Spooler\", \"DisplayName\": \"Print Spooler\", \"State\": \"Stopped\", \"StartMode\": \"Manual\", \"PathName\": \"spoolsv.exe\"}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-ScheduledTask | Select-Object TaskName,TaskPath,State | ConvertTo-Json -Compress": {
+      "stdout": "[{\"TaskName\": \"Backup\", \"TaskPath\": \"\\\\\", \"State\": \"Ready\"}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Select-Object DisplayName,DisplayVersion,Publisher,InstallDate | Where-Object { $_.DisplayName } | ConvertTo-Json -Compress": {
+      "stdout": "[{\"DisplayName\": \"Google Chrome\", \"DisplayVersion\": \"120.0.6099.109\", \"Publisher\": \"Google LLC\", \"InstallDate\": \"20240101\"}, {\"DisplayName\": \"Microsoft SQL Server 2019\", \"DisplayVersion\": \"15.0.2000.5\", \"Publisher\": \"Microsoft Corporation\", \"InstallDate\": \"20240201\"}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-ItemProperty 'HKLM:\\Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Select-Object DisplayName,DisplayVersion,Publisher,InstallDate | Where-Object { $_.DisplayName } | ConvertTo-Json -Compress": {
+      "stdout": "[]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-SmbMapping | Select-Object LocalPath,RemotePath,Status | ConvertTo-Json -Compress": {
+      "stdout": "[{\"LocalPath\": \"Z:\", \"RemotePath\": \"\\\\\\\\10.0.0.40\\\\share\", \"Status\": \"Ok\"}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Get-ChildItem Cert:\\LocalMachine\\My | Select-Object Subject,Thumbprint,NotAfter,DnsNameList | ConvertTo-Json -Compress -Depth 4": {
+      "stdout": "[{\"Subject\": \"CN=web.example.com, O=Example\", \"Thumbprint\": \"AABBCCDDEEFF00112233445566778899AABBCCDD\", \"NotAfter\": \"2027-06-01T12:00:00\", \"DnsNameList\": [{\"Unicode\": \"web.example.com\"}, {\"Unicode\": \"www.example.com\"}]}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Import-Module WebAdministration; Get-ChildItem IIS:\\SslBindings | Select-Object Host,Port,Thumbprint,Store | ConvertTo-Json -Compress": {
+      "stdout": "[{\"Host\": \"\", \"Port\": 443, \"Thumbprint\": \"AABBCCDDEEFF00112233445566778899AABBCCDD\", \"Store\": \"My\"}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "Import-Module WebAdministration; Get-Website | Select-Object Name,State,PhysicalPath | ConvertTo-Json -Compress": {
+      "stdout": "[{\"Name\": \"Default Web Site\", \"State\": \"Started\", \"PhysicalPath\": \"C:\\\\inetpub\\\\wwwroot\"}]",
+      "stderr": "",
+      "exit": 0
+    }
+  }
+}

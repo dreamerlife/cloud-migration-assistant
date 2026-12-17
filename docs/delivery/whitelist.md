@@ -59,20 +59,36 @@
 | `lsof -i -n -P` | 同上（补充） |
 | `cat /proc/*/cmdline` | 读取其他用户进程的启动参数 |
 
-## Windows（PowerShell，只读）
+## Windows（PowerShell，只读，精确整条匹配）
+
+Windows 命令按整条只读 PowerShell 精确匹配（允许管道与 `$` 变量语法，但任何未列入清单的脚本、写操作或前缀/后缀扩展一律拒绝）。采集器实际执行的命令（T2-05）与保留的只读命令：
 
 | 命令 | 用途 |
 |---|---|
-| `Get-CimInstance Win32_OperatingSystem` | 系统信息 |
-| `Get-CimInstance Win32_Processor` | CPU |
-| `Get-Counter '\Processor(_Total)\% Processor Time'` | CPU 使用率 |
-| `Get-Volume` | 卷与容量 |
-| `Get-NetIPAddress` | 网卡与 IP |
-| `Get-NetTCPConnection` | 端口与连接 |
-| `Get-Process` | 进程 |
-| `Get-Service` | 服务 |
-| `Get-ScheduledTask` | 计划任务 |
-| `Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*` | 已安装软件 |
+| `Get-CimInstance Win32_OperatingSystem \| Select-Object Caption,Version,BuildNumber,OSArchitecture,CSName \| ConvertTo-Json -Compress` | 系统信息 |
+| `Get-CimInstance Win32_ComputerSystem \| Select-Object Name,TotalPhysicalMemory,NumberOfLogicalProcessors \| ConvertTo-Json -Compress` | 主机名、内存、逻辑 CPU |
+| `Get-CimInstance Win32_Processor \| Select-Object Name,NumberOfCores,NumberOfLogicalProcessors \| ConvertTo-Json -Compress` | CPU |
+| `Get-TimeZone \| Select-Object Id,DisplayName \| ConvertTo-Json -Compress` | 时区 |
+| `Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' \| Select-Object NtpServer,Type \| ConvertTo-Json -Compress` | NTP 服务器 |
+| `Get-Service w32time \| Select-Object Name,Status \| ConvertTo-Json -Compress` | 时间服务状态 |
+| `Get-CimInstance Win32_DiskDrive \| Select-Object Index,Model,Size,MediaType \| ConvertTo-Json -Compress` | 磁盘设备 |
+| `Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" \| Select-Object DeviceID,VolumeName,FileSystem,Size,FreeSpace \| ConvertTo-Json -Compress` | 卷与容量 |
+| `Get-Volume \| Select-Object DriveLetter,FileSystemLabel,FileSystem,Size,SizeRemaining,DriveType \| ConvertTo-Json -Compress` | 卷回退 |
+| `Get-NetIPAddress \| Select-Object InterfaceAlias,InterfaceIndex,IPAddress,AddressFamily,PrefixLength \| ConvertTo-Json -Compress` | 网卡与 IP |
+| `Get-NetRoute -AddressFamily IPv4 \| Select-Object DestinationPrefix,NextHop,InterfaceIndex,RouteMetric \| ConvertTo-Json -Compress` | 路由与网关 |
+| `Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "IPEnabled=True" \| Select-Object Description,MACAddress,IPAddress,DefaultIPGateway,DNSServerSearchOrder \| ConvertTo-Json -Compress -Depth 4` | 网卡 MAC、DNS、网关 |
+| `Get-NetTCPConnection \| Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,State,OwningProcess \| ConvertTo-Json -Compress` | 监听端口与连接 |
+| `Get-NetUDPEndpoint \| Select-Object LocalAddress,LocalPort,OwningProcess \| ConvertTo-Json -Compress` | UDP 监听端口 |
+| `Get-CimInstance Win32_Process \| Select-Object ProcessId,Name,CommandLine \| ConvertTo-Json -Compress` | 进程与命令行 |
+| `Get-CimInstance Win32_Service \| Select-Object Name,DisplayName,State,StartMode,PathName \| ConvertTo-Json -Compress` | 系统服务与开机自启 |
+| `Get-ScheduledTask \| Select-Object TaskName,TaskPath,State \| ConvertTo-Json -Compress` | 计划任务 |
+| `Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' \| Select-Object DisplayName,DisplayVersion,Publisher,InstallDate \| Where-Object { $_.DisplayName } \| ConvertTo-Json -Compress` | 已安装软件（64 位注册表） |
+| `Get-ItemProperty 'HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' \| Select-Object DisplayName,DisplayVersion,Publisher,InstallDate \| Where-Object { $_.DisplayName } \| ConvertTo-Json -Compress` | 已安装软件（32 位注册表） |
+| `Get-SmbMapping \| Select-Object LocalPath,RemotePath,Status \| ConvertTo-Json -Compress` | SMB 挂载 |
+| `Import-Module WebAdministration; Get-ChildItem IIS:\SslBindings \| Select-Object Host,Port,Thumbprint,Store \| ConvertTo-Json -Compress` | IIS SSL 绑定 |
+| `Import-Module WebAdministration; Get-Website \| Select-Object Name,State,PhysicalPath \| ConvertTo-Json -Compress` | IIS 站点 |
+| `Get-ChildItem Cert:\LocalMachine\My \| Select-Object Subject,Thumbprint,NotAfter,DnsNameList \| ConvertTo-Json -Compress -Depth 4` | 本机证书（匹配 IIS 绑定域名与到期时间） |
+| `Get-CimInstance Win32_OperatingSystem`、`Get-CimInstance Win32_Processor`、`Get-Counter '\Processor(_Total)\% Processor Time'`、`Get-Volume`、`Get-NetIPAddress`、`Get-NetTCPConnection`、`Get-Process`、`Get-Service`、`Get-ScheduledTask`、`Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*` | 保留的只读基础命令 |
 
 ## 审计
 

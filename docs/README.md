@@ -11,5 +11,5 @@
 | [api/](api/) | 接口约定、错误码、接口清单、OpenAPI | 每个接口实现或变更 |
 | [protocol/](protocol/) | 节点 gRPC 协议 | 每次 proto 变更 |
 | [adr/](adr/) | 架构决策记录 | 每个技术决策 |
-| [ops/](ops/) | 配置项、部署手册、持续集成、测试环境（`ops/testlab.md`） | 新增配置、组件、端口或测试环境时 |
+| [ops/](ops/) | 配置项、部署手册、持续集成、测试环境（`ops/testlab.md`）、Windows WinRM 开启与组策略（`ops/winrm-gpo.md`） | 新增配置、组件、端口或测试环境时 |
 | [delivery/](delivery/) | 交付材料（云只读权限策略等） | 相关任务完成时 |

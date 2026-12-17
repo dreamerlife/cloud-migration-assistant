@@ -16,6 +16,7 @@ import (
 
 	"cma/node/internal/buffer"
 	"cma/node/internal/collectors/linux"
+	"cma/node/internal/collectors/windows"
 	"cma/node/internal/config"
 	"cma/node/internal/credentials"
 	"cma/node/internal/executor"
@@ -74,6 +75,10 @@ func runSession(args []string) {
 		KnownHostsPath:        cfg.SSHKnownHosts,
 		InsecureIgnoreHostKey: cfg.SSHInsecureIgnoreHostKey,
 		Logf:                  log.Printf,
+	}))
+	collectorRouter.Register("winrm", windows.New(windows.Options{
+		Credentials: windowsCredentialProvider{service: credentialService},
+		Logf:        log.Printf,
 	}))
 	taskExecutor := executor.New(collectorRouter, queue, executor.Options{Logf: log.Printf})
 	taskManager := executor.NewManager(taskExecutor)
@@ -152,6 +157,19 @@ func (p linuxCredentialProvider) Lookup(alias string) (linux.Credential, error) 
 		Secret:     cred.Secret,
 		Passphrase: cred.Passphrase,
 	}, nil
+}
+
+// windowsCredentialProvider 把节点 vault 中的凭据适配给 Windows WinRM 采集器（T2-05）。
+type windowsCredentialProvider struct {
+	service *credentials.Service
+}
+
+func (p windowsCredentialProvider) Lookup(alias string) (windows.Credential, error) {
+	cred, err := p.service.Lookup(alias)
+	if err != nil {
+		return windows.Credential{}, err
+	}
+	return windows.Credential{Type: cred.Type, Username: cred.Username, Secret: cred.Secret}, nil
 }
 
 // runRegister 用注册令牌换取 mTLS 证书并写入节点配置（T1-09，架构 7.3）。
