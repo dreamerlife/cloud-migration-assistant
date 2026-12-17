@@ -1,0 +1,392 @@
+package executor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	nodev1 "cma/node/internal/pb/nodev1"
+	"cma/node/internal/whitelist"
+)
+
+const (
+	// DefaultConcurrency 默认并发 50（PRD 性能：单个采集节点 50 并发）。
+	DefaultConcurrency = 50
+	// MaxConcurrency 并发上限，任务请求超过时按上限执行。
+	MaxConcurrency = 200
+	// DefaultHostTimeout 单主机执行超时 30 秒（PRD 对目标机的影响）。
+	DefaultHostTimeout = 30 * time.Second
+
+	// TaskEvent 状态（T2-07 定稿任务状态词表后保持一致）。
+	StatusRunning   = "running"
+	StatusCompleted = "completed"
+	StatusFailed    = "failed"
+	StatusCancelled = "cancelled"
+
+	// AuditEntry 结果状态。
+	AuditResultOK      = "ok"
+	AuditResultDenied  = "denied"
+	AuditResultError   = "error"
+	AuditResultTimeout = "timeout"
+)
+
+// Task 一次采集任务的节点侧输入（由 CollectTask 转换）。
+type Task struct {
+	TaskID          string
+	ProjectID       string
+	Method          string
+	Targets         []string
+	CredentialAlias string
+	Operator        string
+	JumpHosts       []JumpHost
+	Items           []string
+	PerfDays        int32
+	Concurrency     int32
+}
+
+// FromProto 把协议 CollectTask 转为执行器任务。
+func FromProto(task *nodev1.CollectTask) Task {
+	if task == nil {
+		return Task{}
+	}
+	jump := make([]JumpHost, 0, len(task.GetJumpHosts()))
+	for _, item := range task.GetJumpHosts() {
+		jump = append(jump, JumpHost{Address: item.GetAddress(), CredentialAlias: item.GetCredentialAlias()})
+	}
+	return Task{
+		TaskID:          task.GetTaskId(),
+		ProjectID:       task.GetProjectId(),
+		Method:          task.GetMethod(),
+		Targets:         append([]string(nil), task.GetTargets()...),
+		CredentialAlias: task.GetCredentialAlias(),
+		Operator:        task.GetOperator(),
+		JumpHosts:       jump,
+		Items:           append([]string(nil), task.GetItems()...),
+		PerfDays:        task.GetPerfDays(),
+		Concurrency:     task.GetConcurrency(),
+	}
+}
+
+// Reporter 上报消息出口；buffer.Queue 满足该接口（入队时分配序号，Ack 后删除）。
+type Reporter interface {
+	Enqueue(body *nodev1.NodeMessage) (uint64, error)
+}
+
+// Options 执行器参数；零值使用默认值。
+type Options struct {
+	Concurrency    int
+	MaxConcurrency int
+	HostTimeout    time.Duration
+	Classifier     ErrorClassifier
+	Now            func() time.Time
+	Logf           func(format string, args ...any)
+}
+
+func (o Options) normalized() Options {
+	if o.Concurrency <= 0 {
+		o.Concurrency = DefaultConcurrency
+	}
+	if o.MaxConcurrency <= 0 {
+		o.MaxConcurrency = MaxConcurrency
+	}
+	if o.HostTimeout <= 0 {
+		o.HostTimeout = DefaultHostTimeout
+	}
+	if o.Classifier == nil {
+		o.Classifier = DefaultClassifier{}
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Logf == nil {
+		o.Logf = log.Printf
+	}
+	return o
+}
+
+// Executor 并发调度采集任务：按主机并发执行采集器、隔离单机失败、执行白名单与审计，
+// 并把 TaskEvent / HostBatch / ConnectionBatch / AuditBatch 写入上报队列。
+type Executor struct {
+	collector Collector
+	reporter  Reporter
+	opts      Options
+}
+
+// New 创建执行器。
+func New(collector Collector, reporter Reporter, opts Options) *Executor {
+	return &Executor{collector: collector, reporter: reporter, opts: opts.normalized()}
+}
+
+// Summary 任务执行汇总（供测试与日志）。
+type Summary struct {
+	TaskID      string
+	Status      string
+	Total       int
+	Completed   int
+	Failed      int
+	Hosts       int
+	Connections int
+	Audits      int
+	Failures    []Failure
+}
+
+type outcome struct {
+	target  string
+	result  CollectResult
+	audits  []*nodev1.AuditEntry
+	failure *Failure
+}
+
+type auditCollector struct {
+	mu       sync.Mutex
+	host     string
+	operator string
+	now      func() time.Time
+	entries  []*nodev1.AuditEntry
+}
+
+func (a *auditCollector) add(command, result string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.entries = append(a.entries, &nodev1.AuditEntry{
+		Host:     a.host,
+		Command:  command,
+		Operator: a.operator,
+		Ts:       a.now().Unix(),
+		Result:   result,
+	})
+}
+
+type guardedRunner struct {
+	ctx     context.Context
+	osName  string
+	session Session
+	audit   *auditCollector
+}
+
+func (g *guardedRunner) Run(_ context.Context, command string, sudo bool) (CommandResult, error) {
+	if err := whitelist.Check(g.osName, command, sudo); err != nil {
+		g.audit.add(command, AuditResultDenied)
+		return CommandResult{}, err
+	}
+	result, err := g.session.Exec(g.ctx, command, sudo)
+	if err == nil && result.ExitCode == 0 {
+		g.audit.add(command, AuditResultOK)
+		return result, nil
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(g.ctx.Err(), context.DeadlineExceeded):
+		g.audit.add(command, AuditResultTimeout)
+		if err == nil {
+			err = g.ctx.Err()
+		}
+	case errors.Is(err, context.Canceled) || errors.Is(g.ctx.Err(), context.Canceled):
+		g.audit.add(command, AuditResultError)
+		if err == nil {
+			err = g.ctx.Err()
+		}
+	default:
+		g.audit.add(command, AuditResultError)
+	}
+	return result, err
+}
+
+// effectiveConcurrency 计算实际并发：任务值优先，缺省取默认值，超过上限按上限。
+func (e *Executor) effectiveConcurrency(requested int32) int {
+	value := e.opts.Concurrency
+	if requested > 0 {
+		value = int(requested)
+	}
+	if value > e.opts.MaxConcurrency {
+		value = e.opts.MaxConcurrency
+	}
+	if value < 1 {
+		value = 1
+	}
+	return value
+}
+
+// Run 执行一次采集任务；ctx 取消时停止未完成主机并上报 cancelled。
+func (e *Executor) Run(ctx context.Context, task Task) Summary {
+	total := len(task.Targets)
+	summary := Summary{TaskID: task.TaskID, Total: total}
+	if e.collector == nil {
+		summary.Status = StatusFailed
+		e.emitTaskEvent(task.TaskID, StatusFailed, 0, nil)
+		return summary
+	}
+	e.emitTaskEvent(task.TaskID, StatusRunning, 0, nil)
+	if total == 0 {
+		summary.Status = StatusCompleted
+		e.emitTaskEvent(task.TaskID, StatusCompleted, 100, nil)
+		return summary
+	}
+
+	concurrency := e.effectiveConcurrency(task.Concurrency)
+	results := make([]outcome, total)
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	var completed int32
+
+	for i, target := range task.Targets {
+		wg.Add(1)
+		go func(idx int, target string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				results[idx] = outcome{target: target, failure: &Failure{
+					Target: target, Reason: string(ReasonCancelled), Detail: "task cancelled",
+				}}
+				return
+			}
+			if ctx.Err() != nil {
+				results[idx] = outcome{target: target, failure: &Failure{
+					Target: target, Reason: string(ReasonCancelled), Detail: "task cancelled",
+				}}
+				return
+			}
+			out := e.runHost(ctx, task, target)
+			e.emitHostResults(task.TaskID, out)
+			results[idx] = out
+			done := atomic.AddInt32(&completed, 1)
+			e.emitTaskEvent(task.TaskID, StatusRunning, int(done)*100/total, nil)
+		}(i, target)
+	}
+	wg.Wait()
+
+	var failures []Failure
+	for _, out := range results {
+		if out.failure != nil {
+			failures = append(failures, *out.failure)
+			continue
+		}
+		summary.Completed++
+	}
+	summary.Failed = len(failures)
+	summary.Failures = failures
+	for _, out := range results {
+		summary.Hosts += len(out.result.Hosts)
+		summary.Connections += len(out.result.Connections)
+		summary.Audits += len(out.audits)
+	}
+	switch {
+	case ctx.Err() != nil:
+		summary.Status = StatusCancelled
+		percent := int(completed) * 100 / total
+		e.emitTaskEvent(task.TaskID, StatusCancelled, percent, failures)
+	case summary.Failed > 0 && summary.Completed == 0:
+		summary.Status = StatusFailed
+		e.emitTaskEvent(task.TaskID, StatusFailed, 100, failures)
+	default:
+		summary.Status = StatusCompleted
+		e.emitTaskEvent(task.TaskID, StatusCompleted, 100, failures)
+	}
+	return summary
+}
+
+func (e *Executor) runHost(ctx context.Context, task Task, target string) outcome {
+	hostCtx, cancel := context.WithTimeout(ctx, e.opts.HostTimeout)
+	defer cancel()
+	req := Request{
+		TaskID:          task.TaskID,
+		ProjectID:       task.ProjectID,
+		Method:          task.Method,
+		Target:          target,
+		CredentialAlias: task.CredentialAlias,
+		Operator:        task.Operator,
+		JumpHosts:       task.JumpHosts,
+		Items:           task.Items,
+		PerfDays:        task.PerfDays,
+	}
+	out := outcome{target: target}
+	session, err := e.collector.Open(hostCtx, req)
+	if err != nil {
+		out.failure = e.failure(target, err)
+		return out
+	}
+	defer func() {
+		if closeErr := session.Close(); closeErr != nil {
+			e.opts.Logf("executor: close session for %s: %v", target, closeErr)
+		}
+	}()
+	audit := &auditCollector{host: target, operator: task.Operator, now: e.opts.Now}
+	guarded := &guardedRunner{ctx: hostCtx, osName: session.OS(), session: session, audit: audit}
+	result, err := e.collector.Collect(hostCtx, req, session, guarded)
+	out.result = result
+	out.audits = audit.entries
+	if err != nil {
+		if errors.Is(hostCtx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("host timeout: %w", context.DeadlineExceeded)
+		}
+		out.failure = e.failure(target, err)
+	}
+	return out
+}
+
+func (e *Executor) failure(target string, err error) *Failure {
+	reason := e.opts.Classifier.Classify(err)
+	detail := ""
+	if err != nil {
+		detail = err.Error()
+		if len(detail) > 300 {
+			detail = detail[:300]
+		}
+	}
+	return &Failure{Target: target, Reason: string(reason), Detail: detail}
+}
+
+func (e *Executor) emit(body *nodev1.NodeMessage) {
+	if e.reporter == nil || body == nil {
+		return
+	}
+	if _, err := e.reporter.Enqueue(body); err != nil {
+		e.opts.Logf("executor: enqueue %T: %v", body.GetBody(), err)
+	}
+}
+
+func (e *Executor) emitTaskEvent(taskID, status string, percent int, failures []Failure) {
+	event := &nodev1.TaskEvent{TaskId: taskID, Status: status, Percent: int32(percent)}
+	for _, failure := range failures {
+		event.Failures = append(event.Failures, &nodev1.HostFailure{
+			Target: failure.Target, Reason: failure.Reason, Detail: failure.Detail,
+		})
+	}
+	e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_TaskEvent{TaskEvent: event}})
+}
+
+func (e *Executor) emitHostResults(taskID string, out outcome) {
+	if len(out.result.Hosts) > 0 {
+		batch := &nodev1.HostBatch{TaskId: taskID}
+		for _, host := range out.result.Hosts {
+			batch.Hosts = append(batch.Hosts, &nodev1.HostRecord{
+				Ip:          host.IP,
+				Hostname:    host.Hostname,
+				Source:      host.Source,
+				PayloadJson: host.PayloadJSON,
+				CollectedAt: host.CollectedAt.Unix(),
+			})
+		}
+		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_HostBatch{HostBatch: batch}})
+	}
+	if len(out.result.Connections) > 0 {
+		batch := &nodev1.ConnectionBatch{}
+		for _, conn := range out.result.Connections {
+			batch.Items = append(batch.Items, &nodev1.Connection{
+				SrcIp: conn.SrcIP, DstIp: conn.DstIP, DstPort: conn.DstPort, Process: conn.Process,
+				FirstSeen: conn.FirstSeen, LastSeen: conn.LastSeen, Count: conn.Count,
+			})
+		}
+		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_ConnectionBatch{ConnectionBatch: batch}})
+	}
+	if len(out.audits) > 0 {
+		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_AuditBatch{
+			AuditBatch: &nodev1.AuditBatch{Items: out.audits},
+		}})
+	}
+}

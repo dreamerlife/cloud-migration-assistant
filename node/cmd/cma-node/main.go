@@ -17,6 +17,7 @@ import (
 	"cma/node/internal/buffer"
 	"cma/node/internal/config"
 	"cma/node/internal/credentials"
+	"cma/node/internal/executor"
 	nodev1 "cma/node/internal/pb/nodev1"
 	"cma/node/internal/register"
 	"cma/node/internal/session"
@@ -65,6 +66,11 @@ func runSession(args []string) {
 	}
 	credentialService := credentials.NewService(credentialStore)
 
+	// 采集器路由：ssh / winrm 采集器分别由 T2-03 / T2-05 注册；结果经 queue 入队上报（T2-02）
+	collectorRouter := executor.NewRouter()
+	taskExecutor := executor.New(collectorRouter, queue, executor.Options{Logf: log.Printf})
+	taskManager := executor.NewManager(taskExecutor)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -77,6 +83,17 @@ func runSession(args []string) {
 			if resp := credentialService.Handle(msg); resp != nil {
 				if err := s.SendControl(resp); err != nil {
 					log.Printf("credentials: send response: %v", err)
+				}
+			}
+			if body, ok := msg.GetBody().(*nodev1.ConsoleMessage_CollectTask); ok {
+				task := executor.FromProto(body.CollectTask)
+				if !taskManager.Start(task) {
+					log.Printf("executor: task %q rejected (empty id or already running)", task.TaskID)
+				}
+			}
+			if control := msg.GetTaskControl(); control != nil && control.GetAction() == "cancel" {
+				if !taskManager.Cancel(control.GetTaskId()) {
+					log.Printf("executor: cancel task %s: not running", control.GetTaskId())
 				}
 			}
 		},
@@ -107,6 +124,7 @@ func runSession(args []string) {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
 	cancel()
+	taskManager.Close()
 	s.Close()
 	s.Wait()
 }

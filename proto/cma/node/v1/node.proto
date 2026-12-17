@@ -96,7 +96,8 @@ message CollectTask {
   repeated JumpHost jump_hosts = 6;
   repeated string items = 7;
   int32 perf_days = 8;               // 7 | 14 | 30
-  int32 concurrency = 9;             // 默认 50
+  int32 concurrency = 9;             // 默认 50，节点上限 200
+  string operator = 10;              // 任务发起人（用户标识），写入命令审计
 }
 message JumpHost { string address = 1; string credential_alias = 2; }
 

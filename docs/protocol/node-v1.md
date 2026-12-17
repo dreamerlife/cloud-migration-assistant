@@ -176,7 +176,8 @@
 | jump_hosts | `repeated JumpHost` | 6 | — |
 | items | `repeated string` | 7 | — |
 | perf_days | `int32` | 8 | 7 / 14 / 30 |
-| concurrency | `int32` | 9 | 默认 50 |
+| concurrency | `int32` | 9 | 默认 50，节点上限 200（超出按上限执行，T2-02） |
+| operator | `string` | 10 | 任务发起人（用户标识 UUID），写入命令审计的 `operator`（T2-02） |
 
 ### JumpHost
 
@@ -184,6 +185,17 @@
 |---|---|---|---|
 | address | `string` | 1 | — |
 | credential_alias | `string` | 2 | — |
+
+### 采集任务与命令审计（T2-02）
+
+- 控制台经 `CollectTask` 下发任务；节点按 `method` 路由到采集器（`ssh` / `winrm` 由 T2-03 / T2-05 实现），并发默认 50、上限 200，单主机执行超时 30 秒；单台主机失败不影响其他主机。
+- `TaskControl{ task_id, action: "cancel" }` 取消任务：节点取消未完成主机、关闭已建立连接并上报 `TaskEvent.status = cancelled`。
+- 节点上报的消息（均 `seq > 0`，入本地 SQLite 队列，断连后按序续传，收到 `Ack` 后删除）：
+  - `TaskEvent`：`status` 取 `running` / `completed` / `failed` / `cancelled`，`percent` 为完成主机百分比，`failures` 为失败主机列表（T2-07 定稿任务状态词表后保持一致）；`running` 事件不带 `failures`。
+  - `HostBatch` / `ConnectionBatch`：每台主机完成后上报该主机的采集结果与连接记录。
+  - `AuditBatch`：每台主机完成后上报该主机执行的命令审计。
+- 每条命令执行前按 OS 精确比对白名单（禁止前缀、任意 shell、写操作与 `;|&$` 等元字符；sudo 仅 PRD 3.2.3 四条，见 `docs/delivery/whitelist.md`）。每条命令（含被拒绝的命令）生成 `AuditEntry{ host, command, operator, ts, result }`，`result` 取 `ok` / `denied` / `error` / `timeout`；控制台写入 `audit_log` 动作 `COLLECT_COMMAND`，操作人取 `CollectTask.operator`（无法解析时退回节点标识），时间为命令执行时间。
+- `HostFailure.reason` 初始原因码：`credential_invalid` / `network_unreachable` / `connect_timeout` / `permission_denied` / `winrm_disabled` / `os_unsupported` / `whitelist_denied` / `cancelled` / `unknown`（T2-06 定稿完整分类并保证六类失败全部归类）。
 
 ### TaskEvent
 

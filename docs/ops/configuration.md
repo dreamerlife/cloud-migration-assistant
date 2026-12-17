@@ -84,6 +84,8 @@ chmod 600 "$CA_DIR/ca.key"
 
 节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。节点 gRPC keepalive 固定为 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`（ADR-09 第 5 节），用于发现半开连接；控制台侧对应放行配置见下文「节点网关 keepalive」。
 
+执行器固定参数（T2-02）：并发默认 50、上限 200（`CollectTask.concurrency` 超过上限按 200 执行，缺省取 50）；单主机执行超时 30 秒（`context.WithTimeout`，超时后该主机记为失败并继续其他主机）；任务取消（`TaskControl.action=cancel`）会取消未完成主机并关闭已建立连接；命令白名单按操作系统精确比对，sudo 仅 PRD 3.2.3 四条，详见 `docs/delivery/whitelist.md`。
+
 ### 本地上报队列（T1-10）
 
 节点在 `data_dir` 下维护 SQLite 数据库 `upload.db`（WAL 模式、单连接），缓存断连期间的业务上报：

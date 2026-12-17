@@ -84,6 +84,17 @@ class JdbcAuditServiceTest {
     }
 
     @Test
+    void writesAtExplicitTime() {
+        Instant at = NOW.minusSeconds(30);
+        service().recordAt(TENANT_ID, USER_ID, PROJECT_ID, AuditActions.COLLECT_COMMAND, "10.0.0.5",
+                Map.of("command", "hostname"), at);
+
+        verify(jdbc).update(anyString(), any(), eq(TENANT_ID), eq(PROJECT_ID), eq(USER_ID.toString()),
+                eq(AuditActions.COLLECT_COMMAND), eq("10.0.0.5"), eq("{\"command\":\"hostname\"}"),
+                eq(Timestamp.from(at)));
+    }
+
+    @Test
     void writesNullDetailWhenEmpty() {
         service().record(TENANT_ID, USER_ID, PROJECT_ID, AuditActions.PROJECT_UPDATE, "项目", Map.of());
 
