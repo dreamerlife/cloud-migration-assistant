@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V9 |
+| 当前版本 | V10 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -28,6 +28,7 @@
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
 | [`host_snapshot`](#host_snapshot) | 每个来源的原始采集结果 | — |
+| [`host_middleware`](#host_middleware) | 主机识别出的中间件与数据库实例（T2-09） | — |
 | [`metric_1m`](#metric_1m) | 1 分钟粒度性能指标，按天分区（P-01） | range (ts) |
 | [`metric_stat`](#metric_stat) | 统计值：平均值、P95、峰值（P-02） | — |
 | [`connection`](#connection) | 去重后的网络连接（A-01） | — |
@@ -262,6 +263,7 @@
 | flags | `varchar(32)[]` | not null default '{}' | — |
 | strategy | `varchar(16)` | — | 冗余当前策略，加速列表 |
 | field_sources | `jsonb` | not null default '{}' | 逐字段取值来源 `{field: source}`（T2-08） |
+| roles | `varchar(16)[]` | not null default '{}' | 主机角色（`database` / `cache` / `file` / `web` / `app`，按顺序，T2-09 推断） |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |
 | （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |
@@ -280,6 +282,25 @@
 | collected_at | `timestamptz` | not null | — |
 | payload | `jsonb` | not null | 原始采集结果（字段合同见 `docs/protocol/node-v1.md`） |
 | （索引） | `host_snapshot_host_collected_idx` | `(tenant_id, host_id, collected_at desc)` | 按主机读取快照（V9，T2-08） |
+
+### host_middleware
+
+主机识别出的中间件与数据库实例（T2-09，D-10，PRD 3.2.5）；每次识别按主机替换
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | — |
+| host_id | `uuid` | not null references host(id) | — |
+| type | `varchar(32)` | not null | `nginx` / `apache` / `tomcat` / `iis` / `mysql` / `postgresql` / `redis` / `oracle` / `sql_server` / `mongodb` |
+| version | `varchar(64)` | — | 从快照软件包/进程参数解析；缺失为 null |
+| instance_key | `varchar(255)` | not null default '' | 实例标识（`pid:<pid>` 或 进程名+参数），支持同类型多实例 |
+| evidence | `jsonb` | not null default '{}' | 识别依据：processName / pid / args / ports / versionSource / versionPackage / path |
+| detected_at | `timestamptz` | not null default now() | — |
+| （约束） | `unique (host_id, type, instance_key)` | — | 同主机同类型同实例唯一 |
+| （索引） | `host_middleware_host_idx` | `(tenant_id, project_id, host_id)` | 按主机查询识别结果（V10，T2-09） |
+| （索引） | `host_middleware_type_idx` | `(tenant_id, project_id, type)` | 按类型统计（V10，T2-09） |
 
 ### metric_1m
 
@@ -523,7 +544,7 @@ tenant 1─n app_user
 tenant 1─n project 1─n member n─1 app_user
 project 1─n application 1─n host
 project 1─n collect_task      node 1─n collect_task / migration_task
-host 1─n host_snapshot / metric_1m / metric_stat / connection(src)
+host 1─n host_snapshot / host_middleware / metric_1m / metric_stat / connection(src)
 host 1─1 assessment_auto      host 1─n assessment_override
 project 1─n assessment_version / risk / migration_task 1─n migration_diff
 application 1─n survey_answer / survey_link

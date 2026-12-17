@@ -49,12 +49,15 @@ class CollectTaskReportServiceTest {
     private static final UUID NODE = UUID.randomUUID();
     private static final UUID TASK_ID = UUID.randomUUID();
     private static final UUID ACTOR = UUID.randomUUID();
+    private static final UUID HOST_ID = UUID.randomUUID();
     private static final Instant NOW = Instant.parse("2026-12-17T00:00:00Z");
 
     @Mock
     private CollectTaskRepository tasks;
     @Mock
     private HostReportRepository hosts;
+    @Mock
+    private MiddlewareDetectionService detection;
     @Mock
     private ActiveProjectGuard projectGuard;
     @Mock
@@ -64,8 +67,8 @@ class CollectTaskReportServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new CollectTaskReportService(tasks, hosts, projectGuard, credentials, new ObjectMapper(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new CollectTaskReportService(tasks, hosts, detection, projectGuard, credentials,
+                new ObjectMapper(), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private CollectTask task(CollectTaskStatus status) {
@@ -146,6 +149,8 @@ class CollectTaskReportServiceTest {
     @Test
     void hostBatchSavesValidReportsAndSkipsInvalidPayloadOrUnknownSource() {
         Instant at = NOW.minusSeconds(5);
+        when(hosts.saveHost(TENANT, PROJECT, "10.0.0.5", "db-01", HostSource.SSH, "{\"schema_version\":1}", at))
+                .thenReturn(HOST_ID);
         service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(), List.of(
                 new HostReport("10.0.0.5", "db-01", "ssh", "{\"schema_version\":1}", at),
                 new HostReport("10.0.0.6", "db-02", "ssh", "not-json", at),
@@ -156,14 +161,18 @@ class CollectTaskReportServiceTest {
         verify(hosts, never()).saveHost(eq(TENANT), eq(PROJECT), eq("10.0.0.6"), any(), any(), any(), any());
         verify(hosts, never()).saveHost(eq(TENANT), eq(PROJECT), eq("10.0.0.7"), any(), any(), any(), any());
         verify(hosts, never()).saveHost(eq(TENANT), eq(PROJECT), eq(" "), any(), any(), any(), any());
+        verify(detection).recompute(TENANT, PROJECT, HOST_ID);
     }
 
     @Test
     void hostBatchDefaultsBlankPayloadAndCollectedAt() {
+        when(hosts.saveHost(TENANT, PROJECT, "10.0.0.5", null, HostSource.AGENT, "{}", NOW)).thenReturn(HOST_ID);
+
         service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
                 List.of(new HostReport("10.0.0.5", null, "AGENT", " ", null)));
 
         verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.5", null, HostSource.AGENT, "{}", NOW);
+        verify(detection).recompute(TENANT, PROJECT, HOST_ID);
     }
 
     @Test
@@ -198,5 +207,6 @@ class CollectTaskReportServiceTest {
         verify(tasks, never()).updateRuntime(any());
         verify(hosts, never()).saveHost(any(), any(), any(), any(), any(), any(), any());
         verify(hosts, never()).saveConnection(any(), any(), any(), any(), anyInt(), any(), any(), any(), anyLong());
+        verify(detection, never()).recompute(any(), any(), any());
     }
 }

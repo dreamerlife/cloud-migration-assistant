@@ -778,6 +778,74 @@ class CollectTaskIT extends IntegrationTestBase {
     }
 
     @Test
+    void detectsMiddlewareAndInfersRolesFromHostSnapshots() throws Exception {
+        Account manager = account("detect");
+        String projectId = createProject(manager, "中间件识别项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "detect-engineer");
+        String nodeId = registerNode(projectId, engineer, "collect");
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "prod-ssh", false);
+        String taskId = createTask(projectId, engineer,
+                taskBody("识别任务", nodeId, "ssh", List.of("10.0.0.60"), "prod-ssh"))
+                .getBody().path("data").path("id").asText();
+
+        String sshPayload = "{\"schema_version\":1,\"source\":\"ssh\",\"system\":{\"hostname\":\"app-01\"},"
+                + "\"network\":{\"listening_ports\":["
+                + "{\"protocol\":\"tcp\",\"address\":\"0.0.0.0\",\"port\":80,\"process\":\"nginx\",\"pid\":101},"
+                + "{\"protocol\":\"tcp\",\"address\":\"0.0.0.0\",\"port\":3306,\"process\":\"mysqld\",\"pid\":300}]},"
+                + "\"software\":{\"processes\":["
+                + "{\"pid\":101,\"user\":\"root\",\"comm\":\"nginx\",\"args\":\"nginx: master process\"},"
+                + "{\"pid\":300,\"user\":\"mysql\",\"comm\":\"mysqld\",\"args\":\"/usr/sbin/mysqld\"}],"
+                + "\"packages\":[{\"name\":\"nginx\",\"version\":\"1.20.1-10.el8\",\"arch\":\"x86_64\","
+                + "\"source\":\"rpm\"},{\"name\":\"mysql-server\",\"version\":\"8.0.36\",\"arch\":\"x86_64\","
+                + "\"source\":\"rpm\"}]},"
+                + "\"storage\":{\"mounts\":[{\"source\":\"10.0.0.10:/data\",\"mountpoint\":\"/mnt/nfs\","
+                + "\"fstype\":\"nfs4\"}]}}";
+        sendHostBatch(node, taskId, 2, "10.0.0.60", "app-01", "ssh", sshPayload);
+
+        UUID projectUuid = UUID.fromString(projectId);
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            assertEquals(2, countRows("host_middleware", "project_id = ?", projectUuid));
+            assertEquals("1.20.1-10.el8", jdbc.queryForObject("select version from host_middleware"
+                    + " where project_id = ? and type = 'nginx'", String.class, projectUuid));
+            assertEquals("8.0.36", jdbc.queryForObject("select version from host_middleware"
+                    + " where project_id = ? and type = 'mysql'", String.class, projectUuid));
+            assertEquals("mysqld", jdbc.queryForObject("select evidence->>'processName' from host_middleware"
+                    + " where project_id = ? and type = 'mysql'", String.class, projectUuid));
+            assertEquals("package", jdbc.queryForObject("select evidence->>'versionSource' from host_middleware"
+                    + " where project_id = ? and type = 'mysql'", String.class, projectUuid));
+            assertEquals("database,file,web", jdbc.queryForObject("select array_to_string(roles, ',') from host"
+                    + " where project_id = ? and ip = '10.0.0.60'::inet", String.class, projectUuid));
+            return null;
+        });
+
+        // 低优先级导入快照（无运行时清单）不覆盖已识别结果
+        sendHostBatch(node, taskId, 3, "10.0.0.60", "app-01", "import",
+                "{\"schema_version\":1,\"system\":{\"hostname\":\"app-01\"}}");
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            assertEquals(2, countRows("host_middleware", "project_id = ?", projectUuid));
+            assertEquals("database,file,web", jdbc.queryForObject("select array_to_string(roles, ',') from host"
+                    + " where project_id = ? and ip = '10.0.0.60'::inet", String.class, projectUuid));
+            return null;
+        });
+
+        // 最新高优先级快照重新计算后替换旧结果（nginx 已移除）
+        sendHostBatch(node, taskId, 4, "10.0.0.60", "app-01", "ssh",
+                "{\"schema_version\":1,\"network\":{\"listening_ports\":[{\"protocol\":\"tcp\",\"port\":3306,"
+                        + "\"process\":\"mysqld\",\"pid\":300}]},\"software\":{\"processes\":[{\"pid\":300,"
+                        + "\"comm\":\"mysqld\",\"args\":\"/usr/sbin/mysqld\"}],\"packages\":[{\"name\":"
+                        + "\"mysql-server\",\"version\":\"8.0.36\",\"source\":\"rpm\"}]}}");
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            assertEquals(1, countRows("host_middleware", "project_id = ?", projectUuid));
+            assertEquals(1, countRows("host_middleware", "project_id = ? and type = 'mysql'", projectUuid));
+            assertEquals("database", jdbc.queryForObject("select array_to_string(roles, ',') from host"
+                    + " where project_id = ? and ip = '10.0.0.60'::inet", String.class, projectUuid));
+            return null;
+        });
+    }
+
+    @Test
     void streamsTaskSnapshotIsolatedByProjectAndPermission() throws Exception {
         Account manager = account("stream");
         String projectId = createProject(manager, "任务推送项目");

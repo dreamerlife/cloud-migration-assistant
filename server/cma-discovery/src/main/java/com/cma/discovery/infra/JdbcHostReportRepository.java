@@ -58,20 +58,21 @@ public class JdbcHostReportRepository implements HostReportRepository {
     }
 
     @Override
-    public void saveHost(UUID tenantId, UUID projectId, String ip, String hostname, HostSource source,
+    public UUID saveHost(UUID tenantId, UUID projectId, String ip, String hostname, HostSource source,
                          String payloadJson, Instant collectedAt) {
         if (source == null) {
-            return;
+            return null;
         }
         String normalizedIp = normalizeIp(ip);
         HostFields fields = HostPayload.parse(payloadJson, hostname, mapper);
         if (normalizedIp == null && fields.hostname() == null) {
-            return;
+            return null;
         }
         Instant at = collectedAt == null ? clock.instant() : collectedAt;
         String payload = payloadJson == null || payloadJson.isBlank() ? "{}" : payloadJson;
         UUID hostId = upsertHost(tenantId, projectId, normalizedIp, fields, source);
         jdbc.update(SNAPSHOT_INSERT, Ids.uuidv7(), tenantId, hostId, source.code(), Timestamp.from(at), payload);
+        return hostId;
     }
 
     /**

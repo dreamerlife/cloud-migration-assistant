@@ -39,16 +39,18 @@ public class CollectTaskReportService {
 
     private final CollectTaskRepository tasks;
     private final HostReportRepository hosts;
+    private final MiddlewareDetectionService detection;
     private final ActiveProjectGuard projectGuard;
     private final CredentialService credentials;
     private final ObjectMapper mapper;
     private final Clock clock;
 
     public CollectTaskReportService(CollectTaskRepository tasks, HostReportRepository hosts,
-                                    ActiveProjectGuard projectGuard, CredentialService credentials,
-                                    ObjectMapper mapper, Clock clock) {
+                                    MiddlewareDetectionService detection, ActiveProjectGuard projectGuard,
+                                    CredentialService credentials, ObjectMapper mapper, Clock clock) {
         this.tasks = tasks;
         this.hosts = hosts;
+        this.detection = detection;
         this.projectGuard = projectGuard;
         this.credentials = credentials;
         this.mapper = mapper;
@@ -128,8 +130,11 @@ public class CollectTaskReportService {
                 log.warn("skip host report with invalid payload json from node {} task {}", nodeId, taskId);
                 continue;
             }
-            hosts.saveHost(tenantId, projectId, ip, hostname, source, payload,
+            UUID hostId = hosts.saveHost(tenantId, projectId, ip, hostname, source, payload,
                     report.collectedAt() == null ? now : report.collectedAt());
+            if (hostId != null) {
+                detection.recompute(tenantId, projectId, hostId);
+            }
         }
     }
 
