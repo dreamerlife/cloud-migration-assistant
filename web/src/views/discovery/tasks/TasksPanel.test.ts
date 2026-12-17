@@ -1,0 +1,222 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { ElLoadingDirective } from 'element-plus/es/components/loading/index'
+import { makeProject } from '@/test/factories'
+import { DENIED_TITLE, vPerm } from '@/directives/perm'
+import type { Role } from '@/types/role'
+import type { NodeInfo } from '@/api/nodes'
+import type { CollectTask } from '@/api/collectTasks'
+
+const nodeApi = vi.hoisted(() => ({ list: vi.fn() }))
+const taskApi = vi.hoisted(() => ({
+  list: vi.fn(),
+  detail: vi.fn(),
+  create: vi.fn(),
+  retry: vi.fn(),
+  cancel: vi.fn()
+}))
+const stream = vi.hoisted(() => ({ subscribeCollectTaskStream: vi.fn() }))
+const message = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+const confirm = vi.hoisted(() => vi.fn())
+
+vi.mock('@/api/nodes', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/nodes')>()
+  return { ...actual, nodeApi }
+})
+vi.mock('@/api/collectTasks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/collectTasks')>()
+  return { ...actual, taskApi }
+})
+vi.mock('@/api/stream', () => stream)
+vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
+vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm } }))
+
+import TasksPanel from './TasksPanel.vue'
+import { useSession } from '@/stores/session'
+
+function makeNode(overrides: Partial<NodeInfo> = {}): NodeInfo {
+  return {
+    id: 'n1',
+    projectId: 'p1',
+    mode: 'collect',
+    name: '采集节点-1',
+    version: '1.0.0',
+    online: true,
+    lastSeen: '2026-12-17T00:00:00Z',
+    registeredAt: '2026-12-16T00:00:00Z',
+    certExpiresAt: '2027-12-16T00:00:00Z',
+    lastSeq: 1,
+    revoked: false,
+    ...overrides
+  }
+}
+
+function makeTask(overrides: Partial<CollectTask> = {}): CollectTask {
+  return {
+    id: 't1',
+    projectId: 'p1',
+    nodeId: 'n1',
+    name: '生产采集',
+    method: 'ssh',
+    targets: ['10.0.0.1', '10.0.0.2'],
+    options: { credentialAlias: 'prod-ssh', jumpHosts: [], items: ['system'], perfDays: 7, concurrency: 50 },
+    status: 'running',
+    percent: 50,
+    failures: [],
+    createdBy: 'u1',
+    retryOf: null,
+    createdAt: '2026-12-17T00:00:00Z',
+    updatedAt: '2026-12-17T00:00:00Z',
+    startedAt: '2026-12-17T00:00:00Z',
+    finishedAt: null,
+    ...overrides
+  }
+}
+
+let pushed: ((tasks: CollectTask[]) => void) | null = null
+let stopStream: ReturnType<typeof vi.fn>
+
+function mountPanel(role: Role = 'ENGINEER', archived = false) {
+  setActivePinia(createPinia())
+  const session = useSession()
+  session.setProjects([makeProject({ id: 'p1', role, status: archived ? 'archived' : 'active' })])
+  const wrapper = mount(TasksPanel, {
+    global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
+  })
+  return { wrapper, session }
+}
+
+function button(wrapper: VueWrapper, text: string) {
+  const found = wrapper.findAll('button').find((item) => item.text().includes(text))
+  if (!found) throw new Error(`未找到按钮：${text}`)
+  return found
+}
+
+function screenText(wrapper: VueWrapper): string {
+  return wrapper.text() + (document.body.textContent ?? '')
+}
+
+describe('采集任务面板', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    pushed = null
+    stopStream = vi.fn()
+    stream.subscribeCollectTaskStream.mockImplementation(
+      (_projectId: string, onTasks: (tasks: CollectTask[]) => void) => {
+        pushed = onTasks
+        return stopStream
+      }
+    )
+    nodeApi.list.mockResolvedValue([makeNode()])
+    taskApi.list.mockResolvedValue({ items: [makeTask()], total: 1, page: 1, size: 20 })
+    taskApi.detail.mockResolvedValue(makeTask())
+    taskApi.create.mockResolvedValue(makeTask({ id: 't-new', name: '新任务', status: 'pending', percent: 0 }))
+    taskApi.retry.mockResolvedValue(makeTask({ id: 't-retry', status: 'pending', percent: 0 }))
+    taskApi.cancel.mockResolvedValue(makeTask({ status: 'cancelled', percent: 50 }))
+    confirm.mockResolvedValue({})
+  })
+
+  it('加载任务与节点并订阅任务进度推送', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+
+    expect(taskApi.list).toHaveBeenCalledWith('p1', { page: 1, size: 20 })
+    expect(nodeApi.list).toHaveBeenCalledWith('p1')
+    expect(stream.subscribeCollectTaskStream).toHaveBeenCalledWith('p1', expect.any(Function), expect.any(Object))
+    expect(wrapper.text()).toContain('生产采集')
+    expect(wrapper.text()).toContain('进行中')
+    expect(wrapper.text()).toContain('采集节点-1')
+    expect(wrapper.text()).toContain('50%')
+  })
+
+  it('收到推送后更新任务状态与进度', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+
+    pushed?.([
+      makeTask({ status: 'completed', percent: 100 }),
+      makeTask({ id: 't2', name: '新增任务', status: 'pending', percent: 0 })
+    ])
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('已完成')
+    expect(wrapper.text()).toContain('100%')
+    expect(wrapper.text()).toContain('新增任务')
+  })
+
+  it('查看详情展示失败原因并重试失败主机', async () => {
+    const failed = makeTask({
+      status: 'failed',
+      percent: 100,
+      failures: [{ target: '10.0.0.2', reason: 'credential_invalid', detail: 'authentication failed' }]
+    })
+    taskApi.list.mockResolvedValue({ items: [failed], total: 1, page: 1, size: 20 })
+    taskApi.detail.mockResolvedValue(failed)
+    const { wrapper } = mountPanel()
+    await flushPromises()
+
+    await button(wrapper, '详情').trigger('click')
+    await flushPromises()
+
+    expect(taskApi.detail).toHaveBeenCalledWith('p1', 't1')
+    expect(screenText(wrapper)).toContain('失败主机 (1)')
+    expect(screenText(wrapper)).toContain('凭据错误')
+    expect(screenText(wrapper)).toContain('authentication failed')
+
+    taskApi.list.mockClear()
+    await button(wrapper, '重试').trigger('click')
+    await flushPromises()
+
+    expect(taskApi.retry).toHaveBeenCalledWith('p1', 't1')
+    expect(message.success).toHaveBeenCalledWith('已创建重试任务')
+    expect(taskApi.list).toHaveBeenCalledTimes(1)
+  })
+
+  it('取消进行中的任务需确认并刷新列表', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+
+    await button(wrapper, '取消').trigger('click')
+    await flushPromises()
+
+    expect(confirm).toHaveBeenCalled()
+    expect(taskApi.cancel).toHaveBeenCalledWith('p1', 't1')
+    expect(message.success).toHaveBeenCalledWith('任务已取消')
+  })
+
+  it('非工程师角色写操作置灰并提示无权限', async () => {
+    const { wrapper } = mountPanel('PM')
+    await flushPromises()
+
+    const create = button(wrapper, '新建采集任务')
+    expect(create.attributes('disabled')).toBeDefined()
+    expect(create.attributes('title')).toBe(DENIED_TITLE)
+    const cancel = button(wrapper, '取消')
+    expect(cancel.attributes('disabled')).toBeDefined()
+    expect(cancel.attributes('title')).toBe(DENIED_TITLE)
+  })
+
+  it('归档项目写操作置灰', async () => {
+    const { wrapper } = mountPanel('ENGINEER', true)
+    await flushPromises()
+
+    expect(button(wrapper, '新建采集任务').attributes('disabled')).toBeDefined()
+    expect(button(wrapper, '取消').attributes('disabled')).toBeDefined()
+  })
+
+  it('切换项目时重新加载并重建订阅，卸载时取消订阅', async () => {
+    const { wrapper, session } = mountPanel()
+    await flushPromises()
+
+    session.setProjects([makeProject({ id: 'p2', role: 'ENGINEER' })])
+    await flushPromises()
+
+    expect(stopStream).toHaveBeenCalledTimes(1)
+    expect(stream.subscribeCollectTaskStream).toHaveBeenLastCalledWith('p2', expect.any(Function), expect.any(Object))
+    expect(taskApi.list).toHaveBeenLastCalledWith('p2', { page: 1, size: 20 })
+
+    wrapper.unmount()
+    expect(stopStream).toHaveBeenCalledTimes(2)
+  })
+})

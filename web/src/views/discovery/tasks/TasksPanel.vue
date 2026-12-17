@@ -1,0 +1,355 @@
+<!-- 采集任务面板（T2-10）：任务列表、进度推送、新建、详情、失败重试与取消 · @spec QDS-FE v1.1.0 -->
+<template>
+  <div>
+    <div class="flex-cb mb-3">
+      <el-tag :type="stateTagType" size="small">{{ stateLabel }}</el-tag>
+      <div class="flex-c gap-2">
+        <el-button :loading="loading" @click="reload">刷新</el-button>
+        <el-button v-perm="'TASK'" type="primary" @click="taskDialogVisible = true">新建采集任务</el-button>
+      </div>
+    </div>
+
+    <el-table v-loading="loading" :data="tasks" row-key="id">
+      <el-table-column label="任务名称" min-width="150">
+        <template #default="{ row }">
+          <span>{{ row.name }}</span>
+          <el-tag v-if="row.retryOf" size="small" type="info" class="ml-1">重试</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="方式" width="76">
+        <template #default="{ row }">{{ methodLabel(row.method) }}</template>
+      </el-table-column>
+      <el-table-column label="节点" min-width="110">
+        <template #default="{ row }">{{ nodeName(row.nodeId) }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="96">
+        <template #default="{ row }">
+          <el-tag :type="statusTag(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="进度" width="130">
+        <template #default="{ row }">
+          <div class="progress-cell">
+            <el-progress :percentage="row.percent" :stroke-width="6" :show-text="false" />
+            <span class="progress-text">{{ row.percent }}%</span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="目标" width="64">
+        <template #default="{ row }">{{ row.targets.length }}</template>
+      </el-table-column>
+      <el-table-column label="失败" width="64">
+        <template #default="{ row }">{{ row.failures.length }}</template>
+      </el-table-column>
+      <el-table-column label="创建时间" width="160">
+        <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="170" align="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+          <el-button
+            v-if="canRetry(row)"
+            v-perm="'TASK'"
+            link
+            type="primary"
+            :disabled="!session.can('TASK')"
+            :title="session.can('TASK') ? '' : DENIED_TITLE"
+            @click="retryTask(row)"
+          >
+            重试
+          </el-button>
+          <el-button
+            v-if="canCancel(row)"
+            v-perm="'TASK'"
+            link
+            type="warning"
+            :disabled="!session.can('TASK')"
+            :title="session.can('TASK') ? '' : DENIED_TITLE"
+            @click="cancelTask(row)"
+          >
+            取消
+          </el-button>
+        </template>
+      </el-table-column>
+      <template #empty>
+        <el-empty description="暂无任务" />
+      </template>
+    </el-table>
+
+    <div class="pagination">
+      <el-pagination
+        :current-page="page"
+        :page-size="size"
+        :total="total"
+        :page-sizes="[10, 20, 50]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="onPageChange"
+        @size-change="onSizeChange"
+      />
+    </div>
+
+    <TaskFormDialog v-model="taskDialogVisible" :project-id="session.projectId" :nodes="nodes" @created="onCreated" />
+
+    <TaskDetailDrawer
+      v-model="detailVisible"
+      :task="detail"
+      :nodes="nodes"
+      :loading="detailLoading"
+      :busy="!!detail && busyTaskId === detail.id"
+      @retry="retryTask"
+      @cancel="cancelTask"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, watch } from 'vue'
+  import dayjs from 'dayjs'
+  import { ElMessage } from 'element-plus/es/components/message/index'
+  import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+  import { nodeApi, type NodeInfo } from '@/api/nodes'
+  import {
+    METHOD_LABEL,
+    TASK_STATUS_LABEL,
+    TASK_STATUS_TAG,
+    isTerminalStatus,
+    taskApi,
+    type CollectTask
+  } from '@/api/collectTasks'
+  import { subscribeCollectTaskStream, type StreamState } from '@/api/stream'
+  import { DENIED_TITLE } from '@/directives/perm'
+  import { useSession } from '@/stores/session'
+  import TaskDetailDrawer from './TaskDetailDrawer.vue'
+  import TaskFormDialog from './TaskFormDialog.vue'
+
+  const session = useSession()
+
+  const tasks = ref<CollectTask[]>([])
+  const total = ref(0)
+  const page = ref(1)
+  const size = ref(20)
+  const loading = ref(false)
+  const nodes = ref<NodeInfo[]>([])
+  const streamState = ref<StreamState>('connecting')
+
+  const STATE_LABEL: Record<StreamState, string> = {
+    connecting: '正在连接实时推送',
+    open: '实时推送已连接',
+    reconnecting: '实时推送重连中',
+    closed: '实时推送已断开'
+  }
+  const stateLabel = computed(() => STATE_LABEL[streamState.value])
+  const stateTagType = computed(() =>
+    streamState.value === 'open' ? 'success' : streamState.value === 'closed' ? 'danger' : 'info'
+  )
+
+  async function loadTasks() {
+    if (!session.projectId) {
+      tasks.value = []
+      total.value = 0
+      return
+    }
+    loading.value = true
+    try {
+      const result = await taskApi.list(session.projectId, { page: page.value, size: size.value })
+      tasks.value = result.items ?? []
+      total.value = result.total ?? 0
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function loadNodes() {
+    if (!session.projectId) {
+      nodes.value = []
+      return
+    }
+    try {
+      nodes.value = await nodeApi.list(session.projectId)
+    } catch {
+      nodes.value = []
+    }
+  }
+
+  async function reload() {
+    await Promise.all([loadTasks(), loadNodes()])
+  }
+
+  // ---------- 实时推送 ----------
+  let stopStream: (() => void) | null = null
+
+  function stopSubscription() {
+    stopStream?.()
+    stopStream = null
+  }
+
+  function applySnapshot(snapshot: CollectTask[]) {
+    if (page.value === 1) {
+      tasks.value = snapshot.slice(0, size.value)
+      total.value = Math.max(total.value, snapshot.length)
+    } else {
+      const byId = new Map(snapshot.map((task) => [task.id, task]))
+      tasks.value = tasks.value.map((task) => byId.get(task.id) ?? task)
+    }
+    if (detail.value) {
+      const updated = snapshot.find((task) => task.id === detail.value?.id)
+      if (updated) detail.value = updated
+    }
+  }
+
+  function startSubscription(projectId: string) {
+    stopSubscription()
+    streamState.value = 'connecting'
+    stopStream = subscribeCollectTaskStream(projectId, applySnapshot, {
+      onStateChange: (state) => (streamState.value = state)
+    })
+  }
+
+  watch(
+    () => session.projectId,
+    (projectId) => {
+      if (!projectId) {
+        stopSubscription()
+        tasks.value = []
+        total.value = 0
+        nodes.value = []
+        return
+      }
+      page.value = 1
+      void reload()
+      startSubscription(projectId)
+    },
+    { immediate: true }
+  )
+
+  onBeforeUnmount(stopSubscription)
+
+  // ---------- 分页 ----------
+  function onPageChange(value: number) {
+    page.value = value
+    void loadTasks()
+  }
+
+  function onSizeChange(value: number) {
+    size.value = value
+    page.value = 1
+    void loadTasks()
+  }
+
+  // ---------- 新建任务 ----------
+  const taskDialogVisible = ref(false)
+
+  function onCreated() {
+    taskDialogVisible.value = false
+    page.value = 1
+    void loadTasks()
+  }
+
+  // ---------- 详情与操作 ----------
+  const detailVisible = ref(false)
+  const detailLoading = ref(false)
+  const detail = ref<CollectTask | null>(null)
+  const busyTaskId = ref('')
+
+  async function openDetail(row: CollectTask) {
+    detail.value = row
+    detailVisible.value = true
+    if (!session.projectId) return
+    detailLoading.value = true
+    try {
+      detail.value = await taskApi.detail(session.projectId, row.id)
+    } catch {
+      // 错误提示由请求层统一给出
+    } finally {
+      detailLoading.value = false
+    }
+  }
+
+  function canRetry(task: CollectTask): boolean {
+    return task.status !== 'stopped' && isTerminalStatus(task.status) && task.failures.length > 0
+  }
+
+  function canCancel(task: CollectTask): boolean {
+    return task.status === 'pending' || task.status === 'running'
+  }
+
+  async function retryTask(task: CollectTask) {
+    if (!session.projectId || !session.can('TASK') || busyTaskId.value) return
+    busyTaskId.value = task.id
+    try {
+      await taskApi.retry(session.projectId, task.id)
+      ElMessage.success('已创建重试任务')
+      await loadTasks()
+    } catch {
+      // 错误提示由请求层统一给出
+    } finally {
+      busyTaskId.value = ''
+    }
+  }
+
+  async function cancelTask(task: CollectTask) {
+    if (!session.projectId || !session.can('TASK') || busyTaskId.value) return
+    const confirmed = await ElMessageBox.confirm(`确认取消任务 ${task.name}？`, '取消任务', { type: 'warning' })
+      .then(() => true)
+      .catch(() => false)
+    if (!confirmed) return
+    busyTaskId.value = task.id
+    try {
+      const cancelled = await taskApi.cancel(session.projectId, task.id)
+      ElMessage.success('任务已取消')
+      if (detail.value?.id === task.id) detail.value = cancelled
+      await loadTasks()
+    } catch {
+      // 错误提示由请求层统一给出
+    } finally {
+      busyTaskId.value = ''
+    }
+  }
+
+  function statusLabel(status: string): string {
+    return TASK_STATUS_LABEL[status] ?? status
+  }
+
+  function statusTag(status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
+    return TASK_STATUS_TAG[status] ?? 'info'
+  }
+
+  function methodLabel(method: string): string {
+    return METHOD_LABEL[method] ?? method
+  }
+
+  function nodeName(nodeId: string): string {
+    return nodes.value.find((node) => node.id === nodeId)?.name ?? nodeId.slice(0, 8)
+  }
+
+  function formatTime(value: string | null): string {
+    if (!value) return '—'
+    const date = dayjs(value)
+    return date.isValid() ? date.format('YYYY-MM-DD HH:mm:ss') : value
+  }
+</script>
+
+<style scoped lang="scss">
+  .progress-cell {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+
+    .el-progress {
+      flex: 1;
+    }
+  }
+
+  .progress-text {
+    width: 36px;
+    font-size: 12px;
+    color: var(--art-gray-600);
+    text-align: right;
+  }
+
+  .pagination {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 12px;
+  }
+</style>

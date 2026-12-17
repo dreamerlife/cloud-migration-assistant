@@ -4,14 +4,11 @@
     <el-card shadow="never" class="art-table-card">
       <div class="flex-cb mb-3">
         <h3 class="m-0 text-base font-600">采集任务</h3>
-        <div>
-          <el-button v-perm="'TASK'" type="primary">新建采集任务</el-button>
-        </div>
       </div>
 
       <el-tabs v-model="tab">
         <el-tab-pane label="采集任务" name="tasks">
-          <el-empty description="暂无数据" />
+          <TasksPanel />
         </el-tab-pane>
         <!-- 采集节点（T1-12）：切到该页签才建立实时推送连接 -->
         <el-tab-pane label="采集节点" name="nodes">
@@ -25,6 +22,7 @@
 <script setup lang="ts">
   import { ref } from 'vue'
   import NodesPanel from '../nodes/NodesPanel.vue'
+  import TasksPanel from './TasksPanel.vue'
 
   const tab = ref('tasks')
 </script>

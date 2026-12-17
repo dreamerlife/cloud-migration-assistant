@@ -1,0 +1,250 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import type { NodeInfo } from '@/api/nodes'
+import type { CollectTask } from '@/api/collectTasks'
+
+const taskApi = vi.hoisted(() => ({
+  list: vi.fn(),
+  detail: vi.fn(),
+  create: vi.fn(),
+  retry: vi.fn(),
+  cancel: vi.fn()
+}))
+const credentialApi = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn() }))
+const message = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+
+vi.mock('@/api/collectTasks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/collectTasks')>()
+  return { ...actual, taskApi }
+})
+vi.mock('@/api/credentials', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/credentials')>()
+  return { ...actual, credentialApi }
+})
+vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
+
+import TaskFormDialog from './TaskFormDialog.vue'
+import CredentialDialog from './CredentialDialog.vue'
+
+const NODES: NodeInfo[] = [
+  {
+    id: 'n1',
+    projectId: 'p1',
+    mode: 'collect',
+    name: '采集节点-1',
+    version: '1.0.0',
+    online: true,
+    lastSeen: '2026-12-17T00:00:00Z',
+    registeredAt: '2026-12-16T00:00:00Z',
+    certExpiresAt: '2027-12-16T00:00:00Z',
+    lastSeq: 1,
+    revoked: false
+  },
+  {
+    id: 'n2',
+    projectId: 'p1',
+    mode: 'collect',
+    name: '离线节点',
+    version: '1.0.0',
+    online: false,
+    lastSeen: null,
+    registeredAt: '2026-12-16T00:00:00Z',
+    certExpiresAt: '2027-12-16T00:00:00Z',
+    lastSeq: 0,
+    revoked: false
+  },
+  {
+    id: 'n3',
+    projectId: 'p1',
+    mode: 'migrate',
+    name: '迁移节点',
+    version: '1.0.0',
+    online: true,
+    lastSeen: '2026-12-17T00:00:00Z',
+    registeredAt: '2026-12-16T00:00:00Z',
+    certExpiresAt: '2027-12-16T00:00:00Z',
+    lastSeq: 1,
+    revoked: false
+  }
+]
+
+const CREATED: CollectTask = {
+  id: 't-new',
+  projectId: 'p1',
+  nodeId: 'n1',
+  name: '生产采集',
+  method: 'ssh',
+  targets: ['10.0.0.1'],
+  options: { credentialAlias: 'ssh-a', jumpHosts: [], items: [], perfDays: 7, concurrency: 50 },
+  status: 'pending',
+  percent: 0,
+  failures: [],
+  createdBy: 'u1',
+  retryOf: null,
+  createdAt: '2026-12-17T00:00:00Z',
+  updatedAt: '2026-12-17T00:00:00Z',
+  startedAt: null,
+  finishedAt: null
+}
+
+function mountDialog() {
+  const wrapper = mount(TaskFormDialog, {
+    props: { modelValue: true, projectId: 'p1', nodes: NODES }
+  })
+  return wrapper
+}
+
+function button(wrapper: VueWrapper, text: string) {
+  const found = wrapper.findAll('button').find((item) => item.text().includes(text))
+  if (!found) throw new Error(`未找到按钮：${text}`)
+  return found
+}
+
+async function selectByIndex(wrapper: VueWrapper, index: number, value: string) {
+  const selects = wrapper.findAllComponents({ name: 'ElSelect' })
+  if (!selects[index]) throw new Error(`未找到第 ${index + 1} 个下拉框`)
+  selects[index].vm.$emit('update:modelValue', value)
+  await flushPromises()
+}
+
+async function fillRequired(wrapper: VueWrapper) {
+  await wrapper.find('input[placeholder="生产采集"]').setValue('生产采集')
+  await wrapper.find('textarea[placeholder="10.0.0.1, 10.0.0.0/24, web-01"]').setValue('10.0.0.1')
+  await selectByIndex(wrapper, 0, 'n1')
+  await selectByIndex(wrapper, 1, 'ssh-a')
+}
+
+describe('新建采集任务弹窗', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    credentialApi.list.mockResolvedValue([
+      {
+        alias: 'ssh-a',
+        type: 'ssh_password',
+        nodeId: 'n1',
+        autoDelete: false,
+        createdAt: '2026-12-17T00:00:00Z',
+        updatedAt: '2026-12-17T00:00:00Z'
+      },
+      {
+        alias: 'win-a',
+        type: 'winrm_password',
+        nodeId: 'n1',
+        autoDelete: false,
+        createdAt: '2026-12-17T00:00:00Z',
+        updatedAt: '2026-12-17T00:00:00Z'
+      }
+    ])
+    taskApi.create.mockResolvedValue(CREATED)
+  })
+
+  it('校验必填项与目标数量上限', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await button(wrapper, '创建').trigger('click')
+    await flushPromises()
+
+    expect(taskApi.create).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(wrapper.text()).toContain('请填写任务名称'))
+    expect(wrapper.text()).toContain('请选择采集节点')
+    expect(wrapper.text()).toContain('请填写目标')
+    expect(wrapper.text()).toContain('请选择凭据')
+
+    const tooMany = Array.from({ length: 501 }, (_, index) => `10.0.0.${index}`).join(' ')
+    await wrapper.find('textarea[placeholder="10.0.0.1, 10.0.0.0/24, web-01"]').setValue(tooMany)
+    await button(wrapper, '创建').trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.text()).toContain('最多 500 个目标'))
+    expect(taskApi.create).not.toHaveBeenCalled()
+  })
+
+  it('提交 SSH 任务参数并通知创建成功', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+    await fillRequired(wrapper)
+
+    await button(wrapper, '创建').trigger('click')
+    await flushPromises()
+
+    expect(taskApi.create).toHaveBeenCalledWith('p1', {
+      name: '生产采集',
+      nodeId: 'n1',
+      method: 'ssh',
+      targets: ['10.0.0.1'],
+      credentialAlias: 'ssh-a',
+      jumpHosts: [],
+      items: ['system', 'resources', 'network', 'software', 'storage', 'certificates'],
+      perfDays: 7,
+      concurrency: 50
+    })
+    expect(message.success).toHaveBeenCalledWith('任务已创建')
+    expect(wrapper.emitted('created')?.[0]?.[0]).toEqual(CREATED)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+  })
+
+  it('跳板机仅 SSH 可配置并校验地址与凭据', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+    await fillRequired(wrapper)
+
+    await button(wrapper, '添加跳板机').trigger('click')
+    await flushPromises()
+    await button(wrapper, '创建').trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.text()).toContain('请填写跳板机地址与凭据'))
+    expect(taskApi.create).not.toHaveBeenCalled()
+
+    const methodGroup = wrapper.findAllComponents({ name: 'ElRadioGroup' })[0]
+    methodGroup.vm.$emit('update:modelValue', 'winrm')
+    await flushPromises()
+    expect(wrapper.find('input[placeholder="host:port"]').exists()).toBe(false)
+  })
+
+  it('录入凭据后自动选中新凭据', async () => {
+    credentialApi.list
+      .mockResolvedValueOnce([
+        {
+          alias: 'ssh-a',
+          type: 'ssh_password',
+          nodeId: 'n1',
+          autoDelete: false,
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z'
+        }
+      ])
+      .mockResolvedValueOnce([
+        {
+          alias: 'new-cred',
+          type: 'ssh_password',
+          nodeId: 'n1',
+          autoDelete: false,
+          createdAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z'
+        }
+      ])
+    const wrapper = mountDialog()
+    await flushPromises()
+    await selectByIndex(wrapper, 0, 'n1')
+    await button(wrapper, '录入凭据').trigger('click')
+    await flushPromises()
+
+    const credentialDialog = wrapper.findComponent(CredentialDialog)
+    expect(credentialDialog.props('modelValue')).toBe(true)
+    credentialDialog.vm.$emit('saved', {
+      alias: 'new-cred',
+      type: 'ssh_password',
+      nodeId: 'n1',
+      autoDelete: false,
+      createdAt: '2026-12-17T00:00:00Z',
+      updatedAt: '2026-12-17T00:00:00Z'
+    })
+    await flushPromises()
+
+    await wrapper.find('input[placeholder="生产采集"]').setValue('生产采集')
+    await wrapper.find('textarea[placeholder="10.0.0.1, 10.0.0.0/24, web-01"]').setValue('10.0.0.1')
+    await button(wrapper, '创建').trigger('click')
+    await flushPromises()
+    expect(taskApi.create).toHaveBeenCalledWith('p1', expect.objectContaining({ credentialAlias: 'new-cred' }))
+  })
+})
