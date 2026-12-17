@@ -78,7 +78,18 @@ GPO 不直接创建 WinRM HTTPS 监听器，可通过以下任一方式：
 - 连接失败归类：连接被拒绝/非 WinRM 响应 → `winrm_disabled`（PRD D-06「WinRM 未开启」）；认证失败 → `credential_invalid`；超时 → `connect_timeout`；其他网络错误 → `network_unreachable`。
 - 采集只执行 `docs/delivery/whitelist.md` 中的只读 PowerShell 命令；每条命令执行前后经白名单校验并写入命令审计（`COLLECT_COMMAND`）。
 
-## 4. 安全建议
+## 4. 常见问题排查
+
+- **端口可连但 HTTP 无响应**：`nc -vz <IP> 5985` 成功但 `curl -m 5 http://<IP>:5985/wsman` 超时（正常应快速返回 `405 Method Not Allowed`），说明 WinRM 服务异常或中间设备拦截 HTTP；在目标主机重启服务后复测：
+  ```powershell
+  Restart-Service WinRM
+  Test-WSMan -ComputerName localhost
+  ```
+- **HTTP 401/403 或认证失败**：确认账号密码、WinRM 认证配置（默认 Negotiate/NTLM）与账号是否允许远程管理；采集器归类为 `credential_invalid`。
+- **5986 不可用**：Windows 默认只监听 5985 HTTP；如需 HTTPS 请运行 `enable-winrm.ps1 -EnableHttps` 或按 2.4 节配置证书与监听器，并在采集节点信任对应 CA。
+- **只开放 5986 且证书为自签**：采集节点默认按系统根证书校验 HTTPS；将自签 CA 导入节点信任库或改用受信任证书。
+
+## 5. 安全建议
 
 - 防火墙/云安全组仅允许采集节点 IP 访问 5985/5986，不向互联网暴露。
 - 使用只读或受控权限账号；凭据通过控制台录入后仅在节点 vault 加密保存，控制台不保存明文。
