@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	"cma/node/internal/executor"
 )
@@ -36,18 +37,19 @@ type CredentialProvider interface {
 
 // Options 采集器参数；零值使用默认值。
 type Options struct {
-	Credentials     CredentialProvider
+	Credentials CredentialProvider
+	// HostKeyCallback 显式指定主机密钥校验（测试用）；优先级最高。
 	HostKeyCallback ssh.HostKeyCallback
-	DialTimeout     time.Duration
-	Now             func() time.Time
-	Logf            func(format string, args ...any)
+	// KnownHostsPath 主机密钥校验使用的 known_hosts 文件路径（跳板机与目标主机共用）。
+	KnownHostsPath string
+	// InsecureIgnoreHostKey 显式跳过主机密钥校验；仅用于测试/临时环境，默认关闭（安全默认拒绝未知主机密钥）。
+	InsecureIgnoreHostKey bool
+	DialTimeout           time.Duration
+	Now                   func() time.Time
+	Logf                  func(format string, args ...any)
 }
 
 func (o Options) normalized() Options {
-	if o.HostKeyCallback == nil {
-		// 目标主机密钥校验策略由 T2-04 统一配置；当前默认跳过（测试环境主机密钥动态生成）。
-		o.HostKeyCallback = ssh.InsecureIgnoreHostKey()
-	}
 	if o.DialTimeout <= 0 {
 		o.DialTimeout = defaultDialTimeout
 	}
@@ -62,11 +64,35 @@ func (o Options) normalized() Options {
 
 // Collector Linux SSH 采集器，实现 executor.Collector。
 type Collector struct {
-	opts Options
+	opts        Options
+	hostKey     ssh.HostKeyCallback
+	hostKeyInit error
 }
 
 func New(opts Options) *Collector {
-	return &Collector{opts: opts.normalized()}
+	opts = opts.normalized()
+	c := &Collector{opts: opts}
+	switch {
+	case opts.HostKeyCallback != nil:
+		c.hostKey = opts.HostKeyCallback
+	case opts.InsecureIgnoreHostKey:
+		c.hostKey = ssh.InsecureIgnoreHostKey()
+		opts.Logf("linux: WARNING ssh host key verification disabled (ssh_insecure_ignore_host_key=true)")
+	case opts.KnownHostsPath != "":
+		callback, err := knownhosts.New(opts.KnownHostsPath)
+		if err != nil {
+			c.hostKeyInit = fmt.Errorf("linux: load known_hosts %q: %w", opts.KnownHostsPath, err)
+		} else {
+			c.hostKey = callback
+		}
+	default:
+		// 安全默认：未配置 known_hosts 且未显式跳过时拒绝未知主机密钥（跳板机与目标主机均适用）。
+		c.hostKey = func(hostname string, _ net.Addr, _ ssh.PublicKey) error {
+			return fmt.Errorf("linux: unknown host key for %s (configure ssh_known_hosts or ssh_insecure_ignore_host_key)",
+				hostname)
+		}
+	}
+	return c
 }
 
 type collectorError struct {
@@ -80,52 +106,160 @@ func (e *collectorError) FailureReason() executor.FailureReason {
 	return e.reason
 }
 
-// Open 使用请求中的凭据别名从 vault 读取凭据并建立 SSH 连接。
+func credentialError(format string, args ...any) error {
+	return &collectorError{reason: executor.ReasonCredentialInvalid, err: fmt.Errorf(format, args...)}
+}
+
+// Open 按 CollectTask.jump_hosts 顺序建立多级 SSH 隧道（ProxyJump）：每级从 vault 读取独立凭据，
+// 再经最后一跳连接目标主机；任一步失败按原因码分类并关闭已建立的全部连接。
 func (c *Collector) Open(ctx context.Context, req executor.Request) (executor.Session, error) {
 	if c.opts.Credentials == nil {
-		return nil, &collectorError{reason: executor.ReasonCredentialInvalid,
-			err: errors.New("linux: credential provider not configured")}
+		return nil, credentialError("linux: credential provider not configured")
+	}
+	if c.hostKeyInit != nil {
+		return nil, &collectorError{reason: executor.ReasonUnknown, err: c.hostKeyInit}
 	}
 	if req.CredentialAlias == "" {
-		return nil, &collectorError{reason: executor.ReasonCredentialInvalid,
-			err: errors.New("linux: credential alias is required")}
+		return nil, credentialError("linux: credential alias is required")
 	}
-	cred, err := c.opts.Credentials.Lookup(req.CredentialAlias)
+	targetCred, err := c.opts.Credentials.Lookup(req.CredentialAlias)
 	if err != nil {
-		return nil, &collectorError{reason: executor.ReasonCredentialInvalid,
-			err: fmt.Errorf("linux: load credential %q: %w", req.CredentialAlias, err)}
+		return nil, credentialError("linux: load credential %q: %v", req.CredentialAlias, err)
 	}
-	auth, err := authMethods(cred)
+	targetAuth, err := authMethods(targetCred)
 	if err != nil {
 		return nil, err
 	}
-	addr := req.Target
-	if _, _, splitErr := net.SplitHostPort(addr); splitErr != nil {
-		addr = net.JoinHostPort(addr, "22")
+
+	type hop struct {
+		address string
+		cred    Credential
+		auth    []ssh.AuthMethod
 	}
-	client, err := dial(ctx, addr, cred.Username, auth, c.opts)
+	hops := make([]hop, 0, len(req.JumpHosts))
+	for i, jump := range req.JumpHosts {
+		if strings.TrimSpace(jump.Address) == "" || strings.TrimSpace(jump.CredentialAlias) == "" {
+			return nil, credentialError("linux: jump host %d requires address and credential alias", i+1)
+		}
+		cred, err := c.opts.Credentials.Lookup(jump.CredentialAlias)
+		if err != nil {
+			return nil, credentialError("linux: load jump host %d credential %q: %v", i+1, jump.CredentialAlias, err)
+		}
+		auth, err := authMethods(cred)
+		if err != nil {
+			return nil, err
+		}
+		hops = append(hops, hop{address: normalizeAddr(jump.Address), cred: cred, auth: auth})
+	}
+
+	chain := make([]*ssh.Client, 0, len(hops)+1)
+	closeChain := func() {
+		for i := len(chain) - 1; i >= 0; i-- {
+			_ = chain[i].Close()
+		}
+	}
+	var current *ssh.Client
+	for i, h := range hops {
+		conn, err := dialConn(ctx, current, h.address, c.opts)
+		if err != nil {
+			closeChain()
+			return nil, withStage(fmt.Sprintf("jump host %d (%s)", i+1, h.address), err)
+		}
+		client, err := handshake(ctx, conn, h.address, h.cred.Username, h.auth, c.hostKey, c.opts)
+		if err != nil {
+			closeChain()
+			return nil, withStage(fmt.Sprintf("jump host %d (%s)", i+1, h.address), err)
+		}
+		chain = append(chain, client)
+		current = client
+	}
+
+	targetAddr := normalizeAddr(req.Target)
+	conn, err := dialConn(ctx, current, targetAddr, c.opts)
 	if err != nil {
-		return nil, err
+		closeChain()
+		return nil, withStage(fmt.Sprintf("target (%s)", targetAddr), err)
 	}
-	return &sshSession{client: client}, nil
+	targetClient, err := handshake(ctx, conn, targetAddr, targetCred.Username, targetAuth, c.hostKey, c.opts)
+	if err != nil {
+		closeChain()
+		return nil, withStage(fmt.Sprintf("target (%s)", targetAddr), err)
+	}
+	chain = append(chain, targetClient)
+	return &sshSession{client: targetClient, chain: chain}, nil
+}
+
+func normalizeAddr(address string) string {
+	address = strings.TrimSpace(address)
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		return net.JoinHostPort(address, "22")
+	}
+	return address
+}
+
+func dialConn(ctx context.Context, via *ssh.Client, addr string, opts Options) (net.Conn, error) {
+	if via != nil {
+		conn, err := via.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return nil, classifyDialError(ctx, err)
+		}
+		return conn, nil
+	}
+	dialer := &net.Dialer{Timeout: opts.DialTimeout}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, classifyDialError(ctx, err)
+	}
+	return conn, nil
+}
+
+func handshake(ctx context.Context, conn net.Conn, addr, username string, auth []ssh.AuthMethod,
+	hostKey ssh.HostKeyCallback, opts Options) (*ssh.Client, error) {
+	_ = conn.SetDeadline(time.Now().Add(opts.DialTimeout))
+	config := &ssh.ClientConfig{
+		User:            username,
+		Auth:            auth,
+		HostKeyCallback: hostKey,
+		Timeout:         opts.DialTimeout,
+	}
+	type result struct {
+		conn  ssh.Conn
+		chans <-chan ssh.NewChannel
+		reqs  <-chan *ssh.Request
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+		done <- result{conn: sshConn, chans: chans, reqs: reqs, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		_ = conn.Close()
+		return nil, ctx.Err()
+	case r := <-done:
+		if r.err != nil {
+			_ = conn.Close()
+			return nil, classifyDialError(ctx, r.err)
+		}
+		_ = conn.SetDeadline(time.Time{})
+		return ssh.NewClient(r.conn, r.chans, r.reqs), nil
+	}
 }
 
 func authMethods(cred Credential) ([]ssh.AuthMethod, error) {
 	if cred.Username == "" {
-		return nil, &collectorError{reason: executor.ReasonCredentialInvalid,
-			err: errors.New("linux: credential username is required")}
+		return nil, credentialError("linux: credential username is required")
 	}
 	switch cred.Type {
 	case CredentialSSHPassword:
 		if len(cred.Secret) == 0 {
-			return nil, &collectorError{reason: executor.ReasonCredentialInvalid,
-				err: errors.New("linux: empty ssh password")}
+			return nil, credentialError("linux: empty ssh password")
 		}
 		return []ssh.AuthMethod{ssh.Password(string(cred.Secret))}, nil
 	case CredentialSSHKey:
 		if len(cred.Secret) == 0 {
-			return nil, &collectorError{reason: executor.ReasonCredentialInvalid,
-				err: errors.New("linux: empty ssh private key")}
+			return nil, credentialError("linux: empty ssh private key")
 		}
 		var (
 			signer ssh.Signer
@@ -137,36 +271,12 @@ func authMethods(cred Credential) ([]ssh.AuthMethod, error) {
 			signer, err = ssh.ParsePrivateKey(cred.Secret)
 		}
 		if err != nil {
-			return nil, &collectorError{reason: executor.ReasonCredentialInvalid,
-				err: fmt.Errorf("linux: parse ssh private key: %w", err)}
+			return nil, credentialError("linux: parse ssh private key: %v", err)
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 	default:
-		return nil, &collectorError{reason: executor.ReasonCredentialInvalid,
-			err: fmt.Errorf("linux: unsupported ssh credential type %q", cred.Type)}
+		return nil, credentialError("linux: unsupported ssh credential type %q", cred.Type)
 	}
-}
-
-func dial(ctx context.Context, addr, username string, auth []ssh.AuthMethod, opts Options) (*ssh.Client, error) {
-	dialer := &net.Dialer{Timeout: opts.DialTimeout}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, classifyDialError(ctx, err)
-	}
-	_ = conn.SetDeadline(time.Now().Add(opts.DialTimeout))
-	config := &ssh.ClientConfig{
-		User:            username,
-		Auth:            auth,
-		HostKeyCallback: opts.HostKeyCallback,
-		Timeout:         opts.DialTimeout,
-	}
-	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
-	if err != nil {
-		_ = conn.Close()
-		return nil, classifyDialError(ctx, err)
-	}
-	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(sshConn, chans, reqs), nil
 }
 
 func classifyDialError(ctx context.Context, err error) error {
@@ -179,6 +289,8 @@ func classifyDialError(ctx context.Context, err error) error {
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
+	case strings.Contains(msg, "host key"):
+		return &collectorError{reason: executor.ReasonPermissionDenied, err: err}
 	case strings.Contains(msg, "unable to authenticate"), strings.Contains(msg, "no supported methods remain"),
 		strings.Contains(msg, "handshake failed"):
 		return &collectorError{reason: executor.ReasonCredentialInvalid, err: err}
@@ -187,17 +299,37 @@ func classifyDialError(ctx context.Context, err error) error {
 	}
 }
 
+func withStage(stage string, err error) error {
+	reason := executor.ReasonUnknown
+	var reasoned executor.ReasonedError
+	if errors.As(err, &reasoned) {
+		reason = reasoned.FailureReason()
+	}
+	return &collectorError{reason: reason, err: fmt.Errorf("linux: %s: %w", stage, err)}
+}
+
 type sshSession struct {
 	client *ssh.Client
+	chain  []*ssh.Client
 }
 
 func (s *sshSession) OS() string { return "linux" }
 
+// Close 关闭目标连接与全部跳板机连接（按建立顺序逆序关闭），释放资源。
 func (s *sshSession) Close() error {
-	if s.client == nil {
-		return nil
+	if len(s.chain) == 0 {
+		if s.client == nil {
+			return nil
+		}
+		return s.client.Close()
 	}
-	return s.client.Close()
+	var errs []error
+	for i := len(s.chain) - 1; i >= 0; i-- {
+		if err := s.chain[i].Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Exec 通过 SSH 会话执行单条已通过白名单校验的命令；sudo 使用 sudo -n 非交互执行。

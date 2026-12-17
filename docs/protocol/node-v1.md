@@ -183,8 +183,8 @@
 
 | 字段 | 类型 | 编号 | 说明 |
 |---|---|---|---|
-| address | `string` | 1 | — |
-| credential_alias | `string` | 2 | — |
+| address | `string` | 1 | 跳板机地址 `host` 或 `host:port`（默认 22），按数组顺序逐级建立隧道（T2-04） |
+| credential_alias | `string` | 2 | 该级跳板机独立凭据别名（从节点 vault 读取） |
 
 ### 采集任务与命令审计（T2-02）
 

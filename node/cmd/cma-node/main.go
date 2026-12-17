@@ -70,8 +70,10 @@ func runSession(args []string) {
 	// 采集器路由：ssh 由 Linux 采集器处理（T2-03），winrm 由 T2-05 注册；结果经 queue 入队上报
 	collectorRouter := executor.NewRouter()
 	collectorRouter.Register("ssh", linux.New(linux.Options{
-		Credentials: linuxCredentialProvider{service: credentialService},
-		Logf:        log.Printf,
+		Credentials:           linuxCredentialProvider{service: credentialService},
+		KnownHostsPath:        cfg.SSHKnownHosts,
+		InsecureIgnoreHostKey: cfg.SSHInsecureIgnoreHostKey,
+		Logf:                  log.Printf,
 	}))
 	taskExecutor := executor.New(collectorRouter, queue, executor.Options{Logf: log.Printf})
 	taskManager := executor.NewManager(taskExecutor)
