@@ -16,3 +16,10 @@
 3. GitHub 仓库 Environment `production` 配置变量：`AWS_ROLE_ARN`、`AWS_REGION`、`EC2_INSTANCE_ID`；分支策略限定 `main`。
 
 回滚：部署脚本失败时自动恢复上一 `CMA_VERSION` 并重新 `up -d`；注意 Flyway 新迁移已执行时旧应用镜像可能不兼容新 schema，应优先修复前向兼容或手工处理数据库恢复。
+
+## 排障备忘（2026-12-18 首次接入验证）
+
+- **OIDC `sub` 使用不可变主体格式**：本仓库实际为 `repo:dreamerlife@25647780/cloud-migration-assistant@1495724747:environment:production`（以及对应 `:ref:refs/heads/main`）。IAM Role Trust Policy 必须匹配实际 `sub`，仅写 `repo:owner/repo:...` 会返回 `Not authorized to perform sts:AssumeRoleWithWebIdentity`；可在诊断 workflow 中解码 OIDC token 的 `sub` 确认。
+- **SSM 托管文档 ARN**：`AWS-RunShellScript` 是 AWS 托管文档，ARN 账户段为空：`arn:aws:ssm:<region>::document/AWS-RunShellScript`；策略同时保留 `arn:aws:ec2:<region>:<account>:instance/<app-instance-id>` 才能 `ssm:SendCommand`。
+- **手动验证**：`gh workflow run deploy.yml --ref main -f tag=<完整 commit SHA>`；应用主机 `/var/log/cma-deploy.log` 记录每次部署与回滚。
+- 本机/CloudShell 初始化脚本与排障脚本仅用于管理员本地操作，不入仓库；不要提交任何 `.env`、TLS 私钥或节点 CA 私钥。
