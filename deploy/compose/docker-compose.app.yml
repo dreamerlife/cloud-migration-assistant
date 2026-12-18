@@ -1,0 +1,57 @@
+# 应用主机（console + web）：镜像使用 CI 推送的 GHCR 不可变提交标签
+# 中间件位于另一台主机，通过 DB_HOST/REDIS_HOST/MINIO_ENDPOINT 指向中间件内网地址
+services:
+  console:
+    image: ghcr.io/dreamerlife/cma-console:${CMA_VERSION:?必须设置 CMA_VERSION}
+    restart: always
+    environment:
+      CMA_DEPLOY_MODE: private
+      # 生产必须为 prod：dev 会让 /v3/api-docs 免认证公开全部接口清单
+      CMA_PROFILE: "${CMA_PROFILE:-prod}"
+      CMA_JWT_SECRET: "${CMA_JWT_SECRET:?必须设置访问令牌签名密钥，至少 32 字节}"
+      DB_HOST: "${DB_HOST:?必须配置中间件主机内网地址}"
+      DB_PORT: "${DB_PORT:-5432}"
+      DB_NAME: "${DB_NAME:-cma}"
+      DB_USER: "${DB_APP_USER:-cma_app}"
+      DB_PASSWORD: "${DB_APP_PASSWORD:-${DB_PASSWORD}}"
+      REDIS_HOST: "${REDIS_HOST:?必须配置中间件主机内网地址}"
+      REDIS_PORT: "${REDIS_PORT:-6379}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      MINIO_ENDPOINT: "${MINIO_ENDPOINT:?必须配置中间件主机地址}"
+      MINIO_ACCESS_KEY: "${MINIO_ACCESS_KEY:-cma}"
+      MINIO_SECRET_KEY: "${MINIO_SECRET_KEY}"
+      MINIO_BUCKET: "${MINIO_BUCKET:-cma}"
+      CMA_AI_PROVIDER: "${CMA_AI_PROVIDER:-none}"
+      CMA_AI_BASE_URL: "${CMA_AI_BASE_URL:-}"
+      CMA_AI_API_KEY: "${CMA_AI_API_KEY:-}"
+      CMA_AI_MODEL: "${CMA_AI_MODEL:-}"
+      CMA_MAIL_ENABLED: "${CMA_MAIL_ENABLED:-false}"
+      CMA_MAIL_FROM: "${CMA_MAIL_FROM:-}"
+      CMA_MAIL_BASE_URL: "${CMA_MAIL_BASE_URL:-}"
+      SPRING_MAIL_HOST: "${SPRING_MAIL_HOST:-}"
+      SPRING_MAIL_PORT: "${SPRING_MAIL_PORT:-25}"
+      SPRING_MAIL_USERNAME: "${SPRING_MAIL_USERNAME:-}"
+      SPRING_MAIL_PASSWORD: "${SPRING_MAIL_PASSWORD:-}"
+      GRPC_TLS_ENABLED: "${GRPC_TLS_ENABLED:-false}"
+      GRPC_TLS_CERT: "${GRPC_TLS_CERT:-/etc/cma/node-tls/tls.crt}"
+      GRPC_TLS_KEY: "${GRPC_TLS_KEY:-/etc/cma/node-tls/tls.key}"
+      GRPC_TLS_CA: "${GRPC_TLS_CA:-/etc/cma/node-tls/ca.crt}"
+      CMA_NODE_CA_CERT: "${CMA_NODE_CA_CERT:-/var/lib/cma/ca/ca.crt}"
+      CMA_NODE_CA_KEY: "${CMA_NODE_CA_KEY:-/var/lib/cma/ca/ca.key}"
+      CMA_NODE_CA_DIR: "${CMA_NODE_CA_DIR:-/var/lib/cma/ca}"
+      CMA_NODE_CA_AUTO_GENERATE: "${CMA_NODE_CA_AUTO_GENERATE:-false}"
+      CMA_NODE_SWEEP_INTERVAL_MS: "${CMA_NODE_SWEEP_INTERVAL_MS:-30000}"
+      CMA_NODE_PUBLIC_GRPC_ADDR: "${CMA_NODE_PUBLIC_GRPC_ADDR:-}"
+      CMA_COLLECT_TASK_STREAM_INTERVAL_MS: "${CMA_COLLECT_TASK_STREAM_INTERVAL_MS:-2000}"
+      CMA_COLLECT_TASK_STREAM_MAX_SUBSCRIBERS: "${CMA_COLLECT_TASK_STREAM_MAX_SUBSCRIBERS:-20}"
+    ports:
+      - "${CMA_NODE_GRPC_PORT:-9090}:9090"
+    volumes:
+      - ./certs/node-tls:/etc/cma/node-tls:ro
+      - ./data/console:/var/lib/cma
+  web:
+    image: ghcr.io/dreamerlife/cma-web:${CMA_VERSION:?必须设置 CMA_VERSION}
+    restart: always
+    depends_on: [console]
+    ports: ["443:443"]
+    volumes: ["./certs:/etc/nginx/certs:ro"]
