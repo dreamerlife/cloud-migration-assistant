@@ -80,7 +80,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 导出返回 `text/csv`（UTF-8 带 BOM）附件 `audit-logs.csv`，表头为「时间,操作人,动作,对象,详情」；导出动作本身写入一条 `EXPORT` 审计。归档项目仍可查询与导出。
 
-已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`、凭据使用 `CREDENTIAL_USE`（T2-01）；采集命令、人工调整、定版、模型调用在对应任务落地时接入（`COLLECT_COMMAND`、`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
+已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`、凭据使用 `CREDENTIAL_USE`（T2-01）、采集命令 `COLLECT_COMMAND`（T2-02）；人工调整、定版、模型调用在对应任务落地时接入（`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
 
 ## 采集任务
 
