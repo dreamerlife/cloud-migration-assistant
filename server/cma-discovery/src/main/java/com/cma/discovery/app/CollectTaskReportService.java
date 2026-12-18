@@ -1,0 +1,201 @@
+package com.cma.discovery.app;
+
+import com.cma.common.BizException;
+import com.cma.common.CollectTaskStatus;
+import com.cma.common.ErrorCode;
+import com.cma.discovery.domain.CollectTask;
+import com.cma.discovery.domain.CollectTaskFailure;
+import com.cma.discovery.domain.CollectTaskRepository;
+import com.cma.discovery.domain.ConnectionReport;
+import com.cma.discovery.domain.HostReport;
+import com.cma.discovery.domain.HostReportRepository;
+import com.cma.discovery.domain.HostSource;
+import com.cma.discovery.domain.IpAddresses;
+import com.cma.discovery.domain.TaskEventReport;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 节点上报的采集结果处理（T2-07）：TaskEvent 更新任务状态/进度/失败明细，
+ * HostBatch 写入主机与快照并按来源优先级合并（T2-08），ConnectionBatch 合并连接记录。
+ * 按 (node_id, seq) 的幂等由 cma-node-gateway 的上报账本保证；归档项目上报在此拒绝（40302）。
+ */
+@Service
+public class CollectTaskReportService {
+
+    private static final Logger log = LoggerFactory.getLogger(CollectTaskReportService.class);
+    private static final int MAX_TARGET_LENGTH = 255;
+    private static final int MAX_REASON_LENGTH = 64;
+    private static final int MAX_DETAIL_LENGTH = 1000;
+
+    private final CollectTaskRepository tasks;
+    private final HostReportRepository hosts;
+    private final MiddlewareDetectionService detection;
+    private final ActiveProjectGuard projectGuard;
+    private final CredentialService credentials;
+    private final ObjectMapper mapper;
+    private final Clock clock;
+
+    public CollectTaskReportService(CollectTaskRepository tasks, HostReportRepository hosts,
+                                    MiddlewareDetectionService detection, ActiveProjectGuard projectGuard,
+                                    CredentialService credentials, ObjectMapper mapper, Clock clock) {
+        this.tasks = tasks;
+        this.hosts = hosts;
+        this.detection = detection;
+        this.projectGuard = projectGuard;
+        this.credentials = credentials;
+        this.mapper = mapper;
+        this.clock = clock;
+    }
+
+    /**
+     * 应用节点上报的任务状态与进度：仅接受 running / completed / failed / cancelled；
+     * 任务不存在或不属于该节点时忽略（节点可能上报已删除任务），归档项目直接拒绝 40302。
+     * 进入终态时按凭据的 autoDelete 自动删除凭据（T2-01 的 releaseAfterTask）。
+     */
+    public void applyTaskEvent(UUID tenantId, UUID projectId, UUID nodeId, TaskEventReport report) {
+        projectGuard.requireWritable(projectId);
+        if (report == null || report.taskId() == null || report.taskId().isBlank()) {
+            return;
+        }
+        CollectTaskStatus status;
+        try {
+            status = CollectTaskStatus.parse(report.status());
+        } catch (IllegalArgumentException e) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "任务状态不合法");
+        }
+        if (!status.reportable()) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "任务状态不合法");
+        }
+        UUID taskId = parseUuid(report.taskId());
+        if (taskId == null) {
+            return;
+        }
+        CollectTask task = tasks.find(tenantId, projectId, taskId).orElse(null);
+        if (task == null || !task.nodeId().equals(nodeId)) {
+            log.debug("ignore task event for unknown task {} from node {}", report.taskId(), nodeId);
+            return;
+        }
+        Instant now = clock.instant();
+        int percent = Math.max(0, Math.min(100, report.percent()));
+        List<CollectTaskFailure> failures = new ArrayList<>();
+        for (CollectTaskFailure failure : report.failures()) {
+            if (failure == null) {
+                continue;
+            }
+            failures.add(new CollectTaskFailure(truncate(failure.target(), MAX_TARGET_LENGTH),
+                    truncate(failure.reason(), MAX_REASON_LENGTH), truncate(failure.detail(), MAX_DETAIL_LENGTH)));
+        }
+        CollectTask updated = task.withReported(status, percent, failures, now);
+        tasks.updateRuntime(updated);
+        if (status.terminal()) {
+            releaseCredential(updated);
+        }
+    }
+
+    /** 应用节点上报的主机采集结果（HostBatch）：校验来源枚举与 payload 后合并落库 */
+    public void applyHostBatch(UUID tenantId, UUID projectId, UUID nodeId, String taskId, List<HostReport> reports) {
+        projectGuard.requireWritable(projectId);
+        if (reports == null || reports.isEmpty()) {
+            return;
+        }
+        Instant now = clock.instant();
+        for (HostReport report : reports) {
+            if (report == null) {
+                continue;
+            }
+            String ip = report.ip() == null ? null : report.ip().trim();
+            String hostname = report.hostname() == null ? null : report.hostname().trim();
+            if ((ip == null || ip.isEmpty()) && (hostname == null || hostname.isEmpty())) {
+                continue;
+            }
+            HostSource source = HostSource.parse(report.source()).orElse(null);
+            if (source == null) {
+                log.warn("skip host report with unknown source '{}' from node {} task {}",
+                        report.source(), nodeId, taskId);
+                continue;
+            }
+            String payload = report.payloadJson() == null || report.payloadJson().isBlank()
+                    ? "{}" : report.payloadJson();
+            if (!validJson(payload)) {
+                log.warn("skip host report with invalid payload json from node {} task {}", nodeId, taskId);
+                continue;
+            }
+            UUID hostId = hosts.saveHost(tenantId, projectId, ip, hostname, source, payload,
+                    report.collectedAt() == null ? now : report.collectedAt());
+            if (hostId != null) {
+                detection.recompute(tenantId, projectId, hostId);
+            }
+        }
+    }
+
+    /** 应用节点上报的连接记录（ConnectionBatch）：按项目与源 IP 解析源主机后去重合并 */
+    public void applyConnectionBatch(UUID tenantId, UUID projectId, UUID nodeId, List<ConnectionReport> reports) {
+        projectGuard.requireWritable(projectId);
+        if (reports == null || reports.isEmpty()) {
+            return;
+        }
+        Instant now = clock.instant();
+        for (ConnectionReport report : reports) {
+            if (report == null) {
+                continue;
+            }
+            String srcIp = report.srcIp() == null ? "" : report.srcIp().trim();
+            String dstIp = report.dstIp() == null ? "" : report.dstIp().trim();
+            if (!IpAddresses.isIpLiteral(srcIp) || !IpAddresses.isIpLiteral(dstIp)) {
+                log.debug("skip connection with invalid ip from node {}: {} -> {}", nodeId, srcIp, dstIp);
+                continue;
+            }
+            Instant first = report.firstSeen() == null ? now : report.firstSeen();
+            Instant last = report.lastSeen() == null ? first : report.lastSeen();
+            hosts.saveConnection(tenantId, projectId, srcIp, dstIp, report.dstPort(), report.process(), first, last,
+                    report.count());
+        }
+    }
+
+    private void releaseCredential(CollectTask task) {
+        String alias = task.options().credentialAlias();
+        if (alias == null || alias.isBlank()) {
+            return;
+        }
+        try {
+            credentials.releaseAfterTask(task.tenantId(), task.projectId(), task.createdBy(), alias);
+        } catch (RuntimeException e) {
+            // 任务终态已落库；凭据自动删除失败不阻断状态回报，记录告警供后续重试
+            log.warn("failed to auto-delete credential {} after task {}: {}", alias, task.id(), e.getMessage());
+        }
+    }
+
+    private boolean validJson(String payload) {
+        try {
+            mapper.readTree(payload);
+            return true;
+        } catch (JsonProcessingException e) {
+            return false;
+        }
+    }
+
+    private static UUID parseUuid(String value) {
+        try {
+            return UUID.fromString(value.trim());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
+    }
+}

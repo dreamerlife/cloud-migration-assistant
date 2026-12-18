@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
@@ -51,13 +52,19 @@ public class JdbcAuditService implements AuditService {
     @Override
     public void record(UUID tenantId, UUID actor, UUID projectId, String action, String target,
                        Map<String, Object> detail) {
+        recordAt(tenantId, actor, projectId, action, target, detail, clock.instant());
+    }
+
+    @Override
+    public void recordAt(UUID tenantId, UUID actor, UUID projectId, String action, String target,
+                         Map<String, Object> detail, Instant at) {
         if (tenantId == null || actor == null) {
             log.debug("audit skipped without tenant or actor: action={}", action);
             return;
         }
         try {
             jdbc.update(INSERT, Ids.uuidv7(), tenantId, projectId, actor.toString(), action, target,
-                    toJson(detail), Timestamp.from(clock.instant()));
+                    toJson(detail), Timestamp.from(at == null ? clock.instant() : at));
         } catch (RuntimeException e) {
             log.warn("audit write failed: action={}, target={}", action, target, e);
         }

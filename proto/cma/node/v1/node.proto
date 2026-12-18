@@ -33,6 +33,7 @@ message NodeMessage {
     AuditBatch audit_batch = 7;
     MigrationProgress migration_progress = 8;
     CertRenewRequest cert_renew_request = 9;
+    CredentialResponse credential_response = 10;
   }
   uint64 seq = 15;            // 断连续传序号，控制台按序号幂等写入
 }
@@ -45,7 +46,31 @@ message ConsoleMessage {
     TaskControl task_control = 4;
     Ack ack = 5;
     CertRenewResponse cert_renew_response = 6;
+    CredentialStoreRequest credential_store_request = 7;
+    CredentialDeleteRequest credential_delete_request = 8;
   }
+}
+
+// 凭据流转（T2-01）：控制台只在内存中经 mTLS 流下发凭据，节点用 vault 加密保存，控制台只保存别名与元数据。
+message CredentialStoreRequest {
+  string request_id = 1;
+  string alias = 2;
+  string type = 3;            // ssh_password | ssh_key | winrm_password
+  string username = 4;
+  bytes secret = 5;           // 明文密码或私钥，仅内存与 mTLS 流
+  string passphrase = 6;      // 私钥口令（可选）
+  bool auto_delete = 7;       // 任务完成后自动删除
+}
+message CredentialDeleteRequest {
+  string request_id = 1;
+  string alias = 2;
+}
+message CredentialResponse {
+  string request_id = 1;
+  string alias = 2;
+  string action = 3;          // store | delete
+  bool ok = 4;
+  string error = 5;           // 失败原因，不包含敏感值
 }
 
 // 证书续签（T1-08）：节点在已建立的 mTLS 流内提交 CSR，私钥不离开节点；
@@ -71,7 +96,8 @@ message CollectTask {
   repeated JumpHost jump_hosts = 6;
   repeated string items = 7;
   int32 perf_days = 8;               // 7 | 14 | 30
-  int32 concurrency = 9;             // 默认 50
+  int32 concurrency = 9;             // 默认 50，节点上限 200
+  string operator = 10;              // 任务发起人（用户标识），写入命令审计
 }
 message JumpHost { string address = 1; string credential_alias = 2; }
 

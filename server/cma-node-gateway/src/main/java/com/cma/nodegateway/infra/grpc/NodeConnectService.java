@@ -157,7 +157,7 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
             }
             NodeSession newSession = new NodeSession(hello.getNodeId(), hello.getMode().name(),
                     hello.getVersion(), protocol.get(), Instant.now());
-            NodeSessionRegistry.Registration registration = registry.register(newSession, this::supersede);
+            NodeSessionRegistry.Registration registration = registry.register(newSession, this::supersede, this::sendLocked);
             this.session = newSession;
             this.node = registered.withVersion(hello.getVersion());
             this.entry = registration.current();

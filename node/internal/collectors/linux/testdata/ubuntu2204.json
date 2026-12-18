@@ -1,0 +1,125 @@
+{
+  "distro": "ubuntu2204",
+  "commands": {
+    "uname -a": {
+      "stdout": "Linux web-01 5.15.0-91-generic #101-Ubuntu SMP x86_64 GNU/Linux",
+      "stderr": "",
+      "exit": 0
+    },
+    "hostname": {
+      "stdout": "web-01\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "whoami": {
+      "stdout": "ops\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "cat /etc/os-release": {
+      "stdout": "NAME=\"Ubuntu\"\nVERSION=\"22.04.4 LTS (Jammy Jellyfish)\"\nID=ubuntu\nVERSION_ID=\"22.04\"\nPRETTY_NAME=\"Ubuntu 22.04.4 LTS\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "timedatectl": {
+      "stdout": "               Local time: Wed 2026-12-17 12:00:00 CST\n           Universal time: Wed 2026-12-17 04:00:00 UTC\n                 Time zone: Asia/Shanghai (CST, +0800)\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "chronyc sources": {
+      "stdout": "MS Name/IP address         Stratum Poll Reach LastRx Last sample\n===============================================================================\n^* 10.0.0.2                     2   6   377    23    -15us[  -17us] +/-  100us\n^+ 10.0.0.3                     2   6   377    25    -20us[  -22us] +/-  200us\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "cat /proc/cpuinfo": {
+      "stdout": "processor\t: 0\nmodel name\t: Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz\nprocessor\t: 1\nmodel name\t: Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "cat /proc/meminfo": {
+      "stdout": "MemTotal:       16316408 kB\nMemFree:         8234560 kB\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "lsblk -J -b": {
+      "stdout": "{\"blockdevices\": [{\"name\": \"sda\", \"type\": \"disk\", \"model\": \"Virtual Disk\", \"size\": 42949672960, \"rota\": true, \"mountpoint\": null, \"children\": [{\"name\": \"sda1\", \"type\": \"part\", \"model\": null, \"size\": 1073741824, \"rota\": true, \"mountpoint\": \"/boot\"}, {\"name\": \"sda2\", \"type\": \"part\", \"model\": null, \"size\": 41875931136, \"rota\": true, \"mountpoint\": \"/\"}]}]}",
+      "stderr": "",
+      "exit": 0
+    },
+    "df -PT": {
+      "stdout": "Filesystem     Type     1024-blocks    Used Available Capacity Mounted on\n/dev/sda2      xfs       40894464 10223616  30670848      25% /\n/dev/sda1      xfs        1038336   180224    858112      18% /boot\ntmpfs          tmpfs      8158204        0   8158204       0% /run\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "ip -j addr": {
+      "stdout": "[{\"ifname\": \"lo\", \"address\": \"00:00:00:00:00:00\", \"mtu\": 65536, \"operstate\": \"UNKNOWN\", \"addr_info\": [{\"family\": \"inet\", \"local\": \"127.0.0.1\", \"prefixlen\": 8}]}, {\"ifname\": \"eth0\", \"address\": \"52:54:00:12:34:56\", \"mtu\": 1500, \"operstate\": \"UP\", \"addr_info\": [{\"family\": \"inet\", \"local\": \"10.0.0.5\", \"prefixlen\": 24}]}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "ip -j route": {
+      "stdout": "[{\"dst\": \"default\", \"gateway\": \"10.0.0.1\", \"dev\": \"eth0\", \"metric\": 100}, {\"dst\": \"10.0.0.0/24\", \"dev\": \"eth0\", \"metric\": 100}]",
+      "stderr": "",
+      "exit": 0
+    },
+    "cat /etc/resolv.conf": {
+      "stdout": "nameserver 10.0.0.2\nnameserver 8.8.8.8\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "ss -tunap": {
+      "stdout": "Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port\ntcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=101,fd=3))\ntcp ESTAB 0 0 10.0.0.5:22 10.0.0.20:54321 users:((\"sshd\",pid=202,fd=4))\nudp UNCONN 0 0 0.0.0.0:68 0.0.0.0:* users:((\"dhclient\",pid=303,fd=5))\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "ps -eo pid,user,comm,args": {
+      "stdout": "PID USER COMMAND COMMAND\n1 root systemd /usr/lib/systemd/systemd --switched-root --system\n101 root sshd sshd: /usr/sbin/sshd -D\n202 app java /usr/bin/java -Dcatalina.base=/opt/tomcat -jar /opt/tomcat/bin/bootstrap.jar\n303 root python3 python3 /opt/testlab/tcp_hold.py listen 8080 3306\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "systemctl list-units --type=service --no-pager": {
+      "stdout": "  UNIT                     LOAD   ACTIVE SUB     DESCRIPTION\n  sshd.service             loaded active running OpenSSH server daemon\n  nginx.service            loaded active running nginx - high performance web server\n  mysqld.service           loaded active running MySQL database server\n\nLOAD   = Reflects whether the unit definition was properly loaded.\n3 loaded units listed.\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "systemctl list-unit-files --type=service --no-pager": {
+      "stdout": "UNIT FILE        STATE\nsshd.service     enabled\nnginx.service    enabled\nmysqld.service   disabled\n3 unit files listed.\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "crontab -l": {
+      "stdout": "# m h dom mon dow command\n0 2 * * * /usr/bin/backup.sh\n*/5 * * * * /usr/bin/check.sh\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "cat /etc/crontab": {
+      "stdout": "SHELL=/bin/bash\n17 * * * * root cd / && run-parts /etc/cron.hourly\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "dpkg -l": {
+      "stdout": "Desired=Unknown/Install/Remove/Purge/Hold\n||/ Name           Version                 Architecture Description\n+++-==============-=======================-============-====================\nii  nginx          1.18.0-6ubuntu14.4      amd64        small, powerful web server\nii  mysql-server   8.0.36-0ubuntu0.22.04   amd64        MySQL database server\nii  openssh-server 1:8.9p1-3ubuntu0.10     amd64        secure shell server\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "mount": {
+      "stdout": "sysfs on /sys type sysfs (rw,nosuid,nodev,noexec,relatime)\n10.0.0.10:/data on /mnt/nfs type nfs4 (rw,relatime,vers=4.2,addr=10.0.0.10)\n//10.0.0.11/share on /mnt/smb type cifs (rw,relatime,vers=3.0)\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "nginx -T": {
+      "stdout": "# configuration file /etc/nginx/nginx.conf:\nhttp {\n    server {\n        listen 80;\n        server_name example.com www.example.com;\n    }\n    server {\n        listen 443 ssl;\n        server_name secure.example.com;\n        ssl_certificate /etc/nginx/ssl/example.crt;\n        ssl_certificate_key /etc/nginx/ssl/example.key;\n    }\n}\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "httpd -S": {
+      "stdout": "VirtualHost configuration:\n*:443                  secure.example.com (/etc/httpd/conf.d/ssl.conf:56)\n*:80                   default.example.com (/etc/httpd/conf.d/vhost.conf:12)\n",
+      "stderr": "",
+      "exit": 0
+    },
+    "openssl x509 -in /etc/nginx/ssl/example.crt -noout -subject -enddate -ext subjectAltName": {
+      "stdout": "subject=C = CN, O = Example, CN = secure.example.com\nX509v3 Subject Alternative Name:\n    DNS:secure.example.com, DNS:www.example.com\nnotAfter=Jun  1 12:00:00 2027 GMT\n",
+      "stderr": "",
+      "exit": 0
+    }
+  }
+}

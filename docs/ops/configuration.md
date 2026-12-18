@@ -67,7 +67,7 @@ chmod 600 "$CA_DIR/ca.key"
 
 固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒、节点注册令牌有效期 24 小时且单次使用、证书续签窗口 30 天、上报序号账本保留 14 天（每日 03:20 清理）。
 
-认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。
+认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。凭据下发到节点的确认超时固定为 5 秒（`cma.node-gateway.credential-timeout-ms`，T2-01）。
 
 ## 节点配置（`/etc/cma/node.yaml`）
 
@@ -81,8 +81,16 @@ chmod 600 "$CA_DIR/ca.key"
 | `https_proxy` | （空） | 出网 HTTP CONNECT 代理 `http://[user:pass@]host:port`；设置后经 CONNECT 隧道建立 mTLS，支持 Basic 认证。未配置该项时回退读取环境变量 `HTTPS_PROXY` / `https_proxy`（配置项优先） |
 | `data_dir` | `/var/lib/cma` | 本地数据目录（SQLite 缓存、凭据保险箱） |
 | `agent_listen` | `:8443` | Agent 接入监听地址 |
+| `ssh_known_hosts` | （空） | 目标主机与跳板机的主机密钥校验文件（OpenSSH `known_hosts` 格式，T2-04）；**未配置且未显式跳过时默认拒绝未知主机密钥**。可用 `ssh-keyscan -p <端口> <主机> >> /etc/cma/known_hosts` 收集（非 22 端口条目形如 `[host]:port`） |
+| `ssh_insecure_ignore_host_key` | `false` | 显式跳过 SSH 主机密钥校验，**仅用于测试/临时环境**；启用时节点日志输出告警，生产环境不得开启 |
 
 节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。节点 gRPC keepalive 固定为 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`（ADR-09 第 5 节），用于发现半开连接；控制台侧对应放行配置见下文「节点网关 keepalive」。
+
+执行器固定参数（T2-02）：并发默认 50、上限 200（`CollectTask.concurrency` 超过上限按 200 执行，缺省取 50）；单主机执行超时 30 秒（`context.WithTimeout`，超时后该主机记为失败并继续其他主机）；任务取消（`TaskControl.action=cancel`）会取消未完成主机并关闭已建立连接；命令白名单按操作系统精确比对，sudo 仅 PRD 3.2.3 四条，详见 `docs/delivery/whitelist.md`。
+
+跳板机（T2-04）：按 `CollectTask.jump_hosts` 顺序经 SSH `direct-tcpip` 建立多级 ProxyJump 隧道（支持一级或多级），每级按各自 `credential_alias` 从节点 vault 读取独立凭据（`ssh_password` / `ssh_key`，支持私钥口令）；任一跳或目标主机失败按原因码分类并关闭已建立的全部连接；会话关闭时按建立顺序逆序关闭全部连接。主机密钥校验对跳板机与目标主机统一生效（`ssh_known_hosts` / `ssh_insecure_ignore_host_key`），默认拒绝未知主机密钥。
+
+Windows WinRM 采集器（T2-05）：使用节点 vault 中的 `winrm_password` 凭据，经 NTLM 认证连接 WinRM；目标未指定端口时先尝试 `5985 HTTP`，连接被拒绝/非 WinRM 响应再尝试 `5986 HTTPS`（HTTPS 使用系统根证书校验，可由 `windows.Options.TLSConfig` 注入自定义信任根），目标写成 `host:port` 时只尝试该端口（5986 自动 HTTPS）；连接失败归类 `winrm_disabled`（WinRM 未开启）、认证失败 `credential_invalid`、超时 `connect_timeout`、其他网络错误 `network_unreachable`。开启脚本与组策略步骤见 `deploy/scripts/enable-winrm.ps1` 与 `docs/ops/winrm-gpo.md`；只读 PowerShell 白名单见 `docs/delivery/whitelist.md`。
 
 ### 本地上报队列（T1-10）
 
@@ -99,6 +107,21 @@ chmod 600 "$CA_DIR/ca.key"
 - 握手、心跳与证书续签不入队列；被拒绝的消息不消耗序号。
 - 队列参数固定，无需配置；磁盘占用随断连时长与上报量增长，**当前没有条数或字节上限**，长时间断网需关注 `data_dir` 所在分区容量。
 - 排查可用 `sqlite3 /var/lib/cma/upload.db 'select count(*), min(seq), max(seq) from upload_queue'`。
+- 任务检查点（T2-06）：同一 `upload.db` 中的 `task_checkpoint` 表保存未完成任务已成功主机列表（`task_id`、`completed` 主机、`updated_at`），用于任务中断后从中断处续跑并跳过已成功主机；任务取消时保留，任务完成/失败后删除；排查可用 `sqlite3 /var/lib/cma/upload.db 'select task_id, updated_at from task_checkpoint'`。
+
+### 凭据保险箱（T2-01）
+
+节点在 `data_dir/vault/` 下保存经 mTLS 流下发的凭据：
+
+| 文件 | 权限 | 说明 |
+|---|---|---|
+| `vault/master.key` | `0600` | 32 字节 AES-256-GCM 主密钥；首次启动自动生成，已有文件权限会被收紧为 `0600` |
+| `vault/credentials.json` | `0600` | 各别名凭据的密文（AES-256-GCM，含随机 nonce）；磁盘上不保存明文 |
+| `vault/` | `0700` | 目录权限 |
+
+- 控制台只在请求内存中经节点 mTLS 长连接下发凭据（`CredentialStoreRequest` / `CredentialDeleteRequest`），节点用 vault 加密保存并回传 `CredentialResponse`（`seq = 0`）确认后，控制台才保存别名与元数据；控制台不保存用户名、密码、私钥或口令，不写日志。
+- 主密钥丢失后已保存凭据无法解密，需要重新录入；备份 `data_dir` 时按客户要求决定是否包含 `vault/`（不包含时需保留控制台侧别名元数据并重新下发凭据）。
+- 控制台侧凭据下发确认超时固定为 5 秒（`cma.node-gateway.credential-timeout-ms`）；节点离线返回 `50301`，未确认/确认失败/超时返回 `50303`。
 
 ### 节点注册命令（T1-09）
 
@@ -149,6 +172,17 @@ cma-node register \
 | `CMA_NODE_STREAM_MAX_SUBSCRIBERS` | `20` | 单个项目的 SSE 并发订阅上限，超出返回 `40901` |
 
 推送内容与 `GET /api/v1/projects/{projectId}/nodes` 同构；单条连接最长 5 分钟，到期由前端自动重连。
+
+## 采集任务（T2-07）
+
+控制台创建采集任务（目标解析 IP / CIDR / 主机名并去重，展开去重后 ≤ 500；超过返回 `40002`）后经选中在线采集节点的 mTLS 长连接下发 `CollectTask`；节点离线返回 `50301` 且不保留任务记录。节点上报 `TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 按 `(node_id, seq)` 幂等落库；归档项目拒绝节点上报（`40302`）；任务进入终态时按凭据 `autoDelete` 自动删除凭据。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `CMA_COLLECT_TASK_STREAM_INTERVAL_MS` | `2000` | 采集任务进度 SSE 推送的比对周期（`cma.discovery.collect-task-stream-interval-ms`） |
+| `CMA_COLLECT_TASK_STREAM_MAX_SUBSCRIBERS` | `20` | 单个项目的采集任务 SSE 并发订阅上限（`cma.discovery.collect-task-stream-max-subscribers`），超出返回 `40901` |
+
+推送内容与 `GET /api/v1/projects/{projectId}/collect-tasks` 条目同构（最近 200 个任务快照）；单条连接最长 5 分钟，无变化每 15 秒发 `: ping` 注释帧，到期由前端自动重连。
 
 ## 节点网关 keepalive（T1-09）
 

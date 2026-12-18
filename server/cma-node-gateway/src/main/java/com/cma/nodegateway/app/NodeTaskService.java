@@ -1,0 +1,71 @@
+package com.cma.nodegateway.app;
+
+import com.cma.common.BizException;
+import com.cma.common.ErrorCode;
+import com.cma.node.v1.CollectTask;
+import com.cma.node.v1.ConsoleMessage;
+import com.cma.node.v1.TaskControl;
+import com.cma.nodegateway.domain.NodeOnlinePolicy;
+import com.cma.nodegateway.domain.NodeRecord;
+import com.cma.nodegateway.domain.NodeRepository;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.util.UUID;
+
+/**
+ * 采集任务下发与取消（T2-07）：经项目在线采集节点的 mTLS 长连接发送
+ * {@code CollectTask} / {@code TaskControl}；节点离线、非采集节点、已注销或不在项目内返回结构化错误。
+ * 任务执行结果由节点经 {@code TaskEvent} / {@code HostBatch} / {@code ConnectionBatch} / {@code AuditBatch} 异步上报。
+ */
+@Service
+public class NodeTaskService {
+
+    private final NodeRepository nodes;
+    private final NodeSessionRegistry sessions;
+    private final Clock clock;
+
+    public NodeTaskService(NodeRepository nodes, NodeSessionRegistry sessions, Clock clock) {
+        this.nodes = nodes;
+        this.sessions = sessions;
+        this.clock = clock;
+    }
+
+    /** 下发采集任务（CollectTask） */
+    public void dispatch(UUID tenantId, UUID projectId, UUID nodeId, CollectTask task) {
+        requireOnlineCollectNode(tenantId, projectId, nodeId);
+        ConsoleMessage message = ConsoleMessage.newBuilder().setCollectTask(task).build();
+        if (!sessions.send(nodeId.toString(), message)) {
+            throw new BizException(ErrorCode.NODE_OFFLINE, "节点离线");
+        }
+    }
+
+    /** 下发取消指令（TaskControl{action: "cancel"}） */
+    public void cancel(UUID tenantId, UUID projectId, UUID nodeId, String taskId) {
+        requireOnlineCollectNode(tenantId, projectId, nodeId);
+        ConsoleMessage message = ConsoleMessage.newBuilder()
+                .setTaskControl(TaskControl.newBuilder().setTaskId(taskId == null ? "" : taskId)
+                        .setAction("cancel"))
+                .build();
+        if (!sessions.send(nodeId.toString(), message)) {
+            throw new BizException(ErrorCode.NODE_OFFLINE, "节点离线");
+        }
+    }
+
+    private void requireOnlineCollectNode(UUID tenantId, UUID projectId, UUID nodeId) {
+        if (nodeId == null) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "节点标识不能为空");
+        }
+        NodeRecord node = nodes.findById(nodeId)
+                .filter(candidate -> candidate.tenantId().equals(tenantId)
+                        && candidate.projectId().equals(projectId))
+                .filter(candidate -> !candidate.isRevoked())
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "节点不存在"));
+        if (!"collect".equals(node.mode())) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "仅采集节点可执行采集任务");
+        }
+        sessions.find(nodeId.toString())
+                .filter(session -> !session.isExpired(clock.instant(), NodeOnlinePolicy.OFFLINE_AFTER))
+                .orElseThrow(() -> new BizException(ErrorCode.NODE_OFFLINE, "节点离线"));
+    }
+}

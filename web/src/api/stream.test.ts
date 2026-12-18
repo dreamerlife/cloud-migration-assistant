@@ -5,7 +5,7 @@ const refresh = vi.hoisted(() => vi.fn())
 
 vi.mock('./http', () => ({ refreshAccessToken: refresh }))
 
-import { handleFrame, subscribeNodeStream, type StreamState } from './stream'
+import { handleFrame, subscribeCollectTaskStream, subscribeNodeStream, type StreamState } from './stream'
 import { useSession } from '@/stores/session'
 
 /** 构造一个可按块读取的伪响应，避免依赖 jsdom 下的 ReadableStream */
@@ -154,5 +154,21 @@ describe('节点状态订阅', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 120))
     expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('采集任务推送使用任务流地址与相同鉴权头', async () => {
+    useSession().setToken('token-2')
+    const fetchImpl = vi.fn().mockResolvedValue(fakeResponse(['data: [{"id":"t1","status":"running"}]\n\n']))
+    const onTasks = vi.fn()
+
+    const stop = subscribeCollectTaskStream('p1', onTasks, { fetchImpl, reconnectDelay: () => 10000 })
+
+    await vi.waitFor(() => expect(onTasks).toHaveBeenCalledWith([{ id: 't1', status: 'running' }]))
+    const [url, init] = fetchImpl.mock.calls[0]
+    expect(url).toBe('/api/v1/stream/projects/p1/collect-tasks')
+    expect(headersOf(init).Authorization).toBe('Bearer token-2')
+    expect(headersOf(init).Accept).toContain('text/event-stream')
+    expect(headersOf(init).Accept).toContain('application/json')
+    stop()
   })
 })

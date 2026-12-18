@@ -40,6 +40,7 @@
 | `Hello` | 0 | 不入账本、不回复 Ack |
 | `Heartbeat` | 0 | 不入账本、不回复 Ack；仅刷新 `last_seen` 与在线状态 |
 | `CertRenewRequest` | 0 | 不入账本、不回复 Ack；回复 `CertRenewResponse` |
+| `CredentialResponse` | 0 | 不入账本、不回复 Ack；控制台据此完成等待中的凭据请求（T2-01） |
 | 业务上报 | > 0 | 首次入账才分发处理器并回复 `Ack(seq)`；重复序号仍回复 Ack 但跳过业务处理 |
 
 - **序号必须跨连接、跨重启单调递增。** 控制台按 `(node_id, seq)` 记账并保留 14 天；节点重连后若序号归零，后续上报会被判为重复序号而**静默丢弃**（控制台仍回复 Ack，节点无法察觉）。序号由节点本地 SQLite 队列在入队时持久化分配（T1-10），水位独立于队列内容，队列清空或节点重启后仍继续递增。
@@ -54,6 +55,21 @@
 - 节点收到 `CertRenewResponse` 后依次校验：证书与新私钥配对、证书由响应中的 CA 签发、证书 CN 等于自身节点标识；任一步失败都不改动磁盘上的现有证书，保持连接并在下一周期重试。
 - 写盘成功后节点**立即断开重连**，用新证书重新握手，以便当场验证新证书可用。
 - `ca_certificate_pem` 用于 CA 轮换：节点把它与本地现有 CA 合并去重后写盘，轮换期间同时信任新旧两条链。
+
+### 凭据流转（T2-01）
+
+控制台不保存凭据明文。录入或删除凭据时，控制台在请求内存中通过已建立的 mTLS 流下发：
+
+```
+控制台 ── CredentialStoreRequest(request_id, alias, type, username, secret, passphrase, auto_delete) ──► 节点
+控制台 ◄── CredentialResponse(request_id, alias, action="store", ok, error) ── 节点（seq = 0）
+控制台 ── CredentialDeleteRequest(request_id, alias) ──► 节点
+控制台 ◄── CredentialResponse(request_id, alias, action="delete", ok, error) ── 节点（seq = 0）
+```
+
+- 节点收到请求后用 vault（AES-256-GCM、主密钥 0600）加密保存或删除，并回传 `CredentialResponse`；`error` 只包含失败原因，不含任何凭据值。
+- `CredentialResponse` 不占用业务上报序号（`seq = 0`），不入 `node_upload` 账本，控制台不回复 Ack；控制台按 `request_id` 关联等待中的请求，超时（默认 5 秒）或 `ok = false` 返回 `50303`，节点离线返回 `50301`。
+- `secret` 为 UTF-8 字节（密码或私钥 PEM），`passphrase` 为可选私钥口令；两者只在控制台请求内存、mTLS 流与节点 vault 密文中存在。
 
 
 ## 3. 消息
@@ -71,7 +87,8 @@
 | audit_batch | `AuditBatch` | 7 | — |
 | migration_progress | `MigrationProgress` | 8 | — |
 | cert_renew_request | `CertRenewRequest` | 9 | 证书续签（T1-08）：提交 CSR，私钥不离开节点；`seq` 必须为 0 |
-| seq | `uint64` | 15 | 断连续传序号，仅业务上报携带且必须 > 0；握手、心跳、续签请求为 0 |
+| credential_response | `CredentialResponse` | 10 | 凭据保存/删除确认（T2-01）：`seq` 必须为 0，不入上报账本 |
+| seq | `uint64` | 15 | 断连续传序号，仅业务上报携带且必须 > 0；握手、心跳、续签请求与凭据确认均为 0 |
 
 ### ConsoleMessage
 
@@ -83,6 +100,8 @@
 | task_control | `TaskControl` | 4 | — |
 | ack | `Ack` | 5 | — |
 | cert_renew_response | `CertRenewResponse` | 6 | 证书续签结果（T1-08） |
+| credential_store_request | `CredentialStoreRequest` | 7 | 凭据保存请求（T2-01），明文只在内存与 mTLS 流中 |
+| credential_delete_request | `CredentialDeleteRequest` | 8 | 凭据删除请求（T2-01） |
 
 ### CertRenewRequest / CertRenewResponse
 
@@ -94,6 +113,27 @@
 | CertRenewResponse | certificate_pem | `string` | 1 | 节点证书（PEM） |
 | CertRenewResponse | ca_certificate_pem | `string` | 2 | CA 证书链（PEM），便于节点轮换 CA |
 | CertRenewResponse | expires_at | `int64` | 3 | 证书到期时间（Unix 秒） |
+
+### CredentialStoreRequest / CredentialDeleteRequest / CredentialResponse
+
+凭据流转消息（T2-01）：控制台只在内存中经 mTLS 流下发凭据，节点 vault 加密保存后确认。
+
+| 消息 | 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|---|
+| CredentialStoreRequest | request_id | `string` | 1 | 请求标识，响应原样返回 |
+| CredentialStoreRequest | alias | `string` | 2 | 凭据别名（项目内唯一） |
+| CredentialStoreRequest | type | `string` | 3 | `ssh_password` / `ssh_key` / `winrm_password` |
+| CredentialStoreRequest | username | `string` | 4 | 登录用户名 |
+| CredentialStoreRequest | secret | `bytes` | 5 | 明文密码或私钥（UTF-8），不落控制台 |
+| CredentialStoreRequest | passphrase | `string` | 6 | 私钥口令（可选） |
+| CredentialStoreRequest | auto_delete | `bool` | 7 | 任务完成后自动删除 |
+| CredentialDeleteRequest | request_id | `string` | 1 | 请求标识 |
+| CredentialDeleteRequest | alias | `string` | 2 | 凭据别名 |
+| CredentialResponse | request_id | `string` | 1 | 对应请求标识 |
+| CredentialResponse | alias | `string` | 2 | 凭据别名 |
+| CredentialResponse | action | `string` | 3 | `store` / `delete` |
+| CredentialResponse | ok | `bool` | 4 | 是否成功 |
+| CredentialResponse | error | `string` | 5 | 失败原因（不含敏感值） |
 
 ### Hello
 
@@ -136,14 +176,35 @@
 | jump_hosts | `repeated JumpHost` | 6 | — |
 | items | `repeated string` | 7 | — |
 | perf_days | `int32` | 8 | 7 / 14 / 30 |
-| concurrency | `int32` | 9 | 默认 50 |
+| concurrency | `int32` | 9 | 默认 50，节点上限 200（超出按上限执行，T2-02） |
+| operator | `string` | 10 | 任务发起人（用户标识 UUID），写入命令审计的 `operator`（T2-02） |
 
 ### JumpHost
 
 | 字段 | 类型 | 编号 | 说明 |
 |---|---|---|---|
-| address | `string` | 1 | — |
-| credential_alias | `string` | 2 | — |
+| address | `string` | 1 | 跳板机地址 `host` 或 `host:port`（默认 22），按数组顺序逐级建立隧道（T2-04） |
+| credential_alias | `string` | 2 | 该级跳板机独立凭据别名（从节点 vault 读取） |
+
+### 采集任务与命令审计（T2-02）
+
+- 控制台经 `CollectTask` 下发任务；节点按 `method` 路由到采集器（`ssh` / `winrm` 由 T2-03 / T2-05 实现），并发默认 50、上限 200，单主机执行超时 30 秒；单台主机失败不影响其他主机。
+- `TaskControl{ task_id, action: "cancel" }` 取消任务：节点取消未完成主机、关闭已建立连接并上报 `TaskEvent.status = cancelled`。
+- 节点上报的消息（均 `seq > 0`，入本地 SQLite 队列，断连后按序续传，收到 `Ack` 后删除）：
+  - `TaskEvent`：`status` 取 `running` / `completed` / `failed` / `cancelled`（与 T2-07 定稿的 `collect_task.status` 一致；控制台侧另有 `pending` 与归档产生的 `stopped`，不由节点上报），`percent` 为完成主机百分比，`failures` 为失败主机列表；`running` 事件不带 `failures`。
+  - `HostBatch` / `ConnectionBatch`：每台主机完成后上报该主机的采集结果与连接记录。
+  - `AuditBatch`：每台主机完成后上报该主机执行的命令审计。
+- 每条命令执行前按 OS 精确比对白名单（禁止前缀、任意 shell、写操作与 `;|&$` 等元字符；sudo 仅 PRD 3.2.3 四条，见 `docs/delivery/whitelist.md`）。每条命令（含被拒绝的命令）生成 `AuditEntry{ host, command, operator, ts, result }`，`result` 取 `ok` / `denied` / `error` / `timeout`；控制台写入 `audit_log` 动作 `COLLECT_COMMAND`，操作人取 `CollectTask.operator`（无法解析时退回节点标识），时间为命令执行时间。
+- `HostFailure.reason` 定稿六类（PRD D-08，T2-06）：`credential_invalid` / `network_unreachable` / `connect_timeout` / `permission_denied` / `winrm_disabled` / `os_unsupported`；仅无法识别的内部错误回落 `unknown`（不驱动业务分支）；任务取消不写入 `failures`（由 `TaskEvent.status = cancelled` 表达）。采集器在传输边界把库错误映射为结构化原因码，executor 与重试/续跑逻辑只读取原因码与错误类型，不解析错误字符串。
+- 失败处理与续跑（T2-06）：节点把任务检查点持久化到 `data_dir/upload.db` 的 `task_checkpoint` 表（`task_id`、已成功完成并已入队上报的主机列表、更新时间）；同一 `task_id` 中断后重新下发时跳过已完成主机、继续未完成主机（不重复成功主机）；任务取消保留检查点，任务完成/失败后删除检查点；只重试失败主机由控制台按失败主机列表创建新任务（节点提供 `FailedTargets`/`RetryTask` 确定性范围），成功主机不重复采集；单主机 30 秒超时、并发 50/上限 200 与取消语义保持不变。
+
+### 控制台侧采集任务流程（T2-07）
+
+- 控制台创建任务时解析并去重目标（IP / CIDR / 主机名，展开去重后 ≤ 500），写入 `collect_task`（初始 `pending`），随后经项目在线采集节点的 mTLS 长连接下发 `CollectTask`；`operator` 为创建任务的用户标识（UUID），用于 `AuditBatch` 命令审计。节点离线返回 `50301` 且不保留任务记录。
+- 节点上报 `TaskEvent`：控制台按 `(node_id, seq)` 幂等更新 `status` / `percent` / `failures` 与 `started_at` / `finished_at`；终态（`completed` / `failed` / `cancelled`）时按任务凭据的 `autoDelete` 自动删除凭据（T2-01）。
+- 重试失败主机：控制台按原任务 `failures` 中不重复的 `target` 创建新任务（新 `task_id`、`retryOf` 指向原任务），复用原选项下发；成功主机不重复采集。取消：控制台下发 `TaskControl{ task_id, action: "cancel" }` 并把任务置为 `cancelled`。
+- `HostBatch` / `ConnectionBatch` 按 `(node_id, seq)` 幂等落库并做多来源合并（T2-08，D-04）：同一项目内按 IP 合并，IP 为空（或非 IP 字面量）按主机名匹配；字段按来源优先级 `agent` > `ssh` / `winrm`（无代理）> `cloud_api` > `import` 取值，逐字段来源记录在 `host.field_sources`，贡献过的来源记录在 `host.sources`（按优先级排序）；每个来源的原始结果追加到 `host_snapshot`。`HostRecord.source` 必须是上述五种枚举之一，未知来源、非法 payload 或既无 IP 又无主机名的记录被忽略并记录日志；`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
+- 节点侧任务结果经本地队列入队（`seq > 0`）；在线期间入队即唤醒续传协程发送，断连期间缓存并在下次握手成功后按序号续传（收到 `Ack` 删除），控制台按 `(node_id, seq)` 幂等处理。
 
 ### TaskEvent
 
@@ -175,9 +236,22 @@
 |---|---|---|---|
 | ip | `string` | 1 | — |
 | hostname | `string` | 2 | — |
-| source | `string` | 3 | — |
-| payload_json | `bytes` | 4 | — |
+| source | `string` | 3 | `ssh` / `winrm` / `agent` / `cloud_api` / `import` |
+| payload_json | `bytes` | 4 | 结构化采集结果（见下） |
 | collected_at | `int64` | 5 | — |
+
+**主机来源枚举与合并规则（T2-08，D-04 / 架构 6.4）**：
+
+- 来源统一枚举与字段取值优先级（数值越小优先级越高）：`agent`（1）> `ssh` / `winrm`（2，无代理）> `cloud_api`（3）> `import`（4）。
+- 匹配合并：同一项目内按 IP 合并；IP 为空（或非 IP 字面量）按主机名匹配（主机名大小写不敏感，统一小写并去掉末尾点）。先以无 IP 主机名入库的记录（如导入清单）在后续带 IP 的同名记录到达时补齐 IP，合并为同一条主机记录；不同项目或不同租户互不影响。
+- 字段映射：`hostname` ← `system.hostname`（缺失时取 `HostRecord.hostname`）、`os_name` ← `system.os_name`、`os_version` ← `system.os_version`、`vcpu` ← `resources.vcpu`、`mem_gb` ← `resources.mem_bytes` 按 GiB 四舍五入（至少 1）；`ip` 取记录 IP。未采集字段不覆盖已有值。
+- 冲突与重复：高优先级来源覆盖低优先级来源并更新 `host.field_sources[field]`；低优先级来源不覆盖已有高优先级字段，但仍记入 `host.sources` 并保存原始快照；同来源再次采集刷新字段值；字段为空时由任意来源补齐；同一优先级的不同来源保持已有取值。`host_snapshot` 保留每个来源每次上报的原始 `payload`（`source` / `collected_at` / `payload`）。
+
+**中间件与数据库识别（T2-09，D-10，PRD 3.2.5）**：控制台在主机上报落库后基于 `host_snapshot` 的 `software.processes` / `software.packages` / `software.services`、`network.listening_ports`、`storage.mounts` 识别 10 类中间件/数据库（`nginx`、`apache`、`tomcat`、`iis`、`mysql`、`postgresql`、`redis`、`oracle`、`sql_server`、`mongodb`）并推断主机角色（`database` / `cache` / `file` / `web` / `app`），结果写入 `host_middleware` 与 `host.roles`。识别数据源按来源优先级（`agent` > `ssh` / `winrm` > `cloud_api` > `import`）取首个含运行时清单的快照，同来源取最新，不跨快照累积陈旧结果；低优先级精简快照（如仅含主机名的导入清单）不会覆盖已有识别结果。版本从快照软件包/进程参数解析（Tomcat 支持 `-Dcatalina.version` 与 `catalina.base` 路径，Oracle 支持 `/product/<version>/` 安装路径），不额外执行版本命令；版本缺失时仍输出识别结果并标记 `versionSource = missing`。数据库/缓存类型需同时满足进程名与监听端口（MySQL 3306、PostgreSQL 5432、Redis 6379、Oracle 1521、SQL Server 1433、MongoDB 27017），端口不符不识别。
+
+**Linux SSH 采集 payload_json 字段合同（T2-03）**：顶层固定包含 `schema_version`、`collected_at`（RFC3339）、`source`（`ssh`）、`system`（hostname、os_name、os_version、os_id、os_version_id、kernel、arch、cpu_model、timezone、ntp_servers、ntp_synced）、`resources`（vcpu、mem_bytes、disks、partitions）、`network`（interfaces、routes、dns_servers、listening_ports、connections）、`software`（packages、processes、services、autostart、scheduled_tasks）、`storage`（mounts，仅 NFS/SMB/CIFS）、`web`（nginx/apache 配置可用性、server_names、listen、certificates）、`certificates`（source、path、domains、subject、not_after）、`gaps`（item、reason：命令不可用/权限不足等缺失标记）；字段供 T2-08 合并与 T2-09 中间件/数据库识别复用。快照测试覆盖 CentOS 7、RHEL 8、Ubuntu 22.04、openEuler 22.03（`node/internal/collectors/linux/testdata/`）。
+
+**Windows WinRM 采集 payload_json 字段合同（T2-05）**：顶层键与 Linux 完全一致（`schema_version`、`collected_at`、`source = winrm`、`system`、`resources`、`network`、`software`、`storage`、`web`、`certificates`、`gaps`），便于 T2-08 合并与 T2-09 识别复用。Windows 差异：`system.os_id = windows`、`os_version = Version`、`os_version_id = BuildNumber`、`arch = amd64 | 386`；`resources.disks` 来自 `Win32_DiskDrive`，`partitions` 来自 `Win32_LogicalDisk`（盘符，如 `C:`）；`software.packages` 来自卸载注册表（`source = registry`，`arch = amd64 | x86`）、`services` 来自 `Win32_Service`、`autostart` 为 `StartMode = Auto` 的服务、`scheduled_tasks` 来自 `Get-ScheduledTask`（`source = TaskScheduler`）；`storage.mounts` 来自 `Get-SmbMapping`（`fstype = smb`）；`web` 为 `type = iis` 的条目（`server_names` 为 IIS 站点名，`listen` 为 SSL 绑定地址，`certificates` 为绑定指纹匹配的本机证书）；`certificates` 来自 `Cert:\LocalMachine\My`，域名取 SAN（`DnsNameList`）或主题 CN，到期时间统一 RFC3339；IIS 未安装时 `web[0].available = false` 不记 gap，此时 `certificates` 回退为本机证书列表。快照测试覆盖 Windows Server 2012 R2 / 2016 / 2019 / 2022（`node/internal/collectors/windows/testdata/`）。
 
 ### MetricBatch
 

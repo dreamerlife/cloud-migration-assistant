@@ -68,6 +68,27 @@ class NodeSessionRegistryTest {
     }
 
     @Test
+    void sendsControlMessageToActiveSession() {
+        NodeSessionRegistry registry = new NodeSessionRegistry();
+        java.util.concurrent.atomic.AtomicReference<com.cma.node.v1.ConsoleMessage> sent =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        registry.register(session("node-1"), () -> { }, message -> {
+            sent.set(message);
+            return true;
+        });
+        com.cma.node.v1.ConsoleMessage message = com.cma.node.v1.ConsoleMessage.newBuilder()
+                .setCredentialDeleteRequest(com.cma.node.v1.CredentialDeleteRequest.newBuilder().setAlias("a"))
+                .build();
+
+        assertTrue(registry.send("node-1", message));
+        assertEquals(message, sent.get());
+        assertFalse(registry.send("missing", message));
+        assertFalse(registry.send(null, message));
+        registry.register(session("node-2"), () -> { }, ignored -> false);
+        assertFalse(registry.send("node-2", message), "发送失败返回 false");
+    }
+
+    @Test
     void rejectsNullsAndHandlesNullLookups() {
         NodeSessionRegistry registry = new NodeSessionRegistry();
         assertTrue(registry.find(null).isEmpty());

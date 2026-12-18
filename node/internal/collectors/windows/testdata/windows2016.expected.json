@@ -1,0 +1,236 @@
+{
+  "schema_version": 1,
+  "collected_at": "2026-12-17T04:00:00Z",
+  "source": "winrm",
+  "system": {
+    "hostname": "WIN-WEB-01",
+    "os_name": "Microsoft Windows Server 2016 Standard",
+    "os_version": "10.0",
+    "os_id": "windows",
+    "os_version_id": "14393",
+    "kernel": "14393",
+    "arch": "amd64",
+    "cpu_model": "Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz",
+    "timezone": "China Standard Time",
+    "ntp_servers": [
+      "time.windows.com",
+      "10.0.0.2"
+    ],
+    "ntp_synced": null
+  },
+  "resources": {
+    "vcpu": 4,
+    "mem_bytes": 8589934592,
+    "disks": [
+      {
+        "name": "disk0",
+        "type": "disk",
+        "model": "Virtual Disk",
+        "size_bytes": 107374182400,
+        "rotational": null,
+        "mountpoint": ""
+      }
+    ],
+    "partitions": [
+      {
+        "device": "C:",
+        "mountpoint": "C:",
+        "fstype": "NTFS",
+        "size_bytes": 107374182400,
+        "used_bytes": 42949672960,
+        "available_bytes": 64424509440
+      }
+    ]
+  },
+  "network": {
+    "interfaces": [
+      {
+        "name": "Microsoft Hyper-V Network Adapter",
+        "mac": "00-15-5D-01-02-03",
+        "state": "",
+        "mtu": 0,
+        "addresses": [
+          "10.0.0.20"
+        ]
+      }
+    ],
+    "routes": [
+      {
+        "destination": "0.0.0.0/0",
+        "gateway": "10.0.0.1",
+        "device": "Ethernet0",
+        "metric": 0
+      }
+    ],
+    "dns_servers": [
+      "10.0.0.2",
+      "8.8.8.8"
+    ],
+    "listening_ports": [
+      {
+        "protocol": "tcp",
+        "address": "0.0.0.0",
+        "port": 3389,
+        "process": "svchost.exe",
+        "pid": 1000
+      },
+      {
+        "protocol": "tcp",
+        "address": "0.0.0.0",
+        "port": 5985,
+        "process": "svchost.exe",
+        "pid": 1001
+      },
+      {
+        "protocol": "udp",
+        "address": "0.0.0.0",
+        "port": 123,
+        "process": "w32time.exe",
+        "pid": 3000
+      }
+    ],
+    "connections": [
+      {
+        "protocol": "tcp",
+        "local_address": "10.0.0.20",
+        "local_port": 50000,
+        "remote_address": "10.0.0.30",
+        "remote_port": 443,
+        "state": "established",
+        "process": "w3wp.exe",
+        "pid": 2000
+      }
+    ]
+  },
+  "software": {
+    "packages": [
+      {
+        "name": "Google Chrome",
+        "version": "120.0.6099.109",
+        "arch": "amd64",
+        "source": "registry"
+      },
+      {
+        "name": "Microsoft SQL Server 2019",
+        "version": "15.0.2000.5",
+        "arch": "amd64",
+        "source": "registry"
+      }
+    ],
+    "processes": [
+      {
+        "pid": 1000,
+        "user": "",
+        "comm": "svchost.exe",
+        "args": "C:\\Windows\\System32\\svchost.exe -k termsvcs"
+      },
+      {
+        "pid": 1001,
+        "user": "",
+        "comm": "svchost.exe",
+        "args": "C:\\Windows\\System32\\svchost.exe -k winrm"
+      },
+      {
+        "pid": 2000,
+        "user": "",
+        "comm": "w3wp.exe",
+        "args": ""
+      },
+      {
+        "pid": 3000,
+        "user": "",
+        "comm": "w32time.exe",
+        "args": "C:\\Windows\\System32\\w32time.exe"
+      }
+    ],
+    "services": [
+      {
+        "name": "WinRM",
+        "load": "loaded",
+        "active": "running",
+        "sub": "Running",
+        "description": "Windows Remote Management (WS-Management)"
+      },
+      {
+        "name": "W3SVC",
+        "load": "loaded",
+        "active": "running",
+        "sub": "Running",
+        "description": "World Wide Web Publishing Service"
+      },
+      {
+        "name": "Spooler",
+        "load": "loaded",
+        "active": "stopped",
+        "sub": "Stopped",
+        "description": "Print Spooler"
+      }
+    ],
+    "autostart": [
+      {
+        "name": "WinRM",
+        "state": "Auto",
+        "enabled": true
+      },
+      {
+        "name": "W3SVC",
+        "state": "Auto",
+        "enabled": true
+      }
+    ],
+    "scheduled_tasks": [
+      {
+        "source": "TaskScheduler",
+        "user": "",
+        "schedule": "\\",
+        "command": "Backup"
+      }
+    ]
+  },
+  "storage": {
+    "mounts": [
+      {
+        "source": "\\\\10.0.0.40\\share",
+        "mountpoint": "Z:",
+        "fstype": "smb"
+      }
+    ]
+  },
+  "web": [
+    {
+      "type": "iis",
+      "available": true,
+      "server_names": [
+        "Default Web Site"
+      ],
+      "listen": [
+        "0.0.0.0:443"
+      ],
+      "certificates": [
+        {
+          "source": "iis",
+          "path": "AABBCCDDEEFF00112233445566778899AABBCCDD",
+          "domains": [
+            "web.example.com",
+            "www.example.com"
+          ],
+          "subject": "CN=web.example.com, O=Example",
+          "not_after": "2027-06-01T12:00:00Z"
+        }
+      ]
+    }
+  ],
+  "certificates": [
+    {
+      "source": "iis",
+      "path": "AABBCCDDEEFF00112233445566778899AABBCCDD",
+      "domains": [
+        "web.example.com",
+        "www.example.com"
+      ],
+      "subject": "CN=web.example.com, O=Example",
+      "not_after": "2027-06-01T12:00:00Z"
+    }
+  ],
+  "gaps": []
+}

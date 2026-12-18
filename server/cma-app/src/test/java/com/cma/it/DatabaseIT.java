@@ -43,7 +43,7 @@ class DatabaseIT extends IntegrationTestBase {
         Set<String> rlsTables = Set.of("project", "member", "node", "application", "collect_task", "host",
                 "host_snapshot", "metric_stat", "connection", "assessment_auto", "assessment_override",
                 "assessment_version", "risk", "survey_answer", "migration_task", "migration_diff", "ai_call_log",
-                "node_upload");
+                "node_upload", "credential", "host_middleware");
         List<String> forced = jdbc.queryForList(
                 "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
                         + "where n.nspname = 'public' and c.relforcerowsecurity",

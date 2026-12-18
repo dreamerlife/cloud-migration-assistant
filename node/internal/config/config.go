@@ -17,6 +17,10 @@ type Config struct {
 	Concurrency int
 	HTTPSProxy  string
 	AgentListen string // 默认 :8443
+	// SSHKnownHosts 目标主机与跳板机的主机密钥校验文件（OpenSSH known_hosts 格式，T2-04）
+	SSHKnownHosts string
+	// SSHInsecureIgnoreHostKey 显式跳过主机密钥校验（仅测试/临时环境；默认 false 拒绝未知主机密钥）
+	SSHInsecureIgnoreHostKey bool
 }
 
 func Load(path string) (*Config, error) {
@@ -50,6 +54,10 @@ func Load(path string) (*Config, error) {
 			c.HTTPSProxy = v
 		case "agent_listen":
 			c.AgentListen = v
+		case "ssh_known_hosts":
+			c.SSHKnownHosts = v
+		case "ssh_insecure_ignore_host_key":
+			c.SSHInsecureIgnoreHostKey = v == "true" || v == "1" || strings.EqualFold(v, "yes")
 		}
 	}
 	return c, sc.Err()

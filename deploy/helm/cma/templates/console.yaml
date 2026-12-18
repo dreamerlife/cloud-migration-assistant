@@ -42,6 +42,9 @@ spec:
             - { name: CMA_NODE_CA_AUTO_GENERATE, value: "{{ .Values.nodeGateway.ca.autoGenerate }}" }
             - { name: CMA_NODE_SWEEP_INTERVAL_MS, value: "{{ .Values.nodeGateway.sweepIntervalMs }}" }
             - { name: CMA_NODE_PUBLIC_GRPC_ADDR, value: "{{ .Values.nodeGateway.publicGrpcAddress }}" }
+            # 采集任务进度 SSE 推送（T2-07）
+            - { name: CMA_COLLECT_TASK_STREAM_INTERVAL_MS, value: "{{ .Values.discovery.collectTaskStreamIntervalMs }}" }
+            - { name: CMA_COLLECT_TASK_STREAM_MAX_SUBSCRIBERS, value: "{{ .Values.discovery.collectTaskStreamMaxSubscribers }}" }
             {{- if .Values.nodeGateway.ca.existingSecret }}
             - { name: CMA_NODE_CA_CERT, value: "/etc/cma/node-ca/ca.crt" }
             - { name: CMA_NODE_CA_KEY, value: "/etc/cma/node-ca/ca.key" }

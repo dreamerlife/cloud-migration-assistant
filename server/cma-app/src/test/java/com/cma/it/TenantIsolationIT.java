@@ -227,7 +227,9 @@ class TenantIsolationIT extends IntegrationTestBase {
             String path = entry.getKey();
             boolean anonymous = path.startsWith("/actuator") || path.startsWith("/v3/api-docs")
                     || path.startsWith("/api/v1/public");
-            if (entry.getValue().has("get") && !anonymous) {
+            // SSE 长连接接口会保持连接并流式推送，由各自集成测试覆盖权限与隔离，这里不按普通 GET 遍历
+            boolean streaming = path.startsWith("/api/v1/stream/");
+            if (entry.getValue().has("get") && !anonymous && !streaming) {
                 paths.add(path);
             }
         });

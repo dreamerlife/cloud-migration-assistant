@@ -8,7 +8,9 @@ import java.util.UUID;
 
 /**
  * 归档时停止采集任务（PJ-02）。
- * 状态词表由 T2-07 定稿，此处只把未结束的 pending / running 任务置为 stopped。
+ * 状态词表由 T2-07 定稿（{@code cma-common} 的 {@code CollectTaskStatus}）：
+ * pending / running / completed / failed / cancelled / stopped，其中
+ * completed / failed / cancelled / stopped 为终态；此处只把未结束的 pending / running 置为 stopped。
  */
 @Mapper
 public interface CollectTaskStopMapper {

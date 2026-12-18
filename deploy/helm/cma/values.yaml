@@ -33,6 +33,11 @@ nodeGateway:
   # 留空时由交付工程师在「采集节点」页手工填写。
   publicGrpcAddress: ""
 
+# 采集任务进度 SSE 推送（T2-07）
+discovery:
+  collectTaskStreamIntervalMs: 2000
+  collectTaskStreamMaxSubscribers: 20
+
 # 托管服务，由所在云提供；externalPostgres 密钥 cma-db 的 username 须为非超级用户表属主应用账号（FORCE RLS 生效前提），
 # 密码与迁移/备份用的超级用户账号分离（见 docs/ops/deployment.md 2.4）
 externalPostgres: { host: "", database: cma, existingSecret: cma-db }

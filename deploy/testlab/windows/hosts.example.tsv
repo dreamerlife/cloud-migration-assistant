@@ -1,0 +1,7 @@
+# 名称	IP	版本	WinRM 端口	SSH 端口	SSH 用户	SSH 私钥	WinRM 用户	WinRM 密码
+# 复制到 ../state/windows-hosts.tsv（已 gitignore）后填写真实主机；无某项填 "-"。
+# 密码只保存在本机 state 文件，不写入仓库、日志或验证结果；示例 IP 为 RFC 5737 文档地址，需替换。
+win-2012	192.0.2.11	Windows Server 2012 R2	5985	22	Administrator	-	Administrator	-
+win-2016	192.0.2.12	Windows Server 2016	5985	22	Administrator	-	Administrator	-
+win-2019	192.0.2.13	Windows Server 2019	5985	22	Administrator	-	Administrator	-
+win-2022	192.0.2.14	Windows Server 2022	5985	22	Administrator	-	Administrator	-

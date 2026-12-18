@@ -100,6 +100,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_2"];
+        put?: never;
+        post: operations["save"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/collect-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_3"];
+        put?: never;
+        post: operations["create_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/collect-tasks/{taskId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/collect-tasks/{taskId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/archive": {
         parameters: {
             query?: never;
@@ -196,6 +260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream/projects/{projectId}/collect-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream/nodes": {
         parameters: {
             query?: never;
@@ -219,7 +299,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_2"];
+        get: operations["list_4"];
         put?: never;
         post?: never;
         delete?: never;
@@ -236,6 +316,70 @@ export interface paths {
             cookie?: never;
         };
         get: operations["registrationInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_5"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/hosts/{hostId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["detail_1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/hosts/filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["filters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/collect-tasks/{taskId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["detail_2"];
         put?: never;
         post?: never;
         delete?: never;
@@ -303,6 +447,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["revoke"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/credentials/{alias}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -399,6 +559,103 @@ export interface components {
             member?: components["schemas"]["MemberResponse"];
             inviteUrl?: string;
             mailSent?: boolean;
+        };
+        SaveRequest: {
+            alias: string;
+            /** Format: uuid */
+            nodeId: string;
+            type: string;
+            username: string;
+            secret: string;
+            passphrase?: string;
+            autoDelete?: boolean;
+        };
+        ApiResponseCredentialResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["CredentialResponse"];
+        };
+        CredentialResponse: {
+            alias?: string;
+            type?: string;
+            /** Format: uuid */
+            nodeId?: string;
+            autoDelete?: boolean;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        CreateRequest: {
+            name: string;
+            /** Format: uuid */
+            nodeId: string;
+            method: string;
+            targets: string[];
+            credentialAlias: string;
+            jumpHosts?: components["schemas"]["JumpHostRequest"][];
+            items?: string[];
+            /** Format: int32 */
+            perfDays?: number;
+            /** Format: int32 */
+            concurrency?: number;
+        };
+        JumpHostRequest: {
+            address: string;
+            credentialAlias: string;
+        };
+        ApiResponseTaskResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["TaskResponse"];
+        };
+        FailureResponse: {
+            target?: string;
+            reason?: string;
+            detail?: string;
+        };
+        JumpHostResponse: {
+            address?: string;
+            credentialAlias?: string;
+        };
+        OptionsResponse: {
+            credentialAlias?: string;
+            jumpHosts?: components["schemas"]["JumpHostResponse"][];
+            items?: string[];
+            /** Format: int32 */
+            perfDays?: number;
+            /** Format: int32 */
+            concurrency?: number;
+        };
+        TaskResponse: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            projectId?: string;
+            /** Format: uuid */
+            nodeId?: string;
+            name?: string;
+            method?: string;
+            targets?: string[];
+            options?: components["schemas"]["OptionsResponse"];
+            status?: string;
+            /** Format: int32 */
+            percent?: number;
+            failures?: components["schemas"]["FailureResponse"][];
+            /** Format: uuid */
+            createdBy?: string;
+            /** Format: uuid */
+            retryOf?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
         };
         NodeRegistrationRequest: {
             token: string;
@@ -519,6 +776,119 @@ export interface components {
             /** Format: int32 */
             size?: number;
             sort?: string;
+        };
+        ApiResponsePageResultSummaryResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultSummaryResponse"];
+        };
+        PageResultSummaryResponse: {
+            items?: components["schemas"]["SummaryResponse"][];
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+        };
+        SummaryResponse: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            projectId?: string;
+            ip?: string;
+            hostname?: string;
+            osName?: string;
+            osVersion?: string;
+            /** Format: int32 */
+            vcpu?: number;
+            /** Format: int32 */
+            memGb?: number;
+            /** Format: uuid */
+            appId?: string;
+            appName?: string;
+            sources?: string[];
+            flags?: string[];
+            roles?: string[];
+            fieldSources?: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        ApiResponseDetailResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["DetailResponse"];
+        };
+        DetailResponse: {
+            host?: components["schemas"]["SummaryResponse"];
+            middleware?: components["schemas"]["MiddlewareResponse"][];
+            processes?: components["schemas"]["ProcessResponse"][];
+            ports?: components["schemas"]["PortResponse"][];
+        };
+        MiddlewareResponse: {
+            type?: string;
+            version?: string;
+            instanceKey?: string;
+            evidence?: {
+                [key: string]: unknown;
+            };
+        };
+        PortResponse: {
+            protocol?: string;
+            address?: string;
+            /** Format: int32 */
+            port?: number;
+            process?: string;
+            /** Format: int32 */
+            pid?: number;
+        };
+        ProcessResponse: {
+            /** Format: int32 */
+            pid?: number;
+            user?: string;
+            comm?: string;
+            args?: string;
+        };
+        ApiResponseFiltersResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["FiltersResponse"];
+        };
+        ApplicationResponse: {
+            /** Format: uuid */
+            id?: string;
+            name?: string;
+        };
+        FiltersResponse: {
+            applications?: components["schemas"]["ApplicationResponse"][];
+            sources?: string[];
+            tags?: string[];
+        };
+        ApiResponseListCredentialResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["CredentialResponse"][];
+        };
+        ApiResponsePageResultTaskResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultTaskResponse"];
+        };
+        PageResultTaskResponse: {
+            items?: components["schemas"]["TaskResponse"][];
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
         };
         ApiResponsePageResultAuditLogEntry: {
             /** Format: int32 */
@@ -801,6 +1171,150 @@ export interface operations {
             };
         };
     };
+    list_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListCredentialResponse"];
+                };
+            };
+        };
+    };
+    save: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseCredentialResponse"];
+                };
+            };
+        };
+    };
+    list_3: {
+        parameters: {
+            query: {
+                page: components["schemas"]["PageQuery"];
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultTaskResponse"];
+                };
+            };
+        };
+    };
+    create_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseTaskResponse"];
+                };
+            };
+        };
+    };
+    retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseTaskResponse"];
+                };
+            };
+        };
+    };
+    cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseTaskResponse"];
+                };
+            };
+        };
+    };
     archive: {
         parameters: {
             query?: never;
@@ -945,6 +1459,28 @@ export interface operations {
             };
         };
     };
+    tasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["SseEmitter"];
+                };
+            };
+        };
+    };
     nodes: {
         parameters: {
             query: {
@@ -967,7 +1503,7 @@ export interface operations {
             };
         };
     };
-    list_2: {
+    list_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -1007,6 +1543,102 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseRegistrationInfoResponse"];
+                };
+            };
+        };
+    };
+    list_5: {
+        parameters: {
+            query: {
+                page: components["schemas"]["PageQuery"];
+                keyword?: string;
+                source?: string;
+                appId?: string;
+                tag?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultSummaryResponse"];
+                };
+            };
+        };
+    };
+    detail_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                hostId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDetailResponse"];
+                };
+            };
+        };
+    };
+    filters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseFiltersResponse"];
+                };
+            };
+        };
+    };
+    detail_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseTaskResponse"];
                 };
             };
         };
@@ -1091,6 +1723,29 @@ export interface operations {
             path: {
                 projectId: string;
                 nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+        };
+    };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                alias: string;
             };
             cookie?: never;
         };

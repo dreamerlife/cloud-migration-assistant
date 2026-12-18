@@ -14,7 +14,7 @@ import org.springframework.mail.javamail.JavaMailSender;
 @EnableConfigurationProperties(MailProperties.class)
 public class MailConfig {
 
-    @Bean
+    @Bean(name = "cmaMailSender")
     public MailSender mailSender(ObjectProvider<JavaMailSender> javaMailSender, MailProperties properties) {
         JavaMailSender sender = properties.enabled() ? javaMailSender.getIfAvailable() : null;
         return sender == null ? new LoggingMailSender() : new SmtpMailSender(sender, properties);

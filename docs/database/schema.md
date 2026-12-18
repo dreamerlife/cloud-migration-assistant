@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V6 |
+| 当前版本 | V11 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -23,10 +23,12 @@
 | [`node_registration_token`](#node_registration_token) | 节点注册令牌（24 小时、单次） | — |
 | [`node_directory`](#node_directory) | 节点目录（握手前按 node_id 解析租户；不启用行级安全） | — |
 | [`node_upload`](#node_upload) | 上报序号账本（按序号幂等） | — |
+| [`credential`](#credential) | 凭据元数据（控制台只存别名与必要元数据，T2-01） | — |
 | [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
 | [`host_snapshot`](#host_snapshot) | 每个来源的原始采集结果 | — |
+| [`host_middleware`](#host_middleware) | 主机识别出的中间件与数据库实例（T2-09） | — |
 | [`metric_1m`](#metric_1m) | 1 分钟粒度性能指标，按天分区（P-01） | range (ts) |
 | [`metric_stat`](#metric_stat) | 统计值：平均值、P95、峰值（P-02） | — |
 | [`connection`](#connection) | 去重后的网络连接（A-01） | — |
@@ -184,6 +186,24 @@
 | kind | `varchar(32)` | not null | 消息类型（`NodeMessage.BodyCase` 名） |
 | received_at | `timestamptz` | not null default now() | — |
 
+### credential
+
+凭据元数据（T2-01）：控制台只保存别名与必要元数据，凭据明文只在采集节点 vault 加密保存。
+启用并强制行级安全；按项目 + 别名唯一，更新时保留 `created_at`、刷新 `updated_at`。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | 与 alias 组成主键 |
+| alias | `varchar(64)` | not null | 凭据别名（项目内唯一） |
+| credential_type | `varchar(32)` | not null | `ssh_password` / `ssh_key` / `winrm_password` |
+| node_id | `uuid` | not null references node(id) | 保存凭据的采集节点 |
+| auto_delete | `boolean` | not null default false | 任务完成后自动删除 |
+| created_at | `timestamptz` | not null default now() | — |
+| updated_at | `timestamptz` | not null default now() | — |
+
+索引：`credential_node_idx (tenant_id, node_id)`。
+
 ### application
 
 应用（重要性、使用 SaaS 替代）
@@ -209,17 +229,23 @@
 | project_id | `uuid` | not null references project(id) | — |
 | node_id | `uuid` | references node(id) | — |
 | name | `varchar(128)` | not null | — |
-| method | `varchar(16)` | not null | — |
-| targets | `jsonb` | not null | — |
-| options | `jsonb` | not null default '{}' | — |
-| status | `varchar(16)` | not null | 词表由 T2-07 定稿；T1-04 归档项目时把未结束的 `pending` / `running` 任务置为 `stopped`，已结束的任务不改动 |
-| percent | `int` | not null default 0 | — |
-| created_by | `uuid` | not null | — |
+| method | `varchar(16)` | not null | `ssh` / `winrm`（T2-07） |
+| targets | `jsonb` | not null | 解析去重后的目标数组（IP / 主机名，展开去重后 ≤ 500） |
+| options | `jsonb` | not null default '{}' | 采集选项：`credentialAlias`、`jumpHosts`、`items`、`perfDays`、`concurrency`（T2-07） |
+| status | `varchar(16)` | not null | 状态词表（T2-07 定稿）：`pending` / `running` / `completed` / `failed` / `cancelled` / `stopped`，终态为后四者；归档项目把未结束的 `pending` / `running` 置为 `stopped`，已结束的任务不改动 |
+| percent | `int` | not null default 0 | 完成主机百分比（0 ~ 100） |
+| failures | `jsonb` | not null default '[]' | 失败主机明细（`HostFailure` 数组：`target` / `reason` / `detail`），重试失败主机依据（V8，T2-07） |
+| retry_of | `uuid` | references collect_task(id) | 重试任务对应的原任务标识（V8，T2-07） |
+| created_by | `uuid` | not null | 创建人（同时作为下发 `CollectTask.operator` 与命令审计操作人） |
 | created_at | `timestamptz` | not null default now() | — |
+| updated_at | `timestamptz` | not null default now() | 最近状态/进度更新时间（V8，T2-07） |
+| started_at | `timestamptz` | — | 首次收到节点上报或取消的时间（V8，T2-07） |
+| finished_at | `timestamptz` | — | 进入终态的时间（V8，T2-07） |
+| （索引） | `collect_task_project_created_idx` | `(tenant_id, project_id, created_at desc)` | 项目任务列表与 SSE 快照（V8，T2-07） |
 
 ### host
 
-合并后的主机记录（D-04）
+合并后的主机记录（D-04；同项目按 IP 合并，IP 为空按主机名匹配，字段按来源优先级 Agent > 无代理 > 云 API > 导入清单取值）
 
 | 列 | 类型 | 约束 / 默认 | 说明 |
 |---|---|---|---|
@@ -227,31 +253,58 @@
 | tenant_id | `uuid` | not null | — |
 | project_id | `uuid` | not null references project(id) | — |
 | ip | `inet` | — | — |
-| hostname | `varchar(255)` | — | — |
+| hostname | `varchar(255)` | — | 统一小写、去末尾点 |
 | os_name | `varchar(64)` | — | — |
 | os_version | `varchar(64)` | — | — |
 | vcpu | `int` | — | — |
-| mem_gb | `int` | — | — |
+| mem_gb | `int` | — | 由 `resources.mem_bytes` 四舍五入到 GiB（至少 1） |
 | app_id | `uuid` | references application(id) | — |
-| sources | `varchar(16)[]` | not null default '{}' | — |
+| sources | `varchar(16)[]` | not null default '{}' | 来源枚举（`agent` / `ssh` / `winrm` / `cloud_api` / `import`）按优先级排序（T2-08） |
 | flags | `varchar(32)[]` | not null default '{}' | — |
 | strategy | `varchar(16)` | — | 冗余当前策略，加速列表 |
-| field_sources | `jsonb` | not null default '{}' | — |
+| field_sources | `jsonb` | not null default '{}' | 逐字段取值来源 `{field: source}`（T2-08） |
+| roles | `varchar(16)[]` | not null default '{}' | 主机角色（`database` / `cache` / `file` / `web` / `app`，按顺序，T2-09 推断） |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |
+| （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |
+| （约束） | `host_project_hostname_noip_uniq` | `unique (tenant_id, project_id, lower(hostname)) where ip is null and hostname is not null` | 同一项目仅一条无 IP 同名主机（V9，T2-08） |
+| （索引） | `host_project_updated_idx` | `(tenant_id, project_id, updated_at desc, id desc)` | 资源清单分页（V11，T2-11） |
+| （索引） | `host_project_app_idx` | `(tenant_id, project_id, app_id) where app_id is not null` | 按应用筛选（V11，T2-11） |
+| （索引） | `host_sources_gin_idx` | `gin (sources)` | 按来源筛选（V11，T2-11） |
+| （索引） | `host_flags_gin_idx` | `gin (flags)` | 按标签筛选（V11，T2-11） |
 
 ### host_snapshot
 
-每个来源的原始采集结果
+每个来源的原始采集结果（T2-08 合并依据）
 
 | 列 | 类型 | 约束 / 默认 | 说明 |
 |---|---|---|---|
 | id | `uuid` | primary key | — |
 | tenant_id | `uuid` | not null | — |
 | host_id | `uuid` | not null references host(id) | — |
-| source | `varchar(16)` | not null | — |
+| source | `varchar(16)` | not null | 来源枚举（`agent` / `ssh` / `winrm` / `cloud_api` / `import`） |
 | collected_at | `timestamptz` | not null | — |
-| payload | `jsonb` | not null | — |
+| payload | `jsonb` | not null | 原始采集结果（字段合同见 `docs/protocol/node-v1.md`） |
+| （索引） | `host_snapshot_host_collected_idx` | `(tenant_id, host_id, collected_at desc)` | 按主机读取快照（V9，T2-08） |
+
+### host_middleware
+
+主机识别出的中间件与数据库实例（T2-09，D-10，PRD 3.2.5）；每次识别按主机替换
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | — |
+| host_id | `uuid` | not null references host(id) | — |
+| type | `varchar(32)` | not null | `nginx` / `apache` / `tomcat` / `iis` / `mysql` / `postgresql` / `redis` / `oracle` / `sql_server` / `mongodb` |
+| version | `varchar(64)` | — | 从快照软件包/进程参数解析；缺失为 null |
+| instance_key | `varchar(255)` | not null default '' | 实例标识（`pid:<pid>` 或 进程名+参数），支持同类型多实例 |
+| evidence | `jsonb` | not null default '{}' | 识别依据：processName / pid / args / ports / versionSource / versionPackage / path |
+| detected_at | `timestamptz` | not null default now() | — |
+| （约束） | `unique (host_id, type, instance_key)` | — | 同主机同类型同实例唯一 |
+| （索引） | `host_middleware_host_idx` | `(tenant_id, project_id, host_id)` | 按主机查询识别结果（V10，T2-09） |
+| （索引） | `host_middleware_type_idx` | `(tenant_id, project_id, type)` | 按类型统计（V10，T2-09） |
 
 ### metric_1m
 
@@ -495,7 +548,7 @@ tenant 1─n app_user
 tenant 1─n project 1─n member n─1 app_user
 project 1─n application 1─n host
 project 1─n collect_task      node 1─n collect_task / migration_task
-host 1─n host_snapshot / metric_1m / metric_stat / connection(src)
+host 1─n host_snapshot / host_middleware / metric_1m / metric_stat / connection(src)
 host 1─1 assessment_auto      host 1─n assessment_override
 project 1─n assessment_version / risk / migration_task 1─n migration_diff
 application 1─n survey_answer / survey_link

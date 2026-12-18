@@ -1,0 +1,244 @@
+package com.cma.discovery.infra;
+
+import com.cma.common.Ids;
+import com.cma.discovery.domain.Host;
+import com.cma.discovery.domain.HostFields;
+import com.cma.discovery.domain.HostMerger;
+import com.cma.discovery.domain.HostPayload;
+import com.cma.discovery.domain.HostReportRepository;
+import com.cma.discovery.domain.HostSource;
+import com.cma.discovery.domain.IpAddresses;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 节点上报的主机与连接落库（T2-07 基础落库，T2-08 多来源合并）。
+ * host / host_snapshot / connection 启用并强制行级安全，所有语句显式带 tenant_id；
+ * 主机按项目内 IP 合并（IP 为空按主机名匹配），合并规则见 {@link HostMerger}，
+ * 每个来源的原始结果追加到 host_snapshot。
+ */
+@Repository
+public class JdbcHostReportRepository implements HostReportRepository {
+
+    private static final int MAX_PROCESS_LENGTH = 128;
+    private static final String HOST_SELECT = "select id, host(ip) as ip, hostname, os_name, os_version, vcpu,"
+            + " mem_gb, sources, field_sources::text as field_sources from host";
+    private static final String HOST_INSERT = "insert into host (id, tenant_id, project_id, ip, hostname, os_name,"
+            + " os_version, vcpu, mem_gb, sources, field_sources, updated_at)"
+            + " values (?, ?, ?, nullif(?, '')::inet, ?, ?, ?, ?, ?, ?::varchar(16)[], ?::jsonb, now())"
+            + " on conflict do nothing";
+    private static final String HOST_UPDATE = "update host set ip = nullif(?, '')::inet, hostname = ?, os_name = ?,"
+            + " os_version = ?, vcpu = ?, mem_gb = ?, sources = ?::varchar(16)[], field_sources = ?::jsonb,"
+            + " updated_at = now() where id = ? and tenant_id = ?";
+    private static final String SNAPSHOT_INSERT = "insert into host_snapshot (id, tenant_id, host_id, source,"
+            + " collected_at, payload) values (?, ?, ?, ?, ?, ?::jsonb)";
+
+    private final JdbcTemplate jdbc;
+    private final Clock clock;
+    private final ObjectMapper mapper;
+
+    public JdbcHostReportRepository(JdbcTemplate jdbc, Clock clock, ObjectMapper mapper) {
+        this.jdbc = jdbc;
+        this.clock = clock;
+        this.mapper = mapper;
+    }
+
+    @Override
+    public UUID saveHost(UUID tenantId, UUID projectId, String ip, String hostname, HostSource source,
+                         String payloadJson, Instant collectedAt) {
+        if (source == null) {
+            return null;
+        }
+        String normalizedIp = normalizeIp(ip);
+        HostFields fields = HostPayload.parse(payloadJson, hostname, mapper);
+        if (normalizedIp == null && fields.hostname() == null) {
+            return null;
+        }
+        Instant at = collectedAt == null ? clock.instant() : collectedAt;
+        String payload = payloadJson == null || payloadJson.isBlank() ? "{}" : payloadJson;
+        UUID hostId = upsertHost(tenantId, projectId, normalizedIp, fields, source);
+        jdbc.update(SNAPSHOT_INSERT, Ids.uuidv7(), tenantId, hostId, source.code(), Timestamp.from(at), payload);
+        return hostId;
+    }
+
+    /**
+     * 找到或创建主机并按优先级合并字段；插入遇到并发唯一冲突时重查已有主机再合并，
+     * 保证同一主机（同项目同 IP 或同名无 IP）只有一条记录。
+     */
+    private UUID upsertHost(UUID tenantId, UUID projectId, String normalizedIp, HostFields fields,
+                            HostSource source) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Host existing = findExisting(tenantId, projectId, normalizedIp, fields.hostname());
+            HostMerger.Merged merged = HostMerger.merge(existing, source,
+                    new HostMerger.Candidate(normalizedIp, fields));
+            if (existing != null) {
+                jdbc.update(HOST_UPDATE, nullToEmpty(merged.ip()), merged.hostname(), merged.osName(),
+                        merged.osVersion(), merged.vcpu(), merged.memGb(), sourceArray(merged.sources()),
+                        fieldSourcesJson(merged.fieldSources()), existing.id(), tenantId);
+                return existing.id();
+            }
+            UUID id = Ids.uuidv7();
+            int inserted = jdbc.update(HOST_INSERT, id, tenantId, projectId, nullToEmpty(merged.ip()),
+                    merged.hostname(), merged.osName(), merged.osVersion(), merged.vcpu(), merged.memGb(),
+                    sourceArray(merged.sources()), fieldSourcesJson(merged.fieldSources()));
+            if (inserted > 0) {
+                return id;
+            }
+        }
+        throw new IllegalStateException("failed to merge host after concurrent insert");
+    }
+
+    private Host findExisting(UUID tenantId, UUID projectId, String normalizedIp, String normalizedHostname) {
+        if (normalizedIp != null) {
+            List<Host> byIp = jdbc.query(HOST_SELECT + " where tenant_id = ? and project_id = ? and ip = ?::inet",
+                    (rs, rowNum) -> mapHost(rs, tenantId, projectId), tenantId, projectId, normalizedIp);
+            if (!byIp.isEmpty()) {
+                return byIp.get(0);
+            }
+            if (normalizedHostname == null) {
+                return null;
+            }
+            // 带 IP 的采集记录：若此前仅有按主机名入库（IP 为空，如导入清单）的同名主机，则补齐 IP 合并
+            List<Host> byName = jdbc.query(HOST_SELECT + " where tenant_id = ? and project_id = ? and ip is null"
+                            + " and lower(hostname) = ? order by updated_at desc limit 1",
+                    (rs, rowNum) -> mapHost(rs, tenantId, projectId), tenantId, projectId, normalizedHostname);
+            return byName.isEmpty() ? null : byName.get(0);
+        }
+        if (normalizedHostname == null) {
+            return null;
+        }
+        List<Host> byName = jdbc.query(HOST_SELECT + " where tenant_id = ? and project_id = ?"
+                        + " and lower(hostname) = ? order by updated_at desc limit 1",
+                (rs, rowNum) -> mapHost(rs, tenantId, projectId), tenantId, projectId, normalizedHostname);
+        return byName.isEmpty() ? null : byName.get(0);
+    }
+
+    private Host mapHost(ResultSet rs, UUID tenantId, UUID projectId) throws SQLException {
+        UUID id = rs.getObject("id", UUID.class);
+        String ip = rs.getString("ip");
+        String hostname = rs.getString("hostname");
+        String osName = rs.getString("os_name");
+        String osVersion = rs.getString("os_version");
+        Integer vcpu = (Integer) rs.getObject("vcpu");
+        Integer memGb = (Integer) rs.getObject("mem_gb");
+        List<HostSource> sources = new ArrayList<>();
+        Array array = rs.getArray("sources");
+        if (array != null) {
+            Object[] values = (Object[]) array.getArray();
+            for (Object value : values) {
+                HostSource.parse(value == null ? null : value.toString()).ifPresent(sources::add);
+            }
+            array.free();
+        }
+        Map<String, String> fieldSources = parseFieldSources(rs.getString("field_sources"));
+        return new Host(id, tenantId, projectId, ip, hostname, osName, osVersion, vcpu, memGb, sources,
+                fieldSources);
+    }
+
+    @Override
+    public void saveConnection(UUID tenantId, UUID projectId, String srcIp, String dstIp, int dstPort,
+                               String process, Instant firstSeen, Instant lastSeen, long count) {
+        String normalizedSrc = normalizeIp(srcIp);
+        String normalizedDst = normalizeIp(dstIp);
+        if (normalizedSrc == null || normalizedDst == null || dstPort < 1 || dstPort > 65535) {
+            return;
+        }
+        List<UUID> hosts = jdbc.query(
+                "select id from host where tenant_id = ? and project_id = ? and ip = ?::inet"
+                        + " order by updated_at desc limit 1",
+                (rs, rowNum) -> rs.getObject(1, UUID.class),
+                tenantId, projectId, normalizedSrc);
+        if (hosts.isEmpty()) {
+            return;
+        }
+        Instant now = clock.instant();
+        Instant first = firstSeen == null ? now : firstSeen;
+        Instant last = lastSeen == null ? first : lastSeen;
+        if (first.isAfter(last)) {
+            Instant swap = first;
+            first = last;
+            last = swap;
+        }
+        jdbc.update("insert into connection (id, tenant_id, project_id, src_host, dst_ip, dst_port, process,"
+                        + " first_seen, last_seen, count) values (?, ?, ?, ?, ?::inet, ?, ?, ?, ?, ?)"
+                        + " on conflict (project_id, src_host, dst_ip, dst_port) do update"
+                        + " set process = coalesce(excluded.process, connection.process),"
+                        + " first_seen = least(connection.first_seen, excluded.first_seen),"
+                        + " last_seen = greatest(connection.last_seen, excluded.last_seen),"
+                        + " count = connection.count + excluded.count",
+                Ids.uuidv7(), tenantId, projectId, hosts.get(0), normalizedDst, dstPort,
+                truncate(blankToNull(process), MAX_PROCESS_LENGTH), Timestamp.from(first), Timestamp.from(last),
+                Math.max(0, count));
+    }
+
+    private String fieldSourcesJson(Map<String, String> fieldSources) {
+        try {
+            return mapper.writeValueAsString(fieldSources == null ? Map.of() : fieldSources);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("failed to serialize host field sources", e);
+        }
+    }
+
+    private Map<String, String> parseFieldSources(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Map<String, String> parsed = mapper.readValue(json, new TypeReference<Map<String, String>>() { });
+            return parsed == null ? Map.of() : parsed;
+        } catch (JsonProcessingException e) {
+            return Map.of();
+        }
+    }
+
+    private static String sourceArray(List<HostSource> sources) {
+        if (sources == null || sources.isEmpty()) {
+            return "{}";
+        }
+        StringBuilder builder = new StringBuilder("{");
+        for (int i = 0; i < sources.size(); i++) {
+            if (i > 0) {
+                builder.append(',');
+            }
+            builder.append(sources.get(i).code());
+        }
+        return builder.append('}').toString();
+    }
+
+    private static String normalizeIp(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return IpAddresses.isIpLiteral(trimmed) ? IpAddresses.normalizeIp(trimmed) : null;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
+    }
+}

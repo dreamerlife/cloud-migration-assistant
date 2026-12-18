@@ -214,16 +214,25 @@ class ProjectIT extends IntegrationTestBase {
         String projectId = createProject(manager, "停止任务项目").path("id").asText();
         UUID pending = UUID.randomUUID();
         UUID running = UUID.randomUUID();
-        UUID succeeded = UUID.randomUUID();
+        UUID completed = UUID.randomUUID();
+        UUID failed = UUID.randomUUID();
+        UUID cancelled = UUID.randomUUID();
+        UUID stopped = UUID.randomUUID();
         insertTask(pending, manager, projectId, "pending");
         insertTask(running, manager, projectId, "running");
-        insertTask(succeeded, manager, projectId, "succeeded");
+        insertTask(completed, manager, projectId, "completed");
+        insertTask(failed, manager, projectId, "failed");
+        insertTask(cancelled, manager, projectId, "cancelled");
+        insertTask(stopped, manager, projectId, "stopped");
 
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/archive", manager.token(), null);
 
-        assertEquals("stopped", taskStatus(manager.tenantId(), pending));
-        assertEquals("stopped", taskStatus(manager.tenantId(), running));
-        assertEquals("succeeded", taskStatus(manager.tenantId(), succeeded), "已结束的任务不改动");
+        assertEquals("stopped", taskStatus(manager.tenantId(), pending), "未开始的 pending 置为 stopped");
+        assertEquals("stopped", taskStatus(manager.tenantId(), running), "运行中的 running 置为 stopped");
+        assertEquals("completed", taskStatus(manager.tenantId(), completed), "已结束的 completed 不改动");
+        assertEquals("failed", taskStatus(manager.tenantId(), failed), "已结束的 failed 不改动");
+        assertEquals("cancelled", taskStatus(manager.tenantId(), cancelled), "已结束的 cancelled 不改动");
+        assertEquals("stopped", taskStatus(manager.tenantId(), stopped), "已停止的任务不改动");
     }
 
     @Test
