@@ -1,0 +1,36 @@
+# 中间件主机（PostgreSQL / Redis / MinIO）：仅通过内网 IP 暴露给应用主机
+# 使用：cp deploy/compose/docker-compose.middleware.yml /opt/cma/，并在 /opt/cma/.env 设置 CMA_MIDDLEWARE_BIND_IP
+services:
+  postgres:
+    image: postgres:15
+    restart: always
+    environment:
+      POSTGRES_DB: cma
+      POSTGRES_USER: cma
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?必须设置 DB_PASSWORD}"
+      CMA_APP_DB_USER: "${DB_APP_USER:-cma_app}"
+      CMA_APP_DB_PASSWORD: "${DB_APP_PASSWORD:-${DB_PASSWORD}}"
+    ports:
+      - "${CMA_MIDDLEWARE_BIND_IP:-127.0.0.1}:5432:5432"
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./initdb/01-app-role.sh:/docker-entrypoint-initdb.d/01-app-role.sh:ro
+  redis:
+    image: redis:7
+    restart: always
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?必须设置 REDIS_PASSWORD}", "--appendonly", "yes"]
+    ports:
+      - "${CMA_MIDDLEWARE_BIND_IP:-127.0.0.1}:6379:6379"
+    volumes:
+      - ./data/redis:/data
+  minio:
+    image: ghcr.io/dreamerlife/minio:RELEASE.2025-10-15T17-29-55Z
+    restart: always
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: cma
+      MINIO_ROOT_PASSWORD: "${MINIO_SECRET_KEY:?必须设置 MINIO_SECRET_KEY}"
+    ports:
+      - "${CMA_MIDDLEWARE_BIND_IP:-127.0.0.1}:9000:9000"
+    volumes:
+      - ./data/minio:/data

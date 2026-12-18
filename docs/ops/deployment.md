@@ -53,6 +53,21 @@ docker compose exec -T postgres sh /docker-entrypoint-initdb.d/01-app-role.sh
 - **本地开发**：`deploy/compose/docker-compose.infra.yml` 同步创建 `cma_app`（密码 `cma`），控制台默认 `DB_USER=cma_app`；旧本地 `pgdata` 卷需执行同一脚本或删除卷重建。
 - **SaaS / 托管数据库**：由 DBA 预置非超级用户表属主账号（不授予 `SUPERUSER` / `BYPASSRLS`），迁移与备份使用独立高权限账号；`.env.example` 已增加 `DB_APP_USER`、`DB_APP_PASSWORD`。
 
+## 2.5 AWS 双主机自动部署（GitHub OIDC + SSM）
+
+应用与中间件分机部署，适用于开发/演示环境（详见 `deploy/aws/README.md`）：
+
+| 主机 | 部署文件 | 说明 |
+|---|---|---|
+| 应用主机 | `deploy/compose/docker-compose.app.yml` + `deploy/aws/deploy-app.sh` | 只运行 console/web，镜像为 CI 推送的 GHCR `:<完整 commit SHA>`；由 GitHub Actions OIDC + SSM 自动更新 |
+| 中间件主机 | `deploy/compose/docker-compose.middleware.yml` + `deploy/compose/initdb/01-app-role.sh` | PostgreSQL / Redis / MinIO，仅绑定 VPC 内网 IP，数据持久化在 `/opt/cma/data`，不随 CI 自动升级 |
+
+- GitHub Environment `production` 配置变量 `AWS_ROLE_ARN`、`AWS_REGION`、`EC2_INSTANCE_ID`；分支策略限制 `main`。
+- `.github/workflows/deploy.yml` 在 `ci` 对 `main` 成功后触发，将 `docker-compose.app.yml` 与 `deploy-app.sh` 经 SSM 下发到应用主机 `/opt/cma` 执行；支持 `workflow_dispatch` 手动重试/指定 SHA。
+- 应用主机 `.env` 中 `DB_HOST`、`REDIS_HOST`、`MINIO_ENDPOINT` 指向中间件主机内网 IP；中间件主机 `.env` 设置 `CMA_MIDDLEWARE_BIND_IP`，端口只对应用主机安全组/内网开放，不暴露公网。
+- 应用主机首次部署前需准备 `.env`、自签或正式 TLS 证书 `certs/tls.crt`/`tls.key` 与节点 CA `data/console/ca`；SSM 角色须附加 `AmazonSSMManagedInstanceCore`。
+- 部署失败时 `deploy-app.sh` 自动恢复上一 `CMA_VERSION` 并重新启动；Flyway 已执行新迁移时回滚旧应用镜像可能不兼容新 schema，需按迁移兼容策略处理。
+
 ## 3. 节点安装（T1-12）
 
 控制台「采集任务 → 采集节点」页由交付工程师生成注册命令（权限码 `TASK`），复制到客户服务器执行即可：
