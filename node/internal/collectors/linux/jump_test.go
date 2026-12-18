@@ -423,7 +423,7 @@ func TestHostKeyVerificationSecureDefaultAndConfiguration(t *testing.T) {
 	// 显式跳过校验（仅测试/临时环境）并输出告警
 	var logs strings.Builder
 	session, err = New(Options{Credentials: provider, InsecureIgnoreHostKey: true,
-		Logf: func(format string, args ...any) { logs.WriteString(fmt.Sprintf(format, args...)) }}).
+		Logf: func(format string, args ...any) { _, _ = fmt.Fprintf(&logs, format, args...) }}).
 		Open(context.Background(), req)
 	if err != nil {
 		t.Fatalf("open with insecure flag failed: %v", err)

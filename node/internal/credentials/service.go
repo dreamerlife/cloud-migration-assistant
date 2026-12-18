@@ -51,14 +51,7 @@ func (s *Service) Lookup(alias string) (StoredCredential, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return StoredCredential{}, fmt.Errorf("credentials: decode stored credential: %w", err)
 	}
-	return StoredCredential{
-		Alias:      p.Alias,
-		Type:       p.Type,
-		Username:   p.Username,
-		Secret:     p.Secret,
-		Passphrase: p.Passphrase,
-		AutoDelete: p.AutoDelete,
-	}, nil
+	return StoredCredential(p), nil
 }
 
 // Handle 处理一条控制台消息；是凭据请求时返回待发送的 CredentialResponse，否则返回 nil。

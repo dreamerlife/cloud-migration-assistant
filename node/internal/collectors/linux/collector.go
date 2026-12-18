@@ -374,16 +374,19 @@ func (s *sshSession) Exec(ctx context.Context, command string, sudo bool) (execu
 	var stdout, stderr bytes.Buffer
 	session.Stdout = &stdout
 	session.Stderr = &stderr
-	done := make(chan error, 1)
+	done := make(chan struct{}, 1)
+	var runErr error
 	go func() {
-		done <- session.Run(full)
+		runErr = session.Run(full)
+		done <- struct{}{}
 	}()
 	select {
 	case <-ctx.Done():
 		_ = session.Close()
 		<-done
 		return executor.CommandResult{}, ctx.Err()
-	case err := <-done:
+	case <-done:
+		err := runErr
 		_ = session.Close()
 		result := executor.CommandResult{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 		if err != nil {

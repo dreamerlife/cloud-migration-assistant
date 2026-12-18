@@ -26,7 +26,7 @@ func TestLiveWindowsHosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open windows hosts: %v", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	type hostEntry struct {
 		name, ip, version, port, user, password string

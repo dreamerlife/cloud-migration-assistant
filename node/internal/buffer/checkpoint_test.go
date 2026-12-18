@@ -36,7 +36,7 @@ func TestCheckpointPersistenceAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() { _ = reopened.Close() }()
 	loaded, found, err = reopened.LoadCheckpoint("task-1")
 	if err != nil || !found || !reflect.DeepEqual(loaded.Completed, checkpoint.Completed) {
 		t.Fatalf("load checkpoint after reopen: %+v found=%v err=%v", loaded, found, err)
