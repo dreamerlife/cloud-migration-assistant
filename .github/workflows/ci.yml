@@ -141,7 +141,7 @@ jobs:
       - name: 生成 Go 协议代码（T0-03，生成代码不入库）
         run: |
           curl -fsSL -o /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-x86_64.zip"
-          sudo unzip -o -q /tmp/protoc.zip -d /usr/local bin/protoc include/google
+          sudo unzip -o -q /tmp/protoc.zip -d /usr/local
           protoc --version
           GOPATH_BIN="$(go env GOPATH)/bin"
           export PATH="$GOPATH_BIN:$PATH"
