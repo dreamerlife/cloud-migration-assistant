@@ -78,6 +78,7 @@
 
 ### 修复
 
+- AWS 部署节点 gRPC mTLS 自动启用（2026-12-20）：`deploy/aws/deploy-app.sh` 部署时用节点 CA（`data/console/ca`）签发 `certs/node-tls/tls.crt`（PKCS#8 EC 私钥，SAN 覆盖 `CMA_NODE_PUBLIC_GRPC_ADDR` 与 EC2 公网 DNS/公网 IP/内网 IP/`localhost`），同步 `certs/node-tls/ca.crt`，并在 `.env` 写入 `GRPC_TLS_ENABLED=true` 与 `GRPC_TLS_CERT/KEY/CA`；`CMA_NODE_PUBLIC_GRPC_ADDR` 为空时按 EC2 公网地址自动补齐为 `:9090`，修复节点启动报 `tls: first record does not look like a TLS handshake`（9090 明文监听）；同步 `deploy/aws/README.md` 与 `docs/ops/deployment.md`
 - 部署演示环境发现并修复两处阻断（2026-12-18）：① `MailConfig` 的邮件 Bean 改名为 `cmaMailSender`，避免 compose 注入空 `SPRING_MAIL_HOST` 时与 Spring Boot 自动配置的 `mailSender` Bean 重名导致 `prod` 启动失败；② `HostDetail.MiddlewareEntry` 的 `evidence` 改为允许 null 值的不可变 Map，避免中间件依据含 `path: null` 等空字段时主机详情接口 500；补充 `JdbcHostQueryRepositoryTest` 与 `HostQueryIT` 覆盖
 - 修复偶发失败的 `JwtAccessTokenServiceTest.tamperedTokenRejected`（2026-12-16 迭代 1 评审）：改为篡改 JWT 签名段首字符并断言 token 已变化，避免原字符等于替换字符或 base64url 填充位导致篡改未生效
 - 未配置模型密钥时控制台无法启动：模型接入改由 `CMA_AI_PROVIDER` 控制，默认 `none`（T0-04）

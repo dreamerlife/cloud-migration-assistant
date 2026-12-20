@@ -66,6 +66,7 @@ docker compose exec -T postgres sh /docker-entrypoint-initdb.d/01-app-role.sh
 - `.github/workflows/deploy.yml` 在 `ci` 对 `main` 成功后触发，将 `docker-compose.app.yml` 与 `deploy-app.sh` 经 SSM 下发到应用主机 `/opt/cma` 执行；支持 `workflow_dispatch` 手动重试/指定 SHA。
 - 应用主机 `.env` 中 `DB_HOST`、`REDIS_HOST`、`MINIO_ENDPOINT` 指向中间件主机内网 IP；中间件主机 `.env` 设置 `CMA_MIDDLEWARE_BIND_IP`，端口只对应用主机安全组/内网开放，不暴露公网。
 - 应用主机首次部署前需准备 `.env`、自签或正式 TLS 证书 `certs/tls.crt`/`tls.key` 与节点 CA `data/console/ca`；SSM 角色须附加 `AmazonSSMManagedInstanceCore`。
+- `deploy-app.sh` 每次部署用节点 CA 自动签发节点 gRPC 服务端证书到 `certs/node-tls/`（SAN 覆盖 `CMA_NODE_PUBLIC_GRPC_ADDR` 与 EC2 公/私网地址），并在 `.env` 启用 `GRPC_TLS_ENABLED=true`；节点连接报 `tls: first record does not look like a TLS handshake` 时先检查部署日志与 `certs/node-tls`（见 `deploy/aws/README.md`）。
 - 部署失败时 `deploy-app.sh` 自动恢复上一 `CMA_VERSION` 并重新启动；Flyway 已执行新迁移时回滚旧应用镜像可能不兼容新 schema，需按迁移兼容策略处理。
 
 ## 3. 节点安装（T1-12）
