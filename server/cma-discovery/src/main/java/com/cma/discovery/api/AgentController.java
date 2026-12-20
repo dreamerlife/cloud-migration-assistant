@@ -1,0 +1,64 @@
+package com.cma.discovery.api;
+
+import com.cma.common.ApiResponse;
+import com.cma.common.Permission;
+import com.cma.common.RequirePerm;
+import com.cma.common.TenantAware;
+import com.cma.discovery.app.AgentInstallService;
+import com.cma.discovery.domain.CollectTaskJumpHost;
+import jakarta.validation.Valid;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Agent 安装接口（T3-02，D-03、ADR-10）：生成 7 天安装令牌与一键安装命令、经 SSH/WinRM 批量下发。
+ * 写操作权限均为 TASK；归档项目由归档守卫返回 40302。
+ */
+@RestController
+@RequestMapping("/api/v1/projects/{projectId}/agents")
+public class AgentController {
+
+    private final AgentInstallService agentInstallService;
+
+    public AgentController(AgentInstallService agentInstallService) {
+        this.agentInstallService = agentInstallService;
+    }
+
+    @PostMapping("/install-tokens")
+    @RequirePerm(Permission.TASK)
+    public ApiResponse<AgentDtos.InstallTokenResponse> createInstallToken(
+            @AuthenticationPrincipal TenantAware principal,
+            @PathVariable UUID projectId,
+            @RequestBody(required = false) AgentDtos.InstallTokenRequest request) {
+        AgentInstallService.CreateTokenCommand cmd = request == null
+                ? new AgentInstallService.CreateTokenCommand(null, null, null, null)
+                : new AgentInstallService.CreateTokenCommand(
+                        request.nodeId(), request.maxUses(), request.serverAddr(), request.consoleUrl());
+        return ApiResponse.ok(AgentDtos.InstallTokenResponse.of(
+                agentInstallService.createInstallToken(principal.tenantId(), projectId, principal.userId(), cmd)));
+    }
+
+    @PostMapping("/deploy")
+    @RequirePerm(Permission.TASK)
+    public ApiResponse<AgentDtos.DeployResponse> deploy(
+            @AuthenticationPrincipal TenantAware principal,
+            @PathVariable UUID projectId,
+            @Valid @RequestBody AgentDtos.DeployRequest request) {
+        List<CollectTaskJumpHost> jumpHosts = request.jumpHosts() == null ? List.of()
+                : request.jumpHosts().stream()
+                        .map(j -> new CollectTaskJumpHost(j.address(), j.credentialAlias()))
+                        .toList();
+        return ApiResponse.ok(AgentDtos.DeployResponse.of(
+                agentInstallService.deploy(principal.tenantId(), projectId, principal.userId(),
+                        new AgentInstallService.DeployCommand(request.nodeId(), request.method(),
+                                request.targets(), request.credentialAlias(), jumpHosts,
+                                request.concurrency(), request.fallbackToAgentless()))));
+    }
+}

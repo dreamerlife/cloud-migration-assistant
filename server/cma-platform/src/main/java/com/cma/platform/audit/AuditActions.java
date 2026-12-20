@@ -31,6 +31,10 @@ public final class AuditActions {
 
     /** 凭据使用（T2-01） */
     public static final String CREDENTIAL_USE = "CREDENTIAL_USE";
+    /** Agent 安装令牌生成（T3-02） */
+    public static final String AGENT_INSTALL_TOKEN = "AGENT_INSTALL_TOKEN";
+    /** Agent 批量下发（T3-02） */
+    public static final String AGENT_DEPLOY = "AGENT_DEPLOY";
     /** 采集命令执行（T2-02） */
     public static final String COLLECT_COMMAND = "COLLECT_COMMAND";
     /** 人工调整（T4） */

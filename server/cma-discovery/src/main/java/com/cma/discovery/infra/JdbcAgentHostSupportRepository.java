@@ -1,0 +1,90 @@
+package com.cma.discovery.infra;
+
+import com.cma.discovery.domain.AgentHostSupportRepository;
+import com.cma.discovery.domain.AgentOsSupport;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * Agent 安装主机信息查询与能力回退标记 JDBC 实现（T3-02）。
+ */
+@Repository
+public class JdbcAgentHostSupportRepository implements AgentHostSupportRepository {
+
+    private final JdbcTemplate jdbc;
+
+    public JdbcAgentHostSupportRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public List<KnownHost> findByProject(UUID tenantId, UUID projectId) {
+        return jdbc.query(
+                "select id, host(ip) as ip_text, hostname, os_name, os_version, agent_fallback"
+                        + " from host where tenant_id = ? and project_id = ?",
+                (rs, rowNum) -> new KnownHost(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("ip_text"),
+                        rs.getString("hostname"),
+                        rs.getString("os_name"),
+                        rs.getString("os_version"),
+                        rs.getBoolean("agent_fallback")),
+                tenantId, projectId);
+    }
+
+    @Override
+    public int countFallbackHosts(UUID tenantId, UUID projectId, Collection<String> targets) {
+        if (targets == null || targets.isEmpty()) {
+            return 0;
+        }
+        Set<String> targetSet = targets.stream()
+                .filter(t -> t != null && !t.isBlank())
+                .map(t -> t.trim().toLowerCase())
+                .collect(Collectors.toSet());
+        if (targetSet.isEmpty()) {
+            return 0;
+        }
+        List<KnownHost> hosts = findByProject(tenantId, projectId);
+        int count = 0;
+        for (KnownHost h : hosts) {
+            if (!h.agentFallback()) {
+                continue;
+            }
+            boolean ipMatch = h.ip() != null && targetSet.contains(h.ip().trim().toLowerCase());
+            boolean nameMatch = h.hostname() != null && targetSet.contains(h.hostname().trim().toLowerCase());
+            if (ipMatch || nameMatch) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    @Override
+    public void recordCapabilities(UUID tenantId, UUID projectId, UUID hostId,
+                                   String mode, boolean fallback, String fallbackReason) {
+        String truncatedReason = fallbackReason != null && fallbackReason.length() > 255
+                ? fallbackReason.substring(0, 255) : fallbackReason;
+        if (fallback || "poll".equalsIgnoreCase(mode)) {
+            jdbc.update(
+                    "update host set agent_mode = ?, agent_fallback = true, agent_fallback_reason = ?,"
+                            + " flags = case when ? = any(flags) then flags else array_append(flags, ?) end,"
+                            + " updated_at = now()"
+                            + " where tenant_id = ? and project_id = ? and id = ?",
+                    mode, truncatedReason,
+                    AgentOsSupport.FLAG_INCOMPLETE_DEPENDENCY, AgentOsSupport.FLAG_INCOMPLETE_DEPENDENCY,
+                    tenantId, projectId, hostId);
+        } else {
+            jdbc.update(
+                    "update host set agent_mode = ?, agent_fallback = false, agent_fallback_reason = null,"
+                            + " updated_at = now()"
+                            + " where tenant_id = ? and project_id = ? and id = ?",
+                    mode, tenantId, projectId, hostId);
+        }
+    }
+}

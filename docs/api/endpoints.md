@@ -159,8 +159,8 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| POST | `/projects/{projectId}/agents/install-tokens` | 生成安装命令 | TASK | 计划 |
-| POST | `/projects/{projectId}/agents/deploy` | 批量下发 | TASK | 计划 |
+| POST | `/projects/{projectId}/agents/install-tokens` | 生成安装命令 | TASK | 已实现（T3-02） |
+| POST | `/projects/{projectId}/agents/deploy` | 批量下发 | TASK | 已实现（T3-02） |
 
 ## 应用与依赖
 

@@ -6,6 +6,7 @@
 
 ### 新增
 
+- Agent 安装（T3-02，D-03、ADR-10）：新增 Flyway `V12__agent_install.sql`（`agent_install_token` 表仅存 SHA-256 摘要、7 天有效期并启用 `FORCE ROW LEVEL SECURITY`；`host` 新增 `agent_mode`/`agent_fallback`/`agent_fallback_reason`）；`cma-platform` `AuditActions` 登记 `AGENT_INSTALL_TOKEN` 与 `AGENT_DEPLOY`；`cma-discovery` 实现 `POST /api/v1/projects/{projectId}/agents/install-tokens`（生成 7 天令牌与一键安装命令）与 `POST /api/v1/projects/{projectId}/agents/deploy`（`TASK` 权限、归档 `40302`、审计、`AgentOsSupport` 按 PRD 3.2.2 自动跳过 CentOS 6/RHEL 6/Windows Server 2008 R2/32 位主机改走无代理并计数、`recordCapabilities` 标记「依赖不完整」并统计 eBPF 回退数量）；Go 节点侧新增 `node/internal/collectors/agent/install.go`（系统支持检查、`--capabilities` JSON 解析与安装决策）；单测 `AgentOsSupportTest`/`AgentInstallServiceTest`、`go test`、`ArchitectureTest` 通过；`DatabaseIT` 强制 RLS 清单同步加入 `agent_install_token`
 - 项目骨架：前端、控制台服务、节点、db-sync、协议、部署与 CI
 - 开发环境检查 `make dev-check`（JDK 21、Maven、Go、Node.js、Docker、protoc 及插件）与脚本测试 `make test-scripts`；新增 `make verify`、`make build`、`make help`；README 补充环境配置与首次构建（T0-01）
 - CI 流水线 `.github/workflows/ci.yml`（GitHub Actions，ADR-14）：lint、单元测试、Trivy 漏洞扫描与 SBOM、多架构镜像构建，`ci-ok` 汇总阻断合并；新增 ESLint、Checkstyle、golangci-lint 配置与 `make lint`；删除 `.ci/pipeline.yml`（T0-02）
