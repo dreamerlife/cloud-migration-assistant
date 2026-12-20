@@ -111,7 +111,7 @@ message MetricBatch { repeated MetricPoint points = 1; }
 message MetricPoint { string host_ip = 1; string metric = 2; int64 ts = 3; double avg = 4; double max = 5; }
 
 message ConnectionBatch { repeated Connection items = 1; }
-message Connection { string src_ip = 1; string dst_ip = 2; int32 dst_port = 3; string process = 4; int64 first_seen = 5; int64 last_seen = 6; int64 count = 7; }
+message Connection { string src_ip = 1; string dst_ip = 2; int32 dst_port = 3; string process = 4; int64 first_seen = 5; int64 last_seen = 6; int64 count = 7; repeated string process_args = 8; string protocol = 9; }
 
 message AuditBatch { repeated AuditEntry items = 1; }
 message AuditEntry { string host = 1; string command = 2; string operator = 3; int64 ts = 4; string result = 5; }
@@ -120,5 +120,32 @@ message MigrationTask { string task_id = 1; string type = 2; bytes spec_json = 3
 message MigrationProgress { string task_id = 1; string stage = 2; int64 done_bytes = 3; int64 total_bytes = 4; double rate_bps = 5; int64 failures = 6; int32 lag_seconds = 7; }
 message TaskControl { string task_id = 1; string action = 2; } // pause | resume | cancel | sync | verify
 
-message AgentReport { string host_ip = 1; repeated MetricPoint metrics = 2; repeated Connection connections = 3; }
-message AgentAck { bool ok = 1; }
+message AgentCapabilities {
+  string os = 1;
+  string arch = 2;
+  string kernel_release = 3;
+  string kernel_version = 4;
+  string mode = 5;
+  bool fallback = 6;
+  string fallback_reason = 7;
+  bool ebpf_active = 8;
+  bool sock_diag_available = 9;
+  bool proc_net_available = 10;
+  double cpu_limit_percent = 11;
+  int32 memory_limit_mb = 12;
+}
+
+message AgentReport {
+  string host_ip = 1;
+  repeated MetricPoint metrics = 2;
+  repeated Connection connections = 3;
+  AgentCapabilities capabilities = 4;
+  bytes host_payload_json = 5;
+  int64 collected_at = 6;
+}
+
+message AgentAck {
+  bool ok = 1;
+  string control_action = 2; // stop | uninstall
+  string message = 3;
+}

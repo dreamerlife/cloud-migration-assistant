@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -272,6 +273,26 @@ func (c *Collector) pollOnce() ([]Conn, int, []string) {
 			continue
 		}
 		conns, err := ParseProcNet(bytes.NewReader(data), f.proto)
+		if err != nil {
+			errs = append(errs, f.name+": "+err.Error())
+			continue
+		}
+		success++
+		add(conns)
+	}
+
+	// UDP 连接（已连接状态，有远端地址）：/proc/net/udp{,6}。
+	// 文件缺失（如裁剪系统或测试夹具）静默跳过，不影响 TCP 采集。
+	for _, f := range []struct{ name, proto string }{{"udp", "udp"}, {"udp6", "udp6"}} {
+		data, err := c.readFile(filepath.Join(cfg.ProcNetDir, f.name))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			errs = append(errs, f.name+": "+err.Error())
+			continue
+		}
+		conns, err := ParseProcNetUDP(bytes.NewReader(data), f.proto)
 		if err != nil {
 			errs = append(errs, f.name+": "+err.Error())
 			continue

@@ -71,6 +71,25 @@
 - `CredentialResponse` 不占用业务上报序号（`seq = 0`），不入 `node_upload` 账本，控制台不回复 Ack；控制台按 `request_id` 关联等待中的请求，超时（默认 5 秒）或 `ok = false` 返回 `50303`，节点离线返回 `50301`。
 - `secret` 为 UTF-8 字节（密码或私钥 PEM），`passphrase` 为可选私钥口令；两者只在控制台请求内存、mTLS 流与节点 vault 密文中存在。
 
+### Agent 上报（T3-01）
+
+Agent 主动向采集节点 TCP 8443 建立出向 mTLS gRPC 连接，调用 `AgentService.Report`（客户端流）上报；每次上报建立一个流，流结束后关闭，断线按指数退避重连（1 秒 → 30 秒）。
+
+```
+Agent ── AgentReport(capabilities) ──► 采集节点（首次成功上报携带能力）
+Agent ── AgentReport(metrics, connections) ──► 采集节点（10 秒采样周期）
+Agent ── AgentReport(host_payload_json) ──► 采集节点（配置项，默认 5 分钟）
+Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
+```
+
+- **有界缓冲**：Agent 侧内存队列默认 512 批（`--max-queue`），满时丢弃最旧批次并计数，保证内存 ≤ 100 MB；发送失败时未确认批次放回队列，能力标记保持未发送状态等待重试。
+- **能力字段**：`AgentCapabilities` 随首次成功上报发送，包含系统/架构/内核、`mode`（`ebpf+poll` 或 `poll`）、`fallback` 与 `fallback_reason`、eBPF/sock_diag/proc_net 可用性及资源上限；控制台按 `fallback=true` 在主机标记「依赖不完整」（T3-03 落库）。
+- **指标**：`MetricPoint` 的 `metric` 取 `cpu` / `mem` / `disk_iops_r` / `disk_iops_w` / `disk_bps_r` / `disk_bps_w` / `disk_used` / `net_rx` / `net_tx`，10 秒采样一次；T3-01 阶段 `avg = max = 瞬时值`，由 T3-11 在节点侧按分钟聚合。
+- **连接**：TCP（`/proc/net/tcp{,6}` + `sock_diag` + eBPF 短连接）与已连接状态的 UDP（`/proc/net/udp{,6}`）；`process` 为进程名、`process_args` 为 `/proc/<pid>/cmdline` 启动参数，`protocol` 为 `tcp` / `tcp6` / `udp` / `udp6`；进程信息由 eBPF 事件的进程 ID（tgid）或 socket inode 反查 `/proc/<pid>/fd` 得到。
+- **配置项**：`host_payload_json` 与 T2-03 Linux 采集 payload 同合同（PRD 3.2.1 六类配置项），`source = agent`；由 Agent 本机经同一只读白名单执行并解析，缺失命令记入 `gaps`。
+- **远程控制**：`AgentAck.control_action` 取 `stop`（停止采集并退出）或 `uninstall`（停止并清理工作目录/证书与配置的 systemd 服务单元）；`message` 为可读说明。
+- **平台边界**：T3-01 的 Agent 采集实现基于 Linux procfs / sock_diag / eBPF（x86_64、ARM64）；Windows 主机由无代理 WinRM 采集（T2-05）覆盖，Windows 原生 Agent 实现不在 T3-01 范围。
+
 
 ## 3. 消息
 
@@ -286,6 +305,8 @@
 | first_seen | `int64` | 5 | — |
 | last_seen | `int64` | 6 | — |
 | count | `int64` | 7 | — |
+| process_args | `repeated string` | 8 | 进程启动参数（T3-01 追加，`/proc/<pid>/cmdline`） |
+| protocol | `string` | 9 | `tcp` / `tcp6` / `udp` / `udp6`（T3-01 追加） |
 
 ### AuditBatch
 
@@ -337,9 +358,31 @@
 | host_ip | `string` | 1 | — |
 | metrics | `repeated MetricPoint` | 2 | — |
 | connections | `repeated Connection` | 3 | — |
+| capabilities | `AgentCapabilities` | 4 | 能力上报（T3-01 追加），首次成功上报携带 |
+| host_payload_json | `bytes` | 5 | PRD 3.2.1 配置项 payload（T3-01 追加，`source = agent`） |
+| collected_at | `int64` | 6 | 采集时间（Unix 秒，T3-01 追加） |
+
+### AgentCapabilities
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| os | `string` | 1 | 操作系统（`linux`） |
+| arch | `string` | 2 | CPU 架构（`x86_64` / `aarch64`） |
+| kernel_release | `string` | 3 | 内核完整版本串 |
+| kernel_version | `string` | 4 | 解析后的主次版本 |
+| mode | `string` | 5 | `ebpf+poll` / `poll` |
+| fallback | `bool` | 6 | 是否因内核能力不足回退轮询 |
+| fallback_reason | `string` | 7 | 回退原因 |
+| ebpf_active | `bool` | 8 | eBPF 是否实际启用 |
+| sock_diag_available | `bool` | 9 | netlink sock_diag 是否可用 |
+| proc_net_available | `bool` | 10 | `/proc/net/tcp` 是否可用 |
+| cpu_limit_percent | `double` | 11 | CPU 自限百分比 |
+| memory_limit_mb | `int32` | 12 | 内存上限 MB |
 
 ### AgentAck
 
 | 字段 | 类型 | 编号 | 说明 |
 |---|---|---|---|
 | ok | `bool` | 1 | — |
+| control_action | `string` | 2 | 远程控制动作（T3-01 追加）：`stop` / `uninstall` |
+| message | `string` | 3 | 可读说明（T3-01 追加） |

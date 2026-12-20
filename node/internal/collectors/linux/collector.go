@@ -49,6 +49,8 @@ type Options struct {
 	DialTimeout           time.Duration
 	Now                   func() time.Time
 	Logf                  func(format string, args ...any)
+	// Source 写入 payload 与 HostRecord 的来源标识；空值默认 "ssh"（本机 Agent 采集传 "agent"）。
+	Source string
 }
 
 func (o Options) normalized() Options {

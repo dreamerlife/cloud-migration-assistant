@@ -239,15 +239,23 @@ grpc:
 | `CTYUN_REGION` | 天翼云资源池 RegionID，如长沙42 `200000002401`；兼容别名 `CTYUN_REGION_ID` |
 
 限流、失败重试（3 次指数退避）与 API 版本锁定已内置，无需额外配置；实测冒烟测试通过 `CMA_CLOUD_REAL_TEST=1` 启用，另可用 `CMA_CLOUD_REAL_PROVIDER=aliyun|huawei|tencent|ctyun` 只测单家云。
-## Agent 配置（`cma-agent` 启动参数，T0-07，ADR-10）
+## Agent 配置（`cma-agent` 启动参数，T0-07 / T3-01，ADR-10）
 
-Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443（mTLS 与上报协议在 T3-01/T3-03 接入）。T0-07 新增短连接采集相关启动参数如下（布尔参数用 `--flag=false` 关闭）：
+Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443（gRPC `AgentService.Report` 客户端流；T3-01 实现 mTLS 上报、10 秒性能采样、UDP/进程参数采集与远程控制，采集节点侧 `AgentService` 服务端与证书签发由 T3-03 接入）。当前实现面向 Linux（procfs / sock_diag / eBPF，x86_64 与 ARM64）；Windows 主机由无代理 WinRM 采集覆盖。
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `--collector` | （空，必填） | 采集节点地址 `host:8443`；仅验证/自测模式（提供 `--events-out`/`--summary-out`/`--capabilities`）可省略 |
-| `--interval` | `10s` | 性能采样间隔（T3-01 使用） |
-| `--poll-interval` | `1s` | `/proc/net/tcp{,6}` + netlink `sock_diag` 连接轮询间隔；CPU 自限触发时自动放大（最大 4 倍） |
+| `--host-ip` | （空） | 上报主机标识 IP；为空时取 `hostname` |
+| `--tls` | `false` | 启用 mTLS 连接采集节点（TLS 1.2+，校验服务端证书与客户端证书） |
+| `--tls-cert` / `--tls-key` / `--tls-ca` / `--tls-server-name` | （空） | mTLS 客户端证书、私钥、CA 证书路径与服务端名称校验（`--tls=true` 时必填前三个） |
+| `--max-queue` | `512` | 上报有界内存队列最大批次数；满时丢弃最旧批次并计入 `reports_dropped`，保证内存 ≤ 100 MB |
+| `--work-dir` | （空） | Agent 工作目录（证书与数据）；远程 `uninstall` 时清理 |
+| `--service-unit` | （空） | systemd 服务单元文件路径；远程 `uninstall` 时删除并执行 `systemctl daemon-reload` |
+| `--config-interval` | `5m` | 本机 PRD 3.2.1 配置项采集上报间隔；`0` 关闭 |
+| `--disk-path` | `/` | 磁盘使用率（`disk_used`）采样挂载点 |
+| `--interval` | `10s` | 性能采样间隔（CPU / 内存 / 磁盘 IOPS 与吞吐 / 磁盘使用率 / 网络收发 9 类指标） |
+| `--poll-interval` | `1s` | `/proc/net/tcp{,6}`、`/proc/net/udp{,6}` + netlink `sock_diag` 连接轮询间隔；CPU 自限触发时自动放大（最大 4 倍） |
 | `--enable-ebpf` | `true` | 内核 ≥ 4.18 且具备 BTF/权限时启用 eBPF（`raw_tracepoint/inet_sock_set_state`）补充捕获短连接；加载或运行失败自动回退轮询并在能力结构上报原因 |
 | `--disable-sock-diag` | `false` | 禁用 netlink `sock_diag`，仅使用 `/proc/net` |
 | `--cpu-limit` | `2` | CPU 自限百分比（100 = 1 核）；基于进程 CPU 时间自适应放大轮询间隔 |
@@ -259,3 +267,25 @@ Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端�
 | `--duration` / `--events-out` / `--summary-out` / `--proc-net-dir` / `--cpuprofile` | — | 验证与自测参数：最长运行时长、事件 JSONL、汇总 JSON、`/proc/net` 目录、CPU profile |
 
 Agent 运行条件（能力上报字段）：内核 ≥ 4.18 且内核提供 BTF（`/sys/kernel/btf/vmlinux`）并具备 `CAP_BPF`/`CAP_SYS_ADMIN`（或 root）时 `ebpf.active=true`、`mode="ebpf+poll"`；否则 `mode="poll"`、`fallback=true` 并给出 `fallback_reason`。eBPF 挂载点为 `raw_tracepoint/inet_sock_set_state`，加载器自动兼容 3 参数（sk, oldstate, newstate）与 4 参数（sk, other, oldstate, newstate）两种 tracepoint 签名。最小内核（4.18 但无 BTF）与 < 4.18 内核（如 CentOS 7 3.10）自动仅用轮询，短连接捕获率会低于 eBPF 模式（见 ADR-10）。
+
+上报与远程控制（T3-01）：
+
+- 首次成功上报随 `AgentReport.capabilities` 发送能力字段；之后每 10 秒上报指标与有变化的连接（TCP 与已连接 UDP，含进程名与 `/proc/<pid>/cmdline` 启动参数），每 5 分钟上报一次本机配置项 payload（`source = agent`，与无代理采集同合同，命令经同一只读白名单）。
+- 上报失败按指数退避重试（1 秒 → 30 秒），未确认批次放回有界队列；`AgentAck.control_action` 为 `stop` 时停止采集退出，为 `uninstall` 时额外清理 `--work-dir` 与 `--service-unit` 后退出。
+- 标准系统服务运行形态（T3-02 安装脚本会写入同等单元，可参考）：
+
+```ini
+[Unit]
+Description=CMA Agent
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/cma-agent --collector cma-node.internal:8443 --tls \
+  --tls-cert /etc/cma-agent/agent.crt --tls-key /etc/cma-agent/agent.key --tls-ca /etc/cma-agent/ca.crt \
+  --work-dir /var/lib/cma-agent --service-unit /etc/systemd/system/cma-agent.service
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```

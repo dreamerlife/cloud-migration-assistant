@@ -175,6 +175,7 @@ type Conn struct {
 	StateName  string `json:"state_name"`
 	UID        uint32 `json:"uid"`
 	Inode      uint64 `json:"inode"`
+	PID        uint32 `json:"pid,omitempty"`
 }
 
 // Key 返回连接唯一键（用于轮询/eBPF 去重）。

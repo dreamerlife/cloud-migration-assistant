@@ -41,10 +41,14 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 		return executor.CollectResult{}, errors.New("linux: command runner required")
 	}
 	now := c.opts.Now().UTC()
+	source := c.opts.Source
+	if source == "" {
+		source = "ssh"
+	}
 	payload := &Payload{
 		SchemaVersion: SchemaVersion,
 		CollectedAt:   now.Format(time.RFC3339),
-		Source:        "ssh",
+		Source:        source,
 	}
 	state := &collectState{ctx: ctx, exec: exec, payload: payload, now: now}
 
@@ -74,7 +78,7 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 	host := executor.HostRecord{
 		IP:          req.Target,
 		Hostname:    payload.System.Hostname,
-		Source:      "ssh",
+		Source:      source,
 		PayloadJSON: data,
 		CollectedAt: now,
 	}
