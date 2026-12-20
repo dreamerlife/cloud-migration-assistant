@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"syscall"
@@ -116,10 +119,12 @@ func runSession(args []string) {
 	// 单一续传协程：握手成功或业务消息入队时唤醒，仅在会话已连接时续传；
 	// 发送失败（连接断开）立即返回，等待下次 OnReady 唤醒，避免并发续传与重复发送。
 	var sessionReady atomic.Bool
+	enroller := newAgentEnroller()
 	var s *session.Session
 	s = session.NewWithOptions(cfg, *mode, session.Options{
 		SeqSource: queue,
 		OnMessage: func(msg *nodev1.ConsoleMessage) {
+			enroller.HandleMessage(msg)
 			if resp := credentialService.Handle(msg); resp != nil {
 				if err := s.SendControl(resp); err != nil {
 					log.Printf("credentials: send response: %v", err)
@@ -151,6 +156,7 @@ func runSession(args []string) {
 			}
 		},
 	})
+	enroller.setSession(s)
 	go func() {
 		for {
 			select {
@@ -173,14 +179,19 @@ func runSession(args []string) {
 	}()
 	var agentGRPCStop func()
 	if *mode == "collect" && strings.TrimSpace(cfg.AgentListen) != "" && strings.ToLower(strings.TrimSpace(cfg.AgentListen)) != "off" {
-		if strings.TrimSpace(cfg.CertFile) != "" && strings.TrimSpace(cfg.KeyFile) != "" && strings.TrimSpace(cfg.CAFile) != "" {
-			agentTLS, err := agent.BuildAgentServerTLSConfig(cfg.CertFile, cfg.KeyFile, cfg.CAFile)
+		certFile := firstNonEmpty(cfg.AgentTLSCert, cfg.CertFile)
+		keyFile := firstNonEmpty(cfg.AgentTLSKey, cfg.KeyFile)
+		caFile := firstNonEmpty(cfg.AgentTLSCA, cfg.CAFile)
+		if strings.TrimSpace(certFile) != "" && strings.TrimSpace(keyFile) != "" && strings.TrimSpace(caFile) != "" {
+			agentTLS, err := agent.BuildAgentServerTLSConfig(certFile, keyFile, caFile)
 			if err != nil {
 				log.Printf("agent server: tls disabled (%v)", err)
 			} else {
 				gs, _, lis, err := agent.StartAgentGRPCServer(cfg.AgentListen, agentTLS, agent.AgentServerOptions{
-					Reporter: queue,
-					Logf:     log.Printf,
+					Reporter:   queue,
+					MetricSink: agent.NewMetricCache(agent.DefaultMetricCacheSize),
+					Enroller:   enroller,
+					Logf:       log.Printf,
 				})
 				if err != nil {
 					log.Printf("agent server: listen %s failed: %v", cfg.AgentListen, err)
@@ -285,6 +296,106 @@ func agentInstallServerAddr(cfg *config.Config) string {
 		return ""
 	}
 	return host + ":8443"
+}
+
+// agentEnroller 把 Agent 的安装令牌换证请求经节点 mTLS 长连接转发控制台并等待响应（T3-03）。
+// 令牌只存在于内存与 mTLS 流，不写节点磁盘与日志。
+type agentEnroller struct {
+	mu      sync.Mutex
+	session *session.Session
+	pending map[string]chan *nodev1.AgentEnrollResponse
+	timeout time.Duration
+}
+
+func newAgentEnroller() *agentEnroller {
+	return &agentEnroller{
+		pending: make(map[string]chan *nodev1.AgentEnrollResponse),
+		timeout: 15 * time.Second,
+	}
+}
+
+func (e *agentEnroller) setSession(s *session.Session) {
+	e.mu.Lock()
+	e.session = s
+	e.mu.Unlock()
+}
+
+// Enroll 实现 agent.Enroller：分配 request_id，发送 AgentEnrollRequest（seq=0）并等待控制台响应。
+func (e *agentEnroller) Enroll(ctx context.Context, req *nodev1.AgentEnrollRequest) (*nodev1.AgentEnrollResponse, error) {
+	if req == nil {
+		return nil, errors.New("agent enroll request is required")
+	}
+	requestID := newEnrollRequestID()
+	ch := make(chan *nodev1.AgentEnrollResponse, 1)
+	e.mu.Lock()
+	s := e.session
+	e.pending[requestID] = ch
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.pending, requestID)
+		e.mu.Unlock()
+	}()
+	if s == nil {
+		return nil, errors.New("console session is not initialized")
+	}
+	forward := &nodev1.AgentEnrollRequest{
+		RequestId: requestID,
+		Token:     req.GetToken(),
+		CsrPem:    req.GetCsrPem(),
+		HostIp:    req.GetHostIp(),
+		Hostname:  req.GetHostname(),
+	}
+	if err := s.SendControl(&nodev1.NodeMessage{
+		Body: &nodev1.NodeMessage_AgentEnrollRequest{AgentEnrollRequest: forward},
+	}); err != nil {
+		return nil, err
+	}
+	select {
+	case resp := <-ch:
+		return resp, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(e.timeout):
+		return nil, errors.New("agent enroll request timed out")
+	}
+}
+
+// HandleMessage 处理控制台返回的 AgentEnrollResponse。
+func (e *agentEnroller) HandleMessage(msg *nodev1.ConsoleMessage) {
+	if msg == nil {
+		return
+	}
+	resp := msg.GetAgentEnrollResponse()
+	if resp == nil {
+		return
+	}
+	e.mu.Lock()
+	ch := e.pending[resp.GetRequestId()]
+	e.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- resp:
+		default:
+		}
+	}
+}
+
+func newEnrollRequestID() string {
+	buf := make([]byte, 12)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("req-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // runRegister 用注册令牌换取 mTLS 证书并写入节点配置（T1-09，架构 7.3）。

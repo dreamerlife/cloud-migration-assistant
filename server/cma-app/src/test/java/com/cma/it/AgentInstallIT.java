@@ -3,6 +3,8 @@ package com.cma.it;
 import com.cma.auth.infra.BcryptPasswordVerifier;
 import com.cma.common.TenantContext;
 import com.cma.common.TokenDigests;
+import com.cma.node.v1.AgentEnrollRequest;
+import com.cma.node.v1.AgentEnrollResponse;
 import com.cma.node.v1.AgentInstallBatch;
 import com.cma.node.v1.AgentInstallReport;
 import com.cma.node.v1.CollectTask;
@@ -34,10 +36,13 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.io.ByteArrayInputStream;
 import java.io.StringWriter;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Security;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Duration;
 import java.time.Instant;
@@ -175,6 +180,7 @@ class AgentInstallIT extends IntegrationTestBase {
         final UUID tenantId;
         final UUID projectId;
         final List<CollectTask> receivedTasks = new CopyOnWriteArrayList<>();
+        final List<AgentEnrollResponse> enrollResponses = new CopyOnWriteArrayList<>();
 
         FakeNode(UUID tenantId, UUID projectId, String nodeId) {
             this.nodeId = UUID.fromString(nodeId);
@@ -192,6 +198,10 @@ class AgentInstallIT extends IntegrationTestBase {
                     () -> { }, message -> {
                         if (message.hasCollectTask()) {
                             receivedTasks.add(message.getCollectTask());
+                            return true;
+                        }
+                        if (message.hasAgentEnrollResponse()) {
+                            enrollResponses.add(message.getAgentEnrollResponse());
                             return true;
                         }
                         CredentialResponse response = credentialResponse(message);
@@ -395,6 +405,86 @@ class AgentInstallIT extends IntegrationTestBase {
         assertFalse(TenantContext.callAs(manager.tenantId().toString(), nodeId,
                 () -> nodeRegistry.accept(node.record(), report)));
         assertEquals(3, node.receivedTasks.size());
+    }
+
+    @Test
+    void agentEnrollExchangesTokenForCertificateAndRejectsInvalidTokens() throws Exception {
+        Account manager = account("agent-enroll");
+        String projectId = createProject(manager, "Agent 换证项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "agent-enroll-engineer");
+        String nodeId = registerNode(projectId, engineer, "collect");
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+
+        String tokensPath = "/api/v1/projects/" + projectId + "/agents/install-tokens";
+        ResponseEntity<JsonNode> created = call(HttpMethod.POST, tokensPath, engineer.token(),
+                Map.of("nodeId", nodeId, "maxUses", 1));
+        assertEquals(HttpStatus.OK, created.getStatusCode(), String.valueOf(created.getBody()));
+        String token = created.getBody().path("data").path("token").asText();
+        String tokenId = created.getBody().path("data").path("id").asText();
+        String csrPem = csr();
+
+        AgentEnrollResponse resp = sendEnroll(node, "req-1", token, csrPem, "10.0.1.4");
+        assertTrue(resp.getOk(), resp.getError());
+        assertEquals("req-1", resp.getRequestId());
+        X509Certificate cert = parseCertificate(resp.getCertificatePem());
+        assertEquals("CN=agent:10.0.1.4", cert.getSubjectX500Principal().getName());
+        assertTrue(cert.getNotAfter().toInstant().isAfter(Instant.now()));
+        assertFalse(resp.getCaCertificatePem().isBlank());
+        assertTrue(resp.getExpiresAt() > Instant.now().getEpochSecond());
+        Integer used = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select used_count from agent_install_token where id = ?", Integer.class, UUID.fromString(tokenId)));
+        assertEquals(1, used);
+
+        // 单次令牌再次使用被拒绝
+        resp = sendEnroll(node, "req-2", token, csrPem, "10.0.1.4");
+        assertFalse(resp.getOk());
+        assertTrue(resp.getError().contains("无效"));
+
+        // 未知令牌被拒绝
+        resp = sendEnroll(node, "req-3", "not-a-valid-token", csrPem, "10.0.1.4");
+        assertFalse(resp.getOk());
+
+        // 非法 host_ip 被拒绝
+        resp = sendEnroll(node, "req-4", token, csrPem, "10.0.1.4;rm -rf");
+        assertFalse(resp.getOk());
+
+        // 过期令牌被拒绝
+        ResponseEntity<JsonNode> second = call(HttpMethod.POST, tokensPath, engineer.token(),
+                Map.of("nodeId", nodeId, "maxUses", 1));
+        String expiredToken = second.getBody().path("data").path("token").asText();
+        String expiredId = second.getBody().path("data").path("id").asText();
+        TenantContext.runAs(manager.tenantId().toString(), null, () -> jdbc.update(
+                "update agent_install_token set expires_at = now() - interval '1 hour' where id = ?",
+                UUID.fromString(expiredId)));
+        resp = sendEnroll(node, "req-5", expiredToken, csrPem, "10.0.1.4");
+        assertFalse(resp.getOk());
+
+        // 其他项目的令牌不能在本项目使用
+        String otherProjectId = createProject(manager, "另一个项目");
+        Account otherEngineer = member(manager, otherProjectId, "ENGINEER", "agent-enroll-other");
+        ResponseEntity<JsonNode> otherToken = call(HttpMethod.POST,
+                "/api/v1/projects/" + otherProjectId + "/agents/install-tokens", otherEngineer.token(),
+                Map.of("maxUses", 1));
+        resp = sendEnroll(node, "req-6", otherToken.getBody().path("data").path("token").asText(), csrPem, "10.0.1.4");
+        assertFalse(resp.getOk());
+    }
+
+    private AgentEnrollResponse sendEnroll(FakeNode node, String requestId, String token, String csrPem,
+                                           String hostIp) {
+        NodeMessage message = NodeMessage.newBuilder().setAgentEnrollRequest(AgentEnrollRequest.newBuilder()
+                .setRequestId(requestId).setToken(token).setCsrPem(csrPem).setHostIp(hostIp)).build();
+        int before = node.enrollResponses.size();
+        assertTrue(TenantContext.callAs(node.tenantId.toString(), node.nodeId.toString(),
+                () -> nodeRegistry.accept(node.record(), message)));
+        assertEquals(before + 1, node.enrollResponses.size());
+        return node.enrollResponses.get(node.enrollResponses.size() - 1);
+    }
+
+    private static X509Certificate parseCertificate(String pem) throws Exception {
+        CertificateFactory factory = CertificateFactory.getInstance("X.509");
+        return (X509Certificate) factory.generateCertificate(
+                new ByteArrayInputStream(pem.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
     }
 
     private int countRows(String table, String where, Object... args) {

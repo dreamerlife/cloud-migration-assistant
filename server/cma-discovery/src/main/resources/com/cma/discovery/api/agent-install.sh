@@ -115,6 +115,7 @@ sha256_of() {
 
 BASE="${CONSOLE%/}/api/v1/public/agents"
 BIN_URL="$BASE/bin/cma-agent-linux-$ARCH"
+CA_URL="$BASE/ca.crt"
 CURL_OPTS=(-fsSL)
 if [ "$INSECURE" -eq 1 ]; then
   CURL_OPTS+=(-k)
@@ -144,6 +145,14 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
   echo "Agent 程序校验失败（SHA-256 不匹配）" >&2
   exit 1
 fi
+if ! curl "${CURL_OPTS[@]}" "$CA_URL" -o "$TMP_DIR/ca.crt"; then
+  echo "下载控制台 CA 证书失败：$CA_URL" >&2
+  exit 1
+fi
+if ! grep -q "BEGIN CERTIFICATE" "$TMP_DIR/ca.crt"; then
+  echo "CA 证书格式无效" >&2
+  exit 1
+fi
 
 as_root() {
   if [ "$(id -u)" -eq 0 ]; then
@@ -166,8 +175,11 @@ TOKEN_FILE="$CONFIG_DIR/token"
 umask 077
 printf '%s\n' "$TOKEN" > "$TMP_DIR/token"
 as_root install -m 0600 "$TMP_DIR/token" "$TOKEN_FILE"
+CA_FILE="$CONFIG_DIR/ca.crt"
+as_root install -m 0644 "$TMP_DIR/ca.crt" "$CA_FILE"
 
 AGENT_BIN="$INSTALL_DIR/cma-agent"
+AGENT_TLS_ARGS="--tls --tls-ca $CA_FILE --tls-cert $CONFIG_DIR/agent.crt --tls-key $CONFIG_DIR/agent.key"
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   UNIT_FILE="$TMP_DIR/cma-agent.service"
   cat > "$UNIT_FILE" <<EOF
@@ -178,7 +190,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=$AGENT_BIN --collector $SERVER --token-file $TOKEN_FILE --work-dir $WORK_DIR --service-unit /etc/systemd/system/cma-agent.service
+ExecStart=$AGENT_BIN --collector $SERVER $AGENT_TLS_ARGS --token-file $TOKEN_FILE --work-dir $WORK_DIR --service-unit /etc/systemd/system/cma-agent.service
 Restart=always
 RestartSec=5
 LimitNOFILE=65536
@@ -192,5 +204,5 @@ EOF
   as_root systemctl restart cma-agent.service
   echo "已安装并启动 systemd 服务 cma-agent.service（日志：journalctl -u cma-agent -f）"
 else
-  echo "未检测到 systemd，请手动启动 Agent：$AGENT_BIN --collector $SERVER --token-file $TOKEN_FILE --work-dir $WORK_DIR"
+  echo "未检测到 systemd，请手动启动 Agent：$AGENT_BIN --collector $SERVER $AGENT_TLS_ARGS --token-file $TOKEN_FILE --work-dir $WORK_DIR"
 fi

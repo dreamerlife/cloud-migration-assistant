@@ -7,7 +7,7 @@
 | 服务 | 方法 | 方向 | 传输 |
 |---|---|---|---|
 | NodeService | Connect（双向流） | 节点 → 控制台 | gRPC over mTLS，TCP 443 |
-| AgentService | Report（客户端流） | Agent → 采集节点 | gRPC over mTLS，TCP 8443 |
+| AgentService | Enroll（一元）/ Report（客户端流） | Agent → 采集节点 | gRPC over TLS / mTLS，TCP 8443 |
 
 ## 2. 会话流程
 
@@ -73,7 +73,7 @@
 
 ### Agent 上报（T3-01）
 
-Agent 主动向采集节点 TCP 8443 建立出向 mTLS gRPC 连接，调用 `AgentService.Report`（客户端流）上报；每次上报建立一个流，流结束后关闭，断线按指数退避重连（1 秒 → 30 秒）。
+Agent 主动向采集节点 TCP 8443 建立出向 gRPC 连接：首次使用安装令牌调用 `AgentService.Enroll` 换取客户端证书（私钥不离开 Agent 主机），随后使用 mTLS 调用 `AgentService.Report`（客户端流）上报；每次上报建立一个流，流结束后关闭，断线按指数退避重连（1 秒 → 30 秒）。
 
 ```
 Agent ── AgentReport(capabilities) ──► 采集节点（首次成功上报携带能力）
@@ -109,6 +109,22 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 - 节点执行安装动作与 `--capabilities` 探测时生成 `AuditEntry`（命令中令牌以 `***` 脱敏）随 `AuditBatch` 上报；`result` 取 `ok` / `error`。
 - `AgentInstallBatch` 按 `(node_id, seq)` 幂等入账；重复序号不重复创建回退任务。
 
+### Agent 换证与接入流程（T3-03）
+
+```
+Agent ── Enroll(AgentEnrollRequest{request_id, token, csr_pem, host_ip, hostname}) ──► 采集节点 :8443（TLS 服务端认证，无需客户端证书）
+采集节点 ── NodeMessage.agent_enroll_request（seq=0）──► 控制台（节点 mTLS 长连接）
+控制台：校验并消耗安装令牌（SHA-256 摘要、7 天有效期、次数、项目/节点归属）→ 内置 CA 签发 CN=agent:<host_ip> 客户端证书
+控制台 ── ConsoleMessage.agent_enroll_response ──► 采集节点 ── AgentEnrollResponse ──► Agent
+Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须为 agent:<host_ip> 且与 host_ip 一致）──► 采集节点
+```
+
+- 采集节点 `AgentService` 监听 `agent_listen`（默认 `:8443`），TLS 配置为 `VerifyClientCertIfGiven`：`Enroll` 允许不带客户端证书，`Report` 在处理器内强制要求已校验的客户端证书（CN 必须以 `agent:` 开头且与上报 `host_ip` 一致）；无证书、伪造 CA 或过期证书均被拒绝（`UNAUTHENTICATED` 或 TLS 握手失败）。
+- 安装令牌只经 Agent 内存 → 节点内存/mTLS 流 → 控制台，不写节点磁盘与日志；节点在等待控制台响应期间按 `request_id` 关联，超时 15 秒返回 `UNAVAILABLE`。
+- `Report` 数据转发：`host_payload_json` 与 `capabilities` 合并为 `HostBatch(source=agent)`（回退 `mode=poll`/`fallback=true` 时写入 `agent_capabilities` 与 `flags=["依赖不完整"]`，控制台落库 `host.agent_mode/agent_fallback` 与标记）；`connections` 转 `ConnectionBatch`；`metrics` 交给节点 `MetricSink`（默认有界内存缓存等待 T3-11 聚合）并经本地队列转发 `MetricBatch`。所有业务消息经节点本地 SQLite 队列分配 `seq > 0`，断连缓存、重连续传。
+- `AgentAck.control_action` 支持节点向指定 `host_ip` 下发 `stop` / `uninstall`（`QueueControl`）。
+- 信任根：Agent 通过控制台 `GET /api/v1/public/agents/ca.crt` 获取 CA 证书（安装脚本写入 `/etc/cma-agent/ca.crt`），用于校验采集节点服务端证书与换证返回的客户端证书链；节点服务端证书沿用节点自身证书（CN=node_id、无 SAN），因此 Agent 按 CA 链校验证书而不做主机名校验。
+
 
 ## 3. 消息
 
@@ -127,6 +143,7 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 | cert_renew_request | `CertRenewRequest` | 9 | 证书续签（T1-08）：提交 CSR，私钥不离开节点；`seq` 必须为 0 |
 | credential_response | `CredentialResponse` | 10 | 凭据保存/删除确认（T2-01）：`seq` 必须为 0，不入上报账本 |
 | agent_install_batch | `AgentInstallBatch` | 11 | Agent 安装结果与能力探测上报（T3-02），业务上报 `seq > 0` |
+| agent_enroll_request | `AgentEnrollRequest` | 12 | Agent 安装令牌换证请求（T3-03）：由采集节点转发控制台，`seq = 0`，不入账本 |
 | seq | `uint64` | 15 | 断连续传序号，仅业务上报携带且必须 > 0；握手、心跳、续签请求与凭据确认均为 0 |
 
 ### ConsoleMessage
@@ -141,6 +158,7 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 | cert_renew_response | `CertRenewResponse` | 6 | 证书续签结果（T1-08） |
 | credential_store_request | `CredentialStoreRequest` | 7 | 凭据保存请求（T2-01），明文只在内存与 mTLS 流中 |
 | credential_delete_request | `CredentialDeleteRequest` | 8 | 凭据删除请求（T2-01） |
+| agent_enroll_response | `AgentEnrollResponse` | 9 | Agent 换证结果（T3-03）：控制台返回签发证书与 CA 证书 |
 
 ### CertRenewRequest / CertRenewResponse
 
@@ -413,6 +431,27 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 | 字段 | 类型 | 编号 | 说明 |
 |---|---|---|---|
 | items | `repeated AgentInstallReport` | 1 | Agent 安装结果（T3-02） |
+
+### AgentEnrollRequest
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| request_id | `string` | 1 | 请求标识，响应原样返回（节点分配） |
+| token | `string` | 2 | 安装令牌（仅内存与 mTLS 流，不写日志） |
+| csr_pem | `string` | 3 | Agent 本地生成的 PKCS#10 CSR（PEM），私钥不离开 Agent |
+| host_ip | `string` | 4 | Agent 主机标识（写入证书 CN：`agent:<host_ip>`） |
+| hostname | `string` | 5 | 主机名（可选） |
+
+### AgentEnrollResponse
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| request_id | `string` | 1 | 对应请求标识 |
+| ok | `bool` | 2 | 是否签发成功 |
+| error | `string` | 3 | 失败原因（不含敏感值） |
+| certificate_pem | `string` | 4 | 签发的 Agent 客户端证书（PEM） |
+| ca_certificate_pem | `string` | 5 | CA 证书（PEM） |
+| expires_at | `int64` | 6 | 证书到期时间（Unix 秒） |
 
 ### AgentInstallReport
 

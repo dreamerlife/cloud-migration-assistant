@@ -11,6 +11,7 @@ import com.cma.discovery.app.HostQueryService;
 import com.cma.platform.audit.AuditQueryService;
 import com.cma.platform.audit.AuditService;
 import com.cma.nodegateway.api.NodeStatusStream;
+import com.cma.nodegateway.domain.NodeCertificateAuthority;
 import com.cma.nodegateway.app.NodeManagementService;
 import com.cma.nodegateway.app.NodeRegistrationService;
 import com.cma.project.app.MemberService;
@@ -153,6 +154,11 @@ class OpenApiExportTest {
         @Bean
         AgentInstallService agentInstallService() {
             return Mockito.mock(AgentInstallService.class);
+        }
+
+        @Bean
+        NodeCertificateAuthority nodeCertificateAuthority() {
+            return Mockito.mock(NodeCertificateAuthority.class);
         }
     }
 

@@ -86,6 +86,7 @@ chmod 600 "$CA_DIR/ca.key"
 | `agent_server_addr` | 由 `console` 推导 | Agent 批量安装时写入目标主机 `--server` 的采集节点地址 `host:8443`；留空时取 `console` 主机 + `:8443`（T3-02） |
 | `agent_install_console` | 由 `console` 推导 | 目标主机可达的控制台地址（Agent 安装脚本与二进制下载）；留空时取 `https://<console>`（T3-02） |
 | `agent_install_insecure` | `false` | 目标主机下载 Agent 时跳过控制台证书校验，**仅限自签证书的私有化部署**（T3-02） |
+| `agent_tls_cert` / `agent_tls_key` / `agent_tls_ca` | 沿用 `cert` / `key` / `ca` | AgentService（8443）服务端证书、私钥与校验 Agent 客户端证书的 CA；`agent_listen` 设为 `off` 可关闭监听（T3-03） |
 
 节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。节点 gRPC keepalive 固定为 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`（ADR-09 第 5 节），用于发现半开连接；控制台侧对应放行配置见下文「节点网关 keepalive」。
 
@@ -244,7 +245,7 @@ grpc:
 限流、失败重试（3 次指数退避）与 API 版本锁定已内置，无需额外配置；实测冒烟测试通过 `CMA_CLOUD_REAL_TEST=1` 启用，另可用 `CMA_CLOUD_REAL_PROVIDER=aliyun|huawei|tencent|ctyun` 只测单家云。
 ## Agent 配置（`cma-agent` 启动参数，T0-07 / T3-01，ADR-10）
 
-Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443（gRPC `AgentService.Report` 客户端流；T3-01 实现 mTLS 上报、10 秒性能采样、UDP/进程参数采集与远程控制，采集节点侧 `AgentService` 服务端与证书签发由 T3-03 接入）。当前实现面向 Linux（procfs / sock_diag / eBPF，x86_64 与 ARM64）；Windows 主机由无代理 WinRM 采集覆盖。
+Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443：首次使用安装令牌调用 `AgentService.Enroll` 换取客户端证书（私钥不离开 Agent 主机），随后以 mTLS 调用 `AgentService.Report`（T3-01 上报、T3-03 采集节点 8443 mTLS 接入与令牌换证）。当前实现面向 Linux（procfs / sock_diag / eBPF，x86_64 与 ARM64）；Windows 主机由无代理 WinRM 采集覆盖。
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
@@ -297,5 +298,6 @@ WantedBy=multi-user.target
 Agent 安装与分发（T3-02）：
 
 - 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认 `127.0.0.1:8443`）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认 `http://127.0.0.1:8080`）用于生成一键安装命令；`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`）为 Agent 二进制目录。compose 与 Helm 已同步。
-- 一键安装脚本 `GET /api/v1/public/agents/install.sh` 参数：`--token <安装令牌>`（必填，7 天有效）、`--server <采集节点 host:8443>`（必填）、`--console <控制台地址>`（必填）、`--work-dir`（默认 `/var/lib/cma-agent`）、`--config-dir`（默认 `/etc/cma-agent`）、`--proxy`、`--insecure`。脚本下载 `cma-agent-linux-<arch>` 并校验 SHA-256，安装到 `/usr/local/bin/cma-agent`，写入 `/etc/cma-agent/token`（0600）与 `cma-agent.service`（`--collector`、`--token-file`、`--work-dir`、`--service-unit`）。
+- 一键安装脚本 `GET /api/v1/public/agents/install.sh` 参数：`--token <安装令牌>`（必填，7 天有效）、`--server <采集节点 host:8443>`（必填）、`--console <控制台地址>`（必填）、`--work-dir`（默认 `/var/lib/cma-agent`）、`--config-dir`（默认 `/etc/cma-agent`）、`--proxy`、`--insecure`。脚本下载 `cma-agent-linux-<arch>` 并校验 SHA-256，安装到 `/usr/local/bin/cma-agent`，写入 `/etc/cma-agent/token`（0600）、`/etc/cma-agent/ca.crt`（控制台 CA，0644）与 `cma-agent.service`（`--collector`、`--tls --tls-ca /etc/cma-agent/ca.crt --tls-cert /etc/cma-agent/agent.crt --tls-key /etc/cma-agent/agent.key`、`--token-file`、`--work-dir`、`--service-unit`）。
+- Agent 启动时若 `--tls` 且证书缺失或 7 天内过期，自动用 `--token-file` 中的安装令牌生成密钥与 CSR（CN=`agent:<host_ip>`），经采集节点 8443 `AgentService.Enroll` 转发控制台校验令牌并签发证书（节点用内置 CA，证书有效期 1 年），校验证书链与密钥配对后写入 `--tls-cert`/`--tls-key`；失败按 5s→30s 退避重试。节点 `agent_listen`（默认 `:8443`）使用 `cert`/`key`/`ca`（或 `agent_tls_*` 覆盖）提供 TLS，`VerifyClientCertIfGiven`：Enroll 允许无客户端证书，Report 强制校验 `agent:<host_ip>` 客户端证书并拒绝无证/伪造/过期证书；Report 的主机配置与能力写入 `HostBatch(source=agent)`（回退时控制台写 `agent_mode/agent_fallback` 并追加「依赖不完整」标记），连接转 `ConnectionBatch`，指标交有界内存 `MetricSink`（默认 5000 点，等待 T3-11 聚合）并经本地队列转发 `MetricBatch`。
 - 批量下发 `POST /projects/{projectId}/agents/deploy` 创建 `method=agent` 任务，节点按 vault 凭据类型经 SSH/WinRM 探测目标系统后执行同一安装脚本与 `cma-agent --capabilities`，结果经 `AgentInstallBatch` 回传：回退轮询的主机写 `host.agent_mode/agent_fallback` 并在 `flags` 追加「依赖不完整」；3.2.2 不支持或 Windows 原生 Agent 未实现的主机自动跳过并创建无代理回退任务（T3-02）。

@@ -78,7 +78,7 @@ func makeTestCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey, []byte) {
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-		if err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
 	cert, err := x509.ParseCertificate(der)
@@ -237,7 +237,7 @@ func TestAgentServer_MTLSRejectsInvalidCertsAndForwardsReports(t *testing.T) {
 
 	// 4) 合法 mTLS 证书应成功接收，写入队列且标记「依赖不完整」，并返回控制指令
 	svc.QueueControl("10.0.1.9", "stop")
-	validCert := makeSignedCert(t, ca, caKey, "10.0.1.9", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), false)
+	validCert := makeSignedCert(t, ca, caKey, "agent:10.0.1.9", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), false)
 	validTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{validCert}, RootCAs: pool, ServerName: "127.0.0.1"}
 	ack, err := sendOnce(validTLS)
 	if err != nil {
@@ -269,5 +269,89 @@ func TestAgentServer_MTLSRejectsInvalidCertsAndForwardsReports(t *testing.T) {
 	}
 	if sink.count != 1 {
 		t.Fatalf("expected metricSink count=1, got %d", sink.count)
+	}
+}
+
+type fakeEnroller struct {
+	mu      sync.Mutex
+	calls   int
+	lastReq *nodev1.AgentEnrollRequest
+	resp    *nodev1.AgentEnrollResponse
+	err     error
+}
+
+func (f *fakeEnroller) Enroll(_ context.Context, req *nodev1.AgentEnrollRequest) (*nodev1.AgentEnrollResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.lastReq = req
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.resp != nil {
+		return f.resp, nil
+	}
+	return &nodev1.AgentEnrollResponse{RequestId: req.GetRequestId(), Ok: true}, nil
+}
+
+func TestAgentServer_EnrollAllowsNoClientCertAndReportRequiresCert(t *testing.T) {
+	ca, caKey, caPEM := makeTestCA(t)
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(caPEM)
+	serverCert := makeSignedCert(t, ca, caKey, "127.0.0.1", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), true)
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{serverCert},
+		ClientCAs:    pool,
+		ClientAuth:   tls.VerifyClientCertIfGiven,
+	}
+	enroller := &fakeEnroller{}
+	rep := &memReporter{}
+	gs, _, lis, err := StartAgentGRPCServer("127.0.0.1:0", tlsCfg,
+		AgentServerOptions{Reporter: rep, Enroller: enroller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gs.Stop()
+	go func() { _ = gs.Serve(lis) }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	clientTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, ServerName: "127.0.0.1"}
+	conn, err := grpc.DialContext(ctx, lis.Addr().String(),
+		grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)), grpc.WithBlock())
+	if err != nil {
+		t.Fatalf("dial without client cert: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	cli := nodev1.NewAgentServiceClient(conn)
+
+	// 无客户端证书可以调用 Enroll（令牌换证）
+	enrollResp, err := cli.Enroll(ctx, &nodev1.AgentEnrollRequest{
+		RequestId: "req-1", Token: "valid-token", CsrPem: string(makeCSR(t, "10.0.0.10")), HostIp: "10.0.0.10",
+	})
+	if err != nil {
+		t.Fatalf("Enroll without client cert: %v", err)
+	}
+	if !enrollResp.GetOk() || enrollResp.GetRequestId() != "req-1" || enroller.calls != 1 ||
+		enroller.lastReq.GetToken() != "valid-token" || enroller.lastReq.GetHostIp() != "10.0.0.10" {
+		t.Fatalf("unexpected enroll result: %+v calls=%d", enrollResp, enroller.calls)
+	}
+	// 无效请求字段直接拒绝且不转发
+	badResp, err := cli.Enroll(ctx, &nodev1.AgentEnrollRequest{RequestId: "req-2", Token: "", CsrPem: "x", HostIp: "10.0.0.10"})
+	if err != nil || badResp.GetOk() || enroller.calls != 1 {
+		t.Fatalf("invalid enroll should be rejected locally: %+v err=%v calls=%d", badResp, err, enroller.calls)
+	}
+
+	// 无客户端证书调用 Report 必须被拒绝
+	stream, err := cli.Report(ctx)
+	if err == nil {
+		err = stream.Send(&nodev1.AgentReport{HostIp: "10.0.0.10"})
+	}
+	if err == nil {
+		_, err = stream.CloseAndRecv()
+	}
+	if err == nil {
+		t.Fatal("expected Report without client certificate to be rejected")
 	}
 }

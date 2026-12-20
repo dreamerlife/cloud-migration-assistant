@@ -882,6 +882,24 @@
         }
       }
     },
+    "/api/v1/public/agents/ca.crt" : {
+      "get" : {
+        "tags" : [ "agent-enrollment-controller" ],
+        "operationId" : "caCertificate",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/plain" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/public/agents/bin/{artifact}" : {
       "get" : {
         "tags" : [ "agent-distribution-controller" ],

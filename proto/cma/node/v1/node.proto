@@ -13,6 +13,8 @@ service NodeService {
 
 // Agent 向采集节点上报（mTLS，TCP 8443）
 service AgentService {
+  // 安装令牌换取 Agent 客户端证书（T3-03）：TLS 服务端认证 + 令牌鉴权，私钥不离开 Agent
+  rpc Enroll(AgentEnrollRequest) returns (AgentEnrollResponse);
   rpc Report(stream AgentReport) returns (AgentAck);
 }
 
@@ -35,6 +37,7 @@ message NodeMessage {
     CertRenewRequest cert_renew_request = 9;
     CredentialResponse credential_response = 10;
     AgentInstallBatch agent_install_batch = 11;
+    AgentEnrollRequest agent_enroll_request = 12;
   }
   uint64 seq = 15;            // 断连续传序号，控制台按序号幂等写入
 }
@@ -49,6 +52,7 @@ message ConsoleMessage {
     CertRenewResponse cert_renew_response = 6;
     CredentialStoreRequest credential_store_request = 7;
     CredentialDeleteRequest credential_delete_request = 8;
+    AgentEnrollResponse agent_enroll_response = 9;
   }
 }
 
@@ -167,3 +171,20 @@ message AgentInstallReport {
   string agent_version = 11;
 }
 message AgentInstallBatch { repeated AgentInstallReport items = 1; }
+
+// Agent 安装令牌换证（T3-03）：Agent 本地生成密钥与 CSR，经采集节点转发控制台校验令牌并签发证书。
+message AgentEnrollRequest {
+  string request_id = 1;
+  string token = 2;           // 安装令牌（仅内存与 mTLS 流，不落日志）
+  string csr_pem = 3;
+  string host_ip = 4;
+  string hostname = 5;
+}
+message AgentEnrollResponse {
+  string request_id = 1;
+  bool ok = 2;
+  string error = 3;           // 失败原因（不含敏感值）
+  string certificate_pem = 4;
+  string ca_certificate_pem = 5;
+  int64 expires_at = 6;
+}

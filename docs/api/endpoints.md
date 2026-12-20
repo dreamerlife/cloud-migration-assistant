@@ -54,6 +54,7 @@
 | GET | `/public/agents/install.sh` | Agent 一键安装脚本（T3-02） | 免认证 | 已实现（T3-02） |
 | GET | `/public/agents/bin/{artifact}` | Agent 二进制（`cma-agent-linux-amd64`、`cma-agent-linux-arm64`） | 免认证 | 已实现（T3-02） |
 | GET | `/public/agents/bin/{artifact}.sha256` | Agent 二进制 SHA-256 校验和（`<hex>  cma-agent`） | 免认证 | 已实现（T3-02） |
+| GET | `/public/agents/ca.crt` | 控制台 CA 证书（PEM，Agent 校验节点证书链，T3-03） | 免认证 | 已实现（T3-03） |
 | GET | `/stream/nodes?projectId={projectId}` | 节点状态推送（SSE） | WORKBENCH | 已实现（T1-12） |
 
 节点按项目注册（用户决定：`node` 表增加 `project_id`），因此接口挂在项目路径下按项目角色校验。
@@ -167,11 +168,12 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | GET | `/public/agents/install.sh` | Agent 一键安装脚本 | 免认证 | 已实现（T3-02） |
 | GET | `/public/agents/bin/{artifact}` | Agent 二进制（`cma-agent-linux-amd64`、`cma-agent-linux-arm64`） | 免认证 | 已实现（T3-02） |
 | GET | `/public/agents/bin/{artifact}.sha256` | Agent 二进制 SHA-256 校验和（`<hex>  cma-agent`） | 免认证 | 已实现（T3-02） |
+| GET | `/public/agents/ca.crt` | 控制台 CA 证书（PEM，仅公钥证书，T3-03） | 免认证 | 已实现（T3-03） |
 
 - 生成安装令牌请求体 `{ "nodeId"?, "maxUses"?, "serverAddr"?, "consoleUrl"? }`（`maxUses` 1~1000，默认 100），返回 `{ id, token, expiresAt, maxUses, serverAddr, installCommand }`；令牌明文只返回一次，仓储只保存 SHA-256 摘要，有效期 7 天；`installCommand` 形如 `curl -fsSL <console>/api/v1/public/agents/install.sh | sudo bash -s -- --token <令牌> --server <采集节点地址> --console <console>`。
 - 批量下发请求体 `{ "nodeId", "method": "ssh"|"winrm", "targets", "credentialAlias", "jumpHosts"?, "concurrency"?, "fallbackToAgentless"? }`，返回 `{ deployTaskId, agentlessTaskId, tokenId, tokenExpiresAt, supportedTargets, unsupportedSkipped, unsupportedSkippedCount, agentlessFallbackCount, ebpfFallbackCount }`：已采集过的目标按 `host` 表 OS 信息预筛选 PRD 3.2.2 不支持系统（CentOS 6 及更早、RHEL 6 及更早、Windows Server 2008 R2 及更早、32 位），跳过安装并为这些目标创建无代理采集任务（`method = 请求 method`）；支持的目标创建 `method = agent` 任务并随 `CollectTask.install_token` 下发安装令牌。节点侧探测到的不支持系统经 `AgentInstallBatch` 上报后自动创建无代理回退任务。
 - 归档项目写操作返回 `40302`；仅交付工程师（`TASK`）可调用；跨项目不可用（`40301`/`40401`）。
-- 安装包分发为免认证接口：`GET /public/agents/install.sh` 返回一键安装脚本（`text/x-shellscript`）；`GET /public/agents/bin/cma-agent-linux-{amd64,arm64}` 返回二进制，`.sha256` 后缀返回 `<hex>  cma-agent` 校验和。控制台镜像未随附对应二进制时返回 `50305`，未知文件名返回 `40401`。
+- 安装包分发为免认证接口：`GET /public/agents/install.sh` 返回一键安装脚本（`text/x-shellscript`）；`GET /public/agents/bin/cma-agent-linux-{amd64,arm64}` 返回二进制，`.sha256` 后缀返回 `<hex>  cma-agent` 校验和；`GET /public/agents/ca.crt` 返回 CA 证书（PEM，安装脚本写入 `/etc/cma-agent/ca.crt` 供 Agent 校验节点证书链，T3-03）。控制台镜像未随附对应二进制时返回 `50305`，未知文件名返回 `40401`。
 
 ## 应用与依赖
 

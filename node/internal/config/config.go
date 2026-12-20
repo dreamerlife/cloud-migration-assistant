@@ -27,6 +27,11 @@ type Config struct {
 	AgentInstallConsole string
 	// AgentInstallInsecure 目标主机下载 Agent 时跳过控制台证书校验（仅自签证书私有化部署，T3-02）
 	AgentInstallInsecure bool
+	// AgentTLSCert / AgentTLSKey / AgentTLSCA：AgentService（8443）服务端证书与校验 Agent 客户端证书的 CA；
+	// 留空时沿用节点自身的 cert / key / ca（T3-03）。
+	AgentTLSCert string
+	AgentTLSKey  string
+	AgentTLSCA   string
 }
 
 func Load(path string) (*Config, error) {
@@ -70,6 +75,12 @@ func Load(path string) (*Config, error) {
 			c.AgentInstallConsole = v
 		case "agent_install_insecure":
 			c.AgentInstallInsecure = v == "true" || v == "1" || strings.EqualFold(v, "yes")
+		case "agent_tls_cert":
+			c.AgentTLSCert = v
+		case "agent_tls_key":
+			c.AgentTLSKey = v
+		case "agent_tls_ca":
+			c.AgentTLSCA = v
 		}
 	}
 	return c, sc.Err()

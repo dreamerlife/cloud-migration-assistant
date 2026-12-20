@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/tls"
@@ -22,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
 
@@ -54,11 +56,18 @@ type TokenValidator interface {
 	ValidateAndConsume(token string, now time.Time) error
 }
 
+// Enroller 将 Agent 换证请求经节点 mTLS 长连接转发控制台（控制台校验安装令牌并用 CA 签发证书）。
+type Enroller interface {
+	Enroll(ctx context.Context, req *nodev1.AgentEnrollRequest) (*nodev1.AgentEnrollResponse, error)
+}
+
+const agentCertCNPrefix = "agent:"
+
 // CertIssueRequest Agent 用安装令牌提交 CSR 申请签发客户端证书（私钥不离开 Agent 主机）。
 type CertIssueRequest struct {
-	HostIP  string
-	Token   string
-	CSRPEM  []byte
+	HostIP string
+	Token  string
+	CSRPEM []byte
 }
 
 // CertIssueResponse 签发结果。
@@ -124,6 +133,9 @@ func (a *AgentCA) IssueCertificate(req CertIssueRequest) (CertIssueResponse, err
 	if cn == "" {
 		return CertIssueResponse{}, fmt.Errorf("%w: missing host_ip or CN", ErrInvalidCSR)
 	}
+	if !strings.HasPrefix(cn, agentCertCNPrefix) {
+		cn = agentCertCNPrefix + cn
+	}
 
 	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
 	serial, err := rand.Int(rand.Reader, serialLimit)
@@ -152,7 +164,9 @@ func (a *AgentCA) IssueCertificate(req CertIssueRequest) (CertIssueResponse, err
 	}, nil
 }
 
-// BuildAgentServerTLSConfig 构造 AgentService 服务端 mTLS 配置（强制校验客户端证书，TLS 1.2+）。
+// BuildAgentServerTLSConfig 构造 AgentService 服务端 mTLS 配置（TLS 1.2+）：
+// 客户端提供证书时校验证书链与有效期（伪造/过期证书握手即被拒绝）；
+// Enroll 允许不带客户端证书（安装令牌换取证书），Report 在处理器内强制要求已校验的客户端证书。
 func BuildAgentServerTLSConfig(certFile, keyFile, caFile string) (*tls.Config, error) {
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -170,7 +184,7 @@ func BuildAgentServerTLSConfig(certFile, keyFile, caFile string) (*tls.Config, e
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{cert},
 		ClientCAs:    pool,
-		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientAuth:   tls.VerifyClientCertIfGiven,
 	}, nil
 }
 
@@ -178,15 +192,17 @@ func BuildAgentServerTLSConfig(certFile, keyFile, caFile string) (*tls.Config, e
 type AgentServerOptions struct {
 	Reporter   EnqueueReporter
 	MetricSink MetricSink
+	Enroller   Enroller
 	Now        func() time.Time
 	Logf       func(format string, args ...any)
 }
 
-// AgentServer 实现 proto AgentService.Report 服务端（T3-03）。
+// AgentServer 实现 proto AgentService 服务端（T3-03）：Enroll 令牌换证 + Report mTLS 上报。
 type AgentServer struct {
 	nodev1.UnimplementedAgentServiceServer
 	reporter   EnqueueReporter
 	metricSink MetricSink
+	enroller   Enroller
 	now        func() time.Time
 	logf       func(format string, args ...any)
 
@@ -207,10 +223,86 @@ func NewAgentServer(opts AgentServerOptions) *AgentServer {
 	return &AgentServer{
 		reporter:   opts.Reporter,
 		metricSink: opts.MetricSink,
+		enroller:   opts.Enroller,
 		now:        n,
 		logf:       l,
 		controls:   make(map[string]string),
 	}
+}
+
+// Enroll 校验请求字段后经节点 mTLS 长连接转发控制台校验安装令牌并签发客户端证书。
+func (s *AgentServer) Enroll(ctx context.Context, req *nodev1.AgentEnrollRequest) (*nodev1.AgentEnrollResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	resp := &nodev1.AgentEnrollResponse{RequestId: req.GetRequestId()}
+	token := strings.TrimSpace(req.GetToken())
+	csr := strings.TrimSpace(req.GetCsrPem())
+	hostIP := strings.TrimSpace(req.GetHostIp())
+	if token == "" || csr == "" || len(csr) > 16*1024 || !validAgentHost(hostIP) {
+		resp.Ok = false
+		resp.Error = "安装令牌或 CSR 无效"
+		return resp, nil
+	}
+	if s.enroller == nil {
+		return nil, status.Error(codes.Unavailable, "agent enrollment is unavailable")
+	}
+	enrollCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	result, err := s.enroller.Enroll(enrollCtx, &nodev1.AgentEnrollRequest{
+		RequestId: req.GetRequestId(),
+		Token:     token,
+		CsrPem:    csr,
+		HostIp:    hostIP,
+		Hostname:  req.GetHostname(),
+	})
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "enroll via console: %v", err)
+	}
+	if result == nil {
+		return nil, status.Error(codes.Unavailable, "empty enrollment response")
+	}
+	if result.GetRequestId() == "" {
+		result.RequestId = req.GetRequestId()
+	}
+	return result, nil
+}
+
+func validAgentHost(host string) bool {
+	if host == "" || len(host) > 128 {
+		return false
+	}
+	for _, r := range host {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == ':', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// verifiedAgentHost 从 mTLS 上下文取出已校验客户端证书的 host（CN = agent:<host_ip>）。
+func verifiedAgentHost(ctx context.Context) (string, error) {
+	p, ok := peer.FromContext(ctx)
+	if !ok {
+		return "", status.Error(codes.Unauthenticated, "client certificate required")
+	}
+	info, ok := p.AuthInfo.(credentials.TLSInfo)
+	if !ok || len(info.State.VerifiedChains) == 0 || len(info.State.VerifiedChains[0]) == 0 {
+		return "", status.Error(codes.Unauthenticated, "client certificate required")
+	}
+	leaf := info.State.VerifiedChains[0][0]
+	cn := leaf.Subject.CommonName
+	if !strings.HasPrefix(cn, agentCertCNPrefix) {
+		return "", status.Error(codes.PermissionDenied, "certificate is not an agent certificate")
+	}
+	host := strings.TrimPrefix(cn, agentCertCNPrefix)
+	if !validAgentHost(host) {
+		return "", status.Error(codes.PermissionDenied, "invalid agent certificate subject")
+	}
+	return host, nil
 }
 
 // QueueControl 为指定 host_ip 入队远程控制指令（stop | uninstall），下次上报 Ack 返回。
@@ -236,7 +328,12 @@ func (s *AgentServer) takeControl(hostIP string) string {
 }
 
 // Report 接收 Agent 客户端流，解析能力、主机配置、连接与指标并经本地队列可靠转发控制台。
+// 强制要求已校验的 mTLS 客户端证书（CN = agent:<host_ip>），无证书/伪造/过期证书均被拒绝。
 func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
+	certHost, err := verifiedAgentHost(stream.Context())
+	if err != nil {
+		return err
+	}
 	var lastHostIP string
 	var lastCaps *nodev1.AgentCapabilities
 	var received int
@@ -261,9 +358,13 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 		}
 		received++
 		hostIP := strings.TrimSpace(report.GetHostIp())
-		if hostIP != "" {
-			lastHostIP = hostIP
+		if hostIP == "" {
+			hostIP = certHost
 		}
+		if !strings.EqualFold(hostIP, certHost) {
+			return status.Errorf(codes.PermissionDenied, "host_ip %q does not match certificate host %q", hostIP, certHost)
+		}
+		lastHostIP = hostIP
 		if report.GetCapabilities() != nil {
 			lastCaps = report.GetCapabilities()
 		}
@@ -340,18 +441,18 @@ func enrichHostPayload(raw []byte, caps *nodev1.AgentCapabilities) ([]byte, erro
 	if caps != nil {
 		fallback := caps.GetFallback() || caps.GetMode() == ModePoll
 		doc["agent_capabilities"] = map[string]any{
-			"os":                 caps.GetOs(),
-			"arch":               caps.GetArch(),
-			"kernel_release":     caps.GetKernelRelease(),
-			"kernel_version":     caps.GetKernelVersion(),
-			"mode":               caps.GetMode(),
-			"fallback":           fallback,
-			"fallback_reason":    caps.GetFallbackReason(),
-			"ebpf_active":        caps.GetEbpfActive(),
+			"os":                  caps.GetOs(),
+			"arch":                caps.GetArch(),
+			"kernel_release":      caps.GetKernelRelease(),
+			"kernel_version":      caps.GetKernelVersion(),
+			"mode":                caps.GetMode(),
+			"fallback":            fallback,
+			"fallback_reason":     caps.GetFallbackReason(),
+			"ebpf_active":         caps.GetEbpfActive(),
 			"sock_diag_available": caps.GetSockDiagAvailable(),
-			"proc_net_available": caps.GetProcNetAvailable(),
-			"cpu_limit_percent":  caps.GetCpuLimitPercent(),
-			"memory_limit_mb":    caps.GetMemoryLimitMb(),
+			"proc_net_available":  caps.GetProcNetAvailable(),
+			"cpu_limit_percent":   caps.GetCpuLimitPercent(),
+			"memory_limit_mb":     caps.GetMemoryLimitMb(),
 		}
 		if fallback {
 			flags := appendUniqueFlag(doc["flags"], FlagIncompleteDependency)

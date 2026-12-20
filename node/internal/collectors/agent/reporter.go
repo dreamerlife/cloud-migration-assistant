@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+
 	"sync/atomic"
 	"time"
 
@@ -60,11 +61,15 @@ func BuildAgentTLSConfig(certFile, keyFile, caFile, serverName string) (*tls.Con
 	if !pool.AppendCertsFromPEM(caPEM) {
 		return nil, fmt.Errorf("append ca cert failed")
 	}
+	// 采集节点 AgentService 使用节点证书（CN=node_id、无 SAN、EKU 为 clientAuth），
+	// 因此按 CA 链校验证书而不做主机名校验（T3-03）。
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{cert},
-		RootCAs:      pool,
-		ServerName:   serverName,
+		MinVersion:            tls.VersionTLS12,
+		Certificates:          []tls.Certificate{cert},
+		RootCAs:               pool,
+		ServerName:            serverName,
+		InsecureSkipVerify:    true,
+		VerifyPeerCertificate: ChainOnlyVerify(pool, time.Now),
 	}, nil
 }
 

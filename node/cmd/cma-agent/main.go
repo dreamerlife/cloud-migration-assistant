@@ -217,6 +217,25 @@ func main() {
 	}
 	caps := c.Capabilities()
 
+	if *tlsEnabled {
+		if *tlsCert == "" || *tlsKey == "" || *tlsCA == "" {
+			log.Fatal("--tls requires --tls-cert, --tls-key and --tls-ca")
+		}
+		enrollCfg := agent.EnrollConfig{
+			Addr:     *collectorAddr,
+			CAFile:   *tlsCA,
+			CertFile: *tlsCert,
+			KeyFile:  *tlsKey,
+			HostIP:   reportHost,
+			Hostname: reportHost,
+			Token:    installToken,
+			Now:      time.Now,
+		}
+		if err := waitForAgentCertificate(ctx, enrollCfg); err != nil && ctx.Err() == nil {
+			log.Fatalf("agent: enroll certificate: %v", err)
+		}
+	}
+
 	procRoot := filepath.Dir(cfg.ProcNetDir)
 	sampler := &agent.MetricSampler{}
 	connFilter := agent.NewConnectionFilter()
@@ -382,4 +401,31 @@ func main() {
 	}
 	log.Printf("agent collector stopped mode=%s events=%d stats.new=%d captured_records=%d reports_sent=%d",
 		sum.Capabilities.Mode, eventsWritten, sum.Stats.NewConnections, sum.RecordsRetained, sum.ReportsSent)
+}
+
+// waitForAgentCertificate 用安装令牌向采集节点换取客户端证书（T3-03），失败按指数退避重试直到成功或上下文取消。
+func waitForAgentCertificate(ctx context.Context, cfg agent.EnrollConfig) error {
+	backoff := 5 * time.Second
+	for {
+		err := agent.EnsureCertificate(ctx, cfg)
+		if err == nil {
+			log.Printf("agent: client certificate ready (%s)", cfg.CertFile)
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		log.Printf("agent: enroll certificate failed: %v (retry in %s)", err, backoff)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+		}
+	}
 }
