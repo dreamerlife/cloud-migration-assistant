@@ -48,6 +48,9 @@
 | DELETE | `/projects/{projectId}/nodes/{nodeId}` | 注销节点并断开长连接 | TASK | 已实现（T1-08） |
 | GET | `/projects/{projectId}/nodes/registration-info` | 节点接入信息（控制台对外的 gRPC 地址） | WORKBENCH | 已实现（T1-12） |
 | POST | `/nodes/register` | 节点注册：令牌 + CSR 换 mTLS 证书 | 免认证（令牌鉴权） | 已实现（T1-08） |
+| GET | `/public/nodes/install.sh` | 节点一键安装与注册脚本 | 免认证 | 已实现 |
+| GET | `/public/nodes/bin/{artifact}` | 节点二进制（`cma-node-linux-amd64`、`cma-node-linux-arm64`） | 免认证 | 已实现 |
+| GET | `/public/nodes/bin/{artifact}.sha256` | 节点二进制 SHA-256 校验和（`<hex>  cma-node`） | 免认证 | 已实现 |
 | GET | `/stream/nodes?projectId={projectId}` | 节点状态推送（SSE） | WORKBENCH | 已实现（T1-12） |
 
 节点按项目注册（用户决定：`node` 表增加 `project_id`），因此接口挂在项目路径下按项目角色校验。
@@ -63,6 +66,8 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 节点接入信息返回 `{ grpcAddress }`：`grpcAddress` 取自 `cma.node-gateway.public-grpc-address`（节点可达的 `host:port`），未配置时为 `null`，前端提示工程师手工填写。
 
 节点状态推送是 `text/event-stream` 长连接：订阅时立即下发一次快照（节点列表 JSON，与 `GET /projects/{projectId}/nodes` 同构），之后每 2 秒比对一次、有变化才下发，保证节点上线后 5 秒内列表刷新；无变化时每 15 秒发一个注释帧（`: ping`）保活。单条连接最长 5 分钟，到期由客户端自动重连；单个项目的并发订阅上限默认 20，超出返回 `40901`。
+
+节点安装包分发为免认证接口：`GET /public/nodes/install.sh` 返回一键安装脚本（`text/x-shellscript`）；`GET /public/nodes/bin/cma-node-linux-{amd64,arm64}` 返回二进制，`.sha256` 后缀返回 `<hex>  cma-node` 校验和。控制台镜像未随附对应二进制时返回 `50304`，未知文件名返回 `40401`。
 
 - 项目标识走查询参数（`EventSource` 无法自定义请求头），鉴权仍用 `Authorization: Bearer`。
 - **客户端的 `Accept` 须同时包含 `application/json`**：映射不声明 `produces`（响应类型由 `SseEmitter` 设为 `text/event-stream`），业务错误（`40301`、`40401` 等）按 JSON 返回；只声明 `text/event-stream` 时错误响应会因内容协商失败而变成 406。

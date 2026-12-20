@@ -9,14 +9,21 @@
         <section id="node-register">
           <h4>采集节点接入</h4>
           <ol>
-            <li>在「采集任务 → 采集节点」点击「生成注册命令」，填写节点名称与节点接入地址，复制生成的命令到客户服务器执行。</li>
+            <li>
+              在「采集任务 → 采集节点」点击「生成注册命令」，填写节点名称与节点接入地址，复制生成的命令到客户服务器执行。命令会从控制台下载与当前控制台同版本的
+              <code>cma-node</code>（Linux amd64 / arm64），校验 SHA-256 后安装到 <code>/usr/local/bin</code> 并完成注册；需要
+              <code>curl</code> 与 <code>sudo</code>（或 root）。
+            </li>
             <li>注册令牌只显示一次，24 小时内单次有效。</li>
             <li>
               节点接入地址为节点可访问的控制台 gRPC 地址；控制台未配置时需手工填写，配置项为
               <code>cma.node-gateway.public-grpc-address</code>（环境变量 <code>CMA_NODE_PUBLIC_GRPC_ADDR</code>）。
             </li>
             <li>
-              注册成功后启动节点：<code>cma-node --mode collect --config /etc/cma/node.yaml</code>（迁移节点为
+              控制台使用自签证书时勾选「跳过校验」，命令会跳过控制台证书校验（仅限私有化自签证书场景）。
+            </li>
+            <li>
+              注册成功后按输出提示启动节点：<code>cma-node --mode collect --config /etc/cma/node.yaml</code>（迁移节点为
               <code>--mode migrate</code>）。
             </li>
             <li>节点上线后列表通过实时推送在 5 秒内自动刷新；90 秒内未收到心跳判定为离线。</li>

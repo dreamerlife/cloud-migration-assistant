@@ -136,10 +136,33 @@ describe('采集节点面板', () => {
 
     expect(nodeApi.createToken).toHaveBeenCalledWith('p1', 'collect')
     const command = wrapper.find<HTMLTextAreaElement>('.el-dialog textarea').element.value
-    expect(command).toContain('--token plain-token')
-    expect(command).toContain('--grpc-addr console.example.com:9090')
-    expect(command).toContain('--name web-01')
-    expect(command).toContain('--console ')
+    expect(command).toContain('/api/v1/public/nodes/install.sh')
+    expect(command).toContain('curl -fsSL ')
+    expect(command).toContain("--token 'plain-token'")
+    expect(command).toContain("--grpc-addr 'console.example.com:9090'")
+    expect(command).toContain("--name 'web-01'")
+    expect(command).toContain("--console '")
+    expect(command).not.toContain('--insecure')
+  })
+
+  it('控制台使用自签证书时在命令中加入跳过校验参数', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await openRegister(wrapper)
+
+    const name = dialogInput(wrapper, 'web-01')
+    name.element.value = 'web-01'
+    await name.trigger('input')
+    await wrapper.find('.el-dialog input[type="checkbox"]').setValue(true)
+    await flushPromises()
+
+    const create = wrapper.findAll('.el-dialog button').find((item) => item.text().includes('生成'))
+    await create?.trigger('click')
+    await flushPromises()
+
+    const command = wrapper.find<HTMLTextAreaElement>('.el-dialog textarea').element.value
+    expect(command).toContain('curl -fsSL -k ')
+    expect(command).toContain('--insecure')
   })
 
   it('缺少节点名称或接入地址时不调用接口', async () => {

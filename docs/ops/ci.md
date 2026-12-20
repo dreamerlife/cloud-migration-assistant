@@ -14,13 +14,14 @@
 | test | test-go | `go vet`、`go test -race` | `cd node && go test ./...` |
 | test | test-web | `npm run build`、`npm run test`（Vitest，覆盖率阈值 60%） | `cd web && npm run build && npm run test` |
 | test | build-db-sync | db-sync 打包并上传 jar | `make db-sync` |
+| test | build-node-dist | 交叉编译节点安装包（linux amd64/arm64）并上传产物 `node-dist`，随控制台镜像分发 | `make node-dist` |
 | scan | scan | Trivy 文件系统扫描，HIGH / CRITICAL（已有修复版本）阻断；输出 CycloneDX SBOM（产物 `sbom`） | — |
 | build | images | 4 个镜像：console、web、node-collect（amd64 + arm64），node-migrate（amd64） | — |
 | — | ci-ok | 汇总以上全部任务，任一失败即失败 | — |
 
 test-java 的 `mvn verify` 同时运行单元测试与集成测试（`*IT`，Testcontainers 使用执行机的 Docker），报告上传为产物 `test-reports`。
 
-协议代码：lint-go、test-go 与 node-* 镜像任务先安装 protoc 与 Go 插件（版本见工作流 `env`）再执行 `make proto`；Java 协议代码由 Maven 构建时生成。
+协议代码：lint-go、test-go、build-node-dist 与 node-* 镜像任务先安装 protoc 与 Go 插件（版本见工作流 `env`）再执行 `make proto`；Java 协议代码由 Maven 构建时生成。
 
 MinIO 镜像：工作流 `minio-image.yml` 在 `deploy/images/minio/` 变化或手动触发时构建并推送 `ghcr.io/<owner>/minio:<VERSION>`（ADR-15），推送后包需为公开。
 

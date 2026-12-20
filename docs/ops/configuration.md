@@ -125,6 +125,24 @@ Windows WinRM 采集器（T2-05）：使用节点 vault 中的 `winrm_password` 
 
 ### 节点注册命令（T1-09）
 
+控制台「采集节点」页生成的一键命令先下载安装脚本，再由脚本从控制台下载同版本的 `cma-node`、校验 SHA-256、安装到 `/usr/local/bin/cma-node` 并执行注册：
+
+```bash
+f=$(mktemp) && curl -fsSL 'https://<控制台>/api/v1/public/nodes/install.sh' -o "$f" && bash "$f" \
+  --token '<注册令牌>' \
+  --console 'https://<控制台>' \
+  --grpc-addr '<host:port>' \
+  --name 'web-01' \
+  --config /etc/cma/node.yaml \
+  --data-dir /var/lib/cma
+rm -f "$f"
+```
+
+- 分发包只放在控制台镜像的 `node-dist` 目录（`cma.node-gateway.node-dist-dir`，默认相对工作目录 `node-dist`，镜像内为 `/app/node-dist`），SaaS 与私有化都从控制台获取，不依赖外网。
+- 控制器节点需为 Linux amd64 / arm64，且具备 `curl`、`sha256sum`（或 `shasum`）与 `sudo`（或 root）。
+- 控制台使用自签证书时勾选「跳过校验」：命令中的 `curl` 增加 `-k`，安装脚本向 `cma-node register` 传入 `--insecure`，并跳过安装包下载的证书校验。
+- 安装脚本等价于直接执行 `cma-node register`，其余参数见下表。
+
 ```bash
 cma-node register \
   --token <注册令牌> \
@@ -151,7 +169,7 @@ cma-node register \
 
 - 令牌经明文 HTTP 提交时会输出告警；生产环境应通过 HTTPS 访问控制台。
 - 令牌无效、已使用或已过期统一返回 `40001`，控制台不区分具体原因。
-- 注册成功后请立即备份 `--data-dir`，并启动节点：`cma-node --mode collect --config /etc/cma/node.yaml`。
+- 注册成功后请立即备份 `--data-dir`，并按注册输出启动节点：`cma-node --mode collect --config /etc/cma/node.yaml`（迁移节点为 `--mode migrate`）。
 
 ### 证书续签（T1-09）
 

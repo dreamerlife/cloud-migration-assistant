@@ -244,6 +244,7 @@ func runRegister(args []string) int {
 	fmt.Printf("  节点模式：%s\n", result.Mode)
 	fmt.Printf("  证书到期：%s\n", result.ExpiresAt.Local().Format(time.RFC3339))
 	fmt.Printf("  配置文件：%s\n", result.Config)
-	fmt.Printf("请立即备份 %s 所在的数据目录，并启动节点：\n  cma-node --config %s\n", *dataDir, result.Config)
+	fmt.Printf("请立即备份 %s 所在的数据目录，并启动节点：\n  cma-node --mode %s --config %s\n",
+		*dataDir, result.Mode, result.Config)
 	return 0
 }

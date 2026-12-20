@@ -1,4 +1,4 @@
-.PHONY: help lint dev-check test-scripts infra infra-down proto openapi web server node db-sync build verify testlab-up testlab-down testlab-rebuild testlab-verify
+.PHONY: help lint dev-check test-scripts infra infra-down proto openapi web server node node-dist db-sync build verify testlab-up testlab-down testlab-rebuild testlab-verify
 
 help:
 	@echo "make dev-check      检查本机 JDK 21、Maven、Go、Node.js、Docker、protoc 版本"
@@ -17,6 +17,7 @@ help:
 	@echo "make web            安装依赖并打包前端"
 	@echo "make server         打包控制台服务"
 	@echo "make node           编译节点与 Agent"
+	@echo "make node-dist      交叉编译随控制台分发的节点安装包（linux amd64/arm64）"
 	@echo "make db-sync        打包 db-sync"
 
 dev-check:
@@ -66,6 +67,11 @@ server:
 
 node: proto
 	cd node && CGO_ENABLED=0 go build -o bin/cma-node ./cmd/cma-node && CGO_ENABLED=0 go build -o bin/cma-agent ./cmd/cma-agent
+
+node-dist: proto
+	@mkdir -p server/node-dist
+	cd node && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../server/node-dist/cma-node-linux-amd64 ./cmd/cma-node
+	cd node && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../server/node-dist/cma-node-linux-arm64 ./cmd/cma-node
 
 db-sync:
 	cd db-sync && mvn -B package
