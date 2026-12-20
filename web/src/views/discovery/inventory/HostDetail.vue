@@ -153,6 +153,57 @@
           </el-table>
           <el-empty v-else description="暂无数据" />
         </el-tab-pane>
+
+        <el-tab-pane :label="`磁盘与分区 (${detail.disks.length + detail.partitions.length})`" name="storage">
+          <template v-if="detail.disks.length || detail.partitions.length">
+            <div class="section-title">磁盘 ({{ detail.disks.length }})</div>
+            <el-table v-if="detail.disks.length" :data="detail.disks" border>
+              <el-table-column label="名称" min-width="140">
+                <template #default="{ row }">{{ row.name || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="类型" width="100">
+                <template #default="{ row }">{{ row.type || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="型号" min-width="180">
+                <template #default="{ row }">{{ row.model || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="容量" width="120">
+                <template #default="{ row }">{{ formatBytes(row.sizeBytes) }}</template>
+              </el-table-column>
+              <el-table-column label="介质" width="100">
+                <template #default="{ row }">{{ rotationalLabel(row.rotational) }}</template>
+              </el-table-column>
+              <el-table-column label="挂载点" min-width="160">
+                <template #default="{ row }">{{ row.mountpoint || '—' }}</template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-else description="暂无数据" :image-size="64" />
+
+            <div class="section-title">分区 ({{ detail.partitions.length }})</div>
+            <el-table v-if="detail.partitions.length" :data="detail.partitions" border>
+              <el-table-column label="设备" min-width="180">
+                <template #default="{ row }">{{ row.device || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="挂载点" min-width="140">
+                <template #default="{ row }">{{ row.mountpoint || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="文件系统" width="110">
+                <template #default="{ row }">{{ row.fstype || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="容量" width="120">
+                <template #default="{ row }">{{ formatBytes(row.sizeBytes) }}</template>
+              </el-table-column>
+              <el-table-column label="已用" width="120">
+                <template #default="{ row }">{{ formatBytes(row.usedBytes) }}</template>
+              </el-table-column>
+              <el-table-column label="可用" width="120">
+                <template #default="{ row }">{{ formatBytes(row.availableBytes) }}</template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-else description="暂无数据" :image-size="64" />
+          </template>
+          <el-empty v-else description="暂无数据" />
+        </el-tab-pane>
       </el-tabs>
     </el-card>
   </div>
@@ -287,6 +338,24 @@
     const ports = row.evidence?.ports
     if (Array.isArray(ports) && ports.length) return ports.join(', ')
     return '—'
+  }
+
+  function formatBytes(bytes: number | null | undefined): string {
+    if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '—'
+    const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+    let value = bytes
+    let unit = 0
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024
+      unit += 1
+    }
+    const text = unit === 0 ? String(value) : String(Number(value.toFixed(1)))
+    return `${text} ${units[unit]}`
+  }
+
+  function rotationalLabel(rotational: boolean | null): string {
+    if (rotational == null) return '—'
+    return rotational ? '机械' : 'SSD'
   }
 
   function formatTime(value: string | null): string {

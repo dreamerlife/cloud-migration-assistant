@@ -58,6 +58,27 @@ function makeDetail(overrides: Partial<HostDetail> = {}): HostDetail {
       { protocol: 'tcp', address: '0.0.0.0', port: 3306, process: 'mysqld', pid: 300 },
       { protocol: 'udp', address: '127.0.0.53', port: 53, process: 'systemd-resolved', pid: 200 }
     ],
+    disks: [
+      {
+        name: 'sda',
+        type: 'disk',
+        model: 'Virtual Disk',
+        sizeBytes: 42949672960,
+        rotational: true,
+        mountpoint: null
+      },
+      { name: 'nvme0n1', type: 'disk', model: null, sizeBytes: 1073741824, rotational: false, mountpoint: '/' }
+    ],
+    partitions: [
+      {
+        device: '/dev/sda2',
+        mountpoint: '/',
+        fstype: 'xfs',
+        sizeBytes: 41875931136,
+        usedBytes: 10485760000,
+        availableBytes: 31390171136
+      }
+    ],
     ...overrides
   }
 }
@@ -113,6 +134,7 @@ describe('资源详情页', () => {
     expect(text).toContain('中间件与数据库 (1)')
     expect(text).toContain('进程列表 (2)')
     expect(text).toContain('监听端口 (2)')
+    expect(text).toContain('磁盘与分区 (3)')
   })
 
   it('中间件页签展示类型、版本与端口', async () => {
@@ -141,6 +163,28 @@ describe('资源详情页', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('/usr/sbin/mysqld')
     expect(wrapper.text()).not.toContain('/usr/sbin/sshd -D')
+  })
+
+  it('磁盘与分区页签展示磁盘、分区容量与介质', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    await openTab(wrapper, '磁盘与分区')
+
+    const text = wrapper.text()
+    expect(text).toContain('磁盘 (2)')
+    expect(text).toContain('分区 (1)')
+    expect(text).toContain('sda')
+    expect(text).toContain('Virtual Disk')
+    expect(text).toContain('40 GB')
+    expect(text).toContain('机械')
+    expect(text).toContain('nvme0n1')
+    expect(text).toContain('1 GB')
+    expect(text).toContain('SSD')
+    expect(text).toContain('/dev/sda2')
+    expect(text).toContain('xfs')
+    expect(text).toContain('39 GB')
+    expect(text).toContain('9.8 GB')
+    expect(text).toContain('29.2 GB')
   })
 
   it('监听端口支持按协议与关键字筛选', async () => {
@@ -195,6 +239,8 @@ describe('资源详情页', () => {
         middleware: [],
         processes: [],
         ports: [],
+        disks: [],
+        partitions: [],
         host: {
           ...makeDetail().host,
           hostname: null,
@@ -215,6 +261,7 @@ describe('资源详情页', () => {
     expect(text).toContain('中间件与数据库 (0)')
     expect(text).toContain('进程列表 (0)')
     expect(text).toContain('监听端口 (0)')
+    expect(text).toContain('磁盘与分区 (0)')
     expect(text).toContain('暂无数据')
   })
 

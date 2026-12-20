@@ -990,6 +990,17 @@ export interface components {
             middleware?: components["schemas"]["MiddlewareResponse"][];
             processes?: components["schemas"]["ProcessResponse"][];
             ports?: components["schemas"]["PortResponse"][];
+            disks?: components["schemas"]["DiskResponse"][];
+            partitions?: components["schemas"]["PartitionResponse"][];
+        };
+        DiskResponse: {
+            name?: string;
+            type?: string;
+            model?: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+            rotational?: boolean;
+            mountpoint?: string;
         };
         MiddlewareResponse: {
             type?: string;
@@ -998,6 +1009,17 @@ export interface components {
             evidence?: {
                 [key: string]: unknown;
             };
+        };
+        PartitionResponse: {
+            device?: string;
+            mountpoint?: string;
+            fstype?: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+            /** Format: int64 */
+            usedBytes?: number;
+            /** Format: int64 */
+            availableBytes?: number;
         };
         PortResponse: {
             protocol?: string;

@@ -151,7 +151,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | POST | `/projects/{projectId}/inventory-imports/{importId}/apply` | 确认合并 | TASK | 计划 |
 
 - 列表查询参数：通用分页 `page` / `size`（按 `updatedAt` 倒序，`size` ≤ 100）、`keyword`（主机名 / IP / 操作系统模糊匹配，忽略 `%`、`_` 通配）、`source`（`agent` / `ssh` / `winrm` / `cloud_api` / `import`，非法返回 `40001`）、`appId`、`tag`（主机 `flags` 标签）。列表项为 `{ id, projectId, ip, hostname, osName, osVersion, vcpu, memGb, appId, appName, sources, flags, roles, fieldSources, updatedAt }`。
-- 主机详情为 `{ host: 列表项, middleware: [{ type, version, instanceKey, evidence }], processes: [{ pid, user, comm, args }], ports: [{ protocol, address, port, process, pid }] }`；`middleware` 来自 T2-09 识别结果（`host_middleware`），`processes` 与 `ports` 取来源优先级最高的有效快照（`host_snapshot`，规则同 T2-09 识别）。
+- 主机详情为 `{ host: 列表项, middleware: [{ type, version, instanceKey, evidence }], processes: [{ pid, user, comm, args }], ports: [{ protocol, address, port, process, pid }], disks: [{ name, type, model, sizeBytes, rotational, mountpoint }], partitions: [{ device, mountpoint, fstype, sizeBytes, usedBytes, availableBytes }] }`；`middleware` 来自 T2-09 识别结果（`host_middleware`），`processes`、`ports`、`disks`、`partitions` 取来源优先级最高的有效快照（`host_snapshot`，规则同 T2-09 识别）；`disks`/`partitions` 解析快照 `resources.disks`、`resources.partitions`（Linux `lsblk`/`df`，Windows `Win32_DiskDrive`/`Win32_LogicalDisk`）。
 - 筛选项返回 `{ applications: [{ id, name }], sources: [...], tags: [...] }`，用于列表筛选下拉。
 - 权限 `VIEW`；客户角色仅可查看已定版结果，未定版返回 `40303`（`CustomerScope.requireFrozen`）；归档项目只读仍可访问；非项目成员 `40301`，主机不存在或跨项目 `40401`，未登录 `40101`。
 - 性能：V11 为 `host` 增加分页与筛选索引；`HostQueryIT` 集成测试写入 2000 台主机后连续 3 次请求第 1 页（`size=20`）最大耗时 ≤ 2 秒，并校验关键字/来源/应用/标签筛选结果。

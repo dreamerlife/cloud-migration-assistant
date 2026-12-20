@@ -41,11 +41,31 @@ export interface HostPort {
   pid: number
 }
 
+export interface HostDisk {
+  name: string
+  type: string | null
+  model: string | null
+  sizeBytes: number
+  rotational: boolean | null
+  mountpoint: string | null
+}
+
+export interface HostPartition {
+  device: string | null
+  mountpoint: string | null
+  fstype: string | null
+  sizeBytes: number
+  usedBytes: number
+  availableBytes: number
+}
+
 export interface HostDetail {
   host: HostSummary
   middleware: HostMiddleware[]
   processes: HostProcess[]
   ports: HostPort[]
+  disks: HostDisk[]
+  partitions: HostPartition[]
 }
 
 export interface HostApplicationOption {

@@ -48,14 +48,35 @@ public final class HostDtos {
         }
     }
 
+    public record DiskResponse(String name, String type, String model, long sizeBytes, Boolean rotational,
+                               String mountpoint) {
+
+        public static DiskResponse of(HostDetail.DiskEntry disk) {
+            return new DiskResponse(disk.name(), disk.type(), disk.model(), disk.sizeBytes(), disk.rotational(),
+                    disk.mountpoint());
+        }
+    }
+
+    public record PartitionResponse(String device, String mountpoint, String fstype, long sizeBytes, long usedBytes,
+                                    long availableBytes) {
+
+        public static PartitionResponse of(HostDetail.PartitionEntry partition) {
+            return new PartitionResponse(partition.device(), partition.mountpoint(), partition.fstype(),
+                    partition.sizeBytes(), partition.usedBytes(), partition.availableBytes());
+        }
+    }
+
     public record DetailResponse(SummaryResponse host, List<MiddlewareResponse> middleware,
-                                 List<ProcessResponse> processes, List<PortResponse> ports) {
+                                 List<ProcessResponse> processes, List<PortResponse> ports,
+                                 List<DiskResponse> disks, List<PartitionResponse> partitions) {
 
         public static DetailResponse of(HostDetail detail) {
             return new DetailResponse(SummaryResponse.of(detail.host()),
                     detail.middleware().stream().map(MiddlewareResponse::of).toList(),
                     detail.processes().stream().map(ProcessResponse::of).toList(),
-                    detail.ports().stream().map(PortResponse::of).toList());
+                    detail.ports().stream().map(PortResponse::of).toList(),
+                    detail.disks().stream().map(DiskResponse::of).toList(),
+                    detail.partitions().stream().map(PartitionResponse::of).toList());
         }
     }
 

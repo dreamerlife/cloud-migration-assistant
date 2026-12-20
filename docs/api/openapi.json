@@ -2483,6 +2483,42 @@
             "items" : {
               "$ref" : "#/components/schemas/PortResponse"
             }
+          },
+          "disks" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiskResponse"
+            }
+          },
+          "partitions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/PartitionResponse"
+            }
+          }
+        }
+      },
+      "DiskResponse" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "model" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "rotational" : {
+            "type" : "boolean"
+          },
+          "mountpoint" : {
+            "type" : "string"
           }
         }
       },
@@ -2501,6 +2537,32 @@
           "evidence" : {
             "type" : "object",
             "additionalProperties" : { }
+          }
+        }
+      },
+      "PartitionResponse" : {
+        "type" : "object",
+        "properties" : {
+          "device" : {
+            "type" : "string"
+          },
+          "mountpoint" : {
+            "type" : "string"
+          },
+          "fstype" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "usedBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "availableBytes" : {
+            "type" : "integer",
+            "format" : "int64"
           }
         }
       },

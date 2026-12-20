@@ -52,7 +52,9 @@ function makeDetail(): HostDetail {
       }
     ],
     processes: [{ pid: 300, user: 'mysql', comm: 'mysqld', args: '/usr/sbin/mysqld' }],
-    ports: [{ protocol: 'tcp', address: '0.0.0.0', port: 3306, process: 'mysqld', pid: 300 }]
+    ports: [{ protocol: 'tcp', address: '0.0.0.0', port: 3306, process: 'mysqld', pid: 300 }],
+    disks: [],
+    partitions: []
   }
 }
 

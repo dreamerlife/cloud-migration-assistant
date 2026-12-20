@@ -41,6 +41,47 @@ class HostInventoryTest {
     }
 
     @Test
+    void parsesDisksAndPartitionsWithDeduplicationAndTolerantFields() {
+        String payload = "{\"resources\":{"
+                + "\"disks\":[{\"name\":\"sda\",\"type\":\"disk\",\"model\":\"Virtual Disk\","
+                + "\"size_bytes\":42949672960,\"rotational\":true,\"mountpoint\":null},"
+                + "{\"name\":\"SDA\",\"type\":\"DISK\",\"model\":\"virtual disk\","
+                + "\"size_bytes\":42949672960,\"rotational\":true,\"mountpoint\":\"\"},"
+                + "{\"type\":\"part\",\"size_bytes\":-1},"
+                + "{\"name\":\"sdb\",\"size_bytes\":\"bad\",\"rotational\":\"yes\"}],"
+                + "\"partitions\":[{\"device\":\"/dev/sda1\",\"mountpoint\":\"/boot\",\"fstype\":\"xfs\","
+                + "\"size_bytes\":1073741824,\"used_bytes\":104857600,\"available_bytes\":968884224},"
+                + "{\"device\":\"/dev/sda1\",\"mountpoint\":\"/boot\",\"fstype\":\"XFS\","
+                + "\"size_bytes\":1073741824,\"used_bytes\":104857600,\"available_bytes\":968884224},"
+                + "{\"size_bytes\":10}]}}";
+
+        HostInventory inventory = HostInventory.parse(payload, mapper);
+
+        assertEquals(2, inventory.disks().size());
+        HostInventory.DiskInfo sda = inventory.disks().get(0);
+        assertEquals("sda", sda.name());
+        assertEquals("disk", sda.type());
+        assertEquals("Virtual Disk", sda.model());
+        assertEquals(42949672960L, sda.sizeBytes());
+        assertEquals(Boolean.TRUE, sda.rotational());
+        assertEquals(null, sda.mountpoint());
+        HostInventory.DiskInfo sdb = inventory.disks().get(1);
+        assertEquals(0L, sdb.sizeBytes());
+        assertEquals(null, sdb.rotational());
+        assertEquals(1, inventory.partitions().size());
+        HostInventory.PartitionInfo boot = inventory.partitions().get(0);
+        assertEquals("/dev/sda1", boot.device());
+        assertEquals("/boot", boot.mountpoint());
+        assertEquals("xfs", boot.fstype());
+        assertEquals(1073741824L, boot.sizeBytes());
+        assertEquals(104857600L, boot.usedBytes());
+        assertEquals(968884224L, boot.availableBytes());
+        assertTrue(inventory.hasData());
+        assertTrue(HostInventory.parse("{\"resources\":{\"disks\":[{\"name\":\"sda\"}]}}", mapper).hasData(),
+                "仅有磁盘信息也视为有效运行时清单");
+    }
+
+    @Test
     void toleratesBlankInvalidOrMinimalPayload() {
         assertFalse(HostInventory.parse(null, mapper).hasData());
         assertFalse(HostInventory.parse(" ", mapper).hasData());

@@ -83,7 +83,10 @@ class HostControllerTest {
                 List.of(new HostDetail.MiddlewareEntry("mysql", "8.0.36", "pid:300",
                         Map.of("processName", "mysqld"))),
                 List.of(new HostDetail.ProcessEntry(300, "mysql", "mysqld", "/usr/sbin/mysqld")),
-                List.of(new HostDetail.PortEntry("tcp", "0.0.0.0", 3306, "mysqld", 300)));
+                List.of(new HostDetail.PortEntry("tcp", "0.0.0.0", 3306, "mysqld", 300)),
+                List.of(new HostDetail.DiskEntry("sda", "disk", "Virtual Disk", 42949672960L, true, null)),
+                List.of(new HostDetail.PartitionEntry("/dev/sda2", "/", "xfs", 41875931136L, 10485760000L,
+                        31390171136L)));
         when(service.detail(TENANT, PROJECT, HOST)).thenReturn(detail);
 
         HostDtos.DetailResponse response = controller.detail(principal, PROJECT, HOST).data();
@@ -93,6 +96,17 @@ class HostControllerTest {
         assertEquals("mysql", response.middleware().get(0).type());
         assertEquals("mysqld", response.processes().get(0).comm());
         assertEquals(3306, response.ports().get(0).port());
+        assertEquals(1, response.disks().size());
+        assertEquals("sda", response.disks().get(0).name());
+        assertEquals(42949672960L, response.disks().get(0).sizeBytes());
+        assertEquals(Boolean.TRUE, response.disks().get(0).rotational());
+        assertEquals(1, response.partitions().size());
+        assertEquals("/dev/sda2", response.partitions().get(0).device());
+        assertEquals("/", response.partitions().get(0).mountpoint());
+        assertEquals("xfs", response.partitions().get(0).fstype());
+        assertEquals(41875931136L, response.partitions().get(0).sizeBytes());
+        assertEquals(10485760000L, response.partitions().get(0).usedBytes());
+        assertEquals(31390171136L, response.partitions().get(0).availableBytes());
     }
 
     @Test

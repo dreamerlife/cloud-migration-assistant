@@ -232,7 +232,11 @@ class HostQueryIT extends IntegrationTestBase {
                 + "\"software\":{\"processes\":[{\"pid\":300,\"user\":\"mysql\",\"comm\":\"mysqld\","
                 + "\"args\":\"/usr/sbin/mysqld\"}]},"
                 + "\"network\":{\"listening_ports\":[{\"protocol\":\"tcp\",\"address\":\"0.0.0.0\",\"port\":3306,"
-                + "\"process\":\"mysqld\",\"pid\":300}]}}";
+                + "\"process\":\"mysqld\",\"pid\":300}]},"
+                + "\"resources\":{\"disks\":[{\"name\":\"sda\",\"type\":\"disk\",\"model\":\"Virtual Disk\","
+                + "\"size_bytes\":42949672960,\"rotational\":true,\"mountpoint\":null}],"
+                + "\"partitions\":[{\"device\":\"/dev/sda2\",\"mountpoint\":\"/\",\"fstype\":\"xfs\","
+                + "\"size_bytes\":41875931136,\"used_bytes\":10485760000,\"available_bytes\":31390171136}]}}";
         TenantContext.runAs(manager.tenantId().toString(), null, () -> {
             jdbc.update("insert into host_snapshot (id, tenant_id, host_id, source, collected_at, payload)"
                             + " values (?, ?, ?, 'import', now(), '{\"system\":{\"hostname\":\"db-01\"}}'::jsonb)",
@@ -277,6 +281,22 @@ class HostQueryIT extends IntegrationTestBase {
         assertEquals("0.0.0.0", port.path("address").asText());
         assertEquals(3306, port.path("port").asInt());
         assertEquals("mysqld", port.path("process").asText());
+
+        JsonNode disk = data.path("disks").get(0);
+        assertEquals("sda", disk.path("name").asText());
+        assertEquals("disk", disk.path("type").asText());
+        assertEquals("Virtual Disk", disk.path("model").asText());
+        assertEquals(42949672960L, disk.path("sizeBytes").asLong());
+        assertTrue(disk.path("rotational").asBoolean());
+        assertTrue(disk.path("mountpoint").isNull());
+
+        JsonNode partition = data.path("partitions").get(0);
+        assertEquals("/dev/sda2", partition.path("device").asText());
+        assertEquals("/", partition.path("mountpoint").asText());
+        assertEquals("xfs", partition.path("fstype").asText());
+        assertEquals(41875931136L, partition.path("sizeBytes").asLong());
+        assertEquals(10485760000L, partition.path("usedBytes").asLong());
+        assertEquals(31390171136L, partition.path("availableBytes").asLong());
     }
 
     @Test
