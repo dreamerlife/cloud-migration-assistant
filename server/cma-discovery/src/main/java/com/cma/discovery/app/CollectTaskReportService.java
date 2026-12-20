@@ -3,6 +3,7 @@ package com.cma.discovery.app;
 import com.cma.common.BizException;
 import com.cma.common.CollectTaskStatus;
 import com.cma.common.ErrorCode;
+import com.cma.discovery.domain.AgentHostSupportRepository;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskFailure;
 import com.cma.discovery.domain.CollectTaskRepository;
@@ -13,9 +14,11 @@ import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.IpAddresses;
 import com.cma.discovery.domain.TaskEventReport;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -43,6 +46,7 @@ public class CollectTaskReportService {
     private final ActiveProjectGuard projectGuard;
     private final CredentialService credentials;
     private final ObjectMapper mapper;
+    private AgentHostSupportRepository agentHostSupport;
     private final Clock clock;
 
     public CollectTaskReportService(CollectTaskRepository tasks, HostReportRepository hosts,
@@ -102,6 +106,11 @@ public class CollectTaskReportService {
         }
     }
 
+    @Autowired(required = false)
+    public void setAgentHostSupport(AgentHostSupportRepository agentHostSupport) {
+        this.agentHostSupport = agentHostSupport;
+    }
+
     /** 应用节点上报的主机采集结果（HostBatch）：校验来源枚举与 payload 后合并落库 */
     public void applyHostBatch(UUID tenantId, UUID projectId, UUID nodeId, String taskId, List<HostReport> reports) {
         projectGuard.requireWritable(projectId);
@@ -134,6 +143,9 @@ public class CollectTaskReportService {
                     report.collectedAt() == null ? now : report.collectedAt());
             if (hostId != null) {
                 detection.recompute(tenantId, projectId, hostId);
+                if (source == HostSource.AGENT) {
+                    applyAgentCapabilities(tenantId, projectId, hostId, payload);
+                }
             }
         }
     }
@@ -172,6 +184,25 @@ public class CollectTaskReportService {
         } catch (RuntimeException e) {
             // 任务终态已落库；凭据自动删除失败不阻断状态回报，记录告警供后续重试
             log.warn("failed to auto-delete credential {} after task {}: {}", alias, task.id(), e.getMessage());
+        }
+    }
+
+    private void applyAgentCapabilities(UUID tenantId, UUID projectId, UUID hostId, String payload) {
+        if (agentHostSupport == null) {
+            return;
+        }
+        try {
+            JsonNode root = mapper.readTree(payload);
+            JsonNode caps = root.path("agent_capabilities");
+            if (caps.isMissingNode() || !caps.isObject()) {
+                return;
+            }
+            String mode = caps.path("mode").asText("ebpf+poll");
+            boolean fallback = caps.path("fallback").asBoolean(false) || "poll".equalsIgnoreCase(mode);
+            String reason = caps.hasNonNull("fallback_reason") ? caps.path("fallback_reason").asText() : null;
+            agentHostSupport.recordCapabilities(tenantId, projectId, hostId, mode, fallback, reason);
+        } catch (JsonProcessingException e) {
+            log.debug("failed to parse agent_capabilities for host {}: {}", hostId, e.getMessage());
         }
     }
 

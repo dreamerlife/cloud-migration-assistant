@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"cma/node/internal/buffer"
+	"cma/node/internal/collectors/agent"
 	"cma/node/internal/collectors/agentinstall"
 	"cma/node/internal/collectors/linux"
 	"cma/node/internal/collectors/windows"
@@ -170,12 +171,42 @@ func runSession(args []string) {
 			}
 		}
 	}()
+	var agentGRPCStop func()
+	if *mode == "collect" && strings.TrimSpace(cfg.AgentListen) != "" && strings.ToLower(strings.TrimSpace(cfg.AgentListen)) != "off" {
+		if strings.TrimSpace(cfg.CertFile) != "" && strings.TrimSpace(cfg.KeyFile) != "" && strings.TrimSpace(cfg.CAFile) != "" {
+			agentTLS, err := agent.BuildAgentServerTLSConfig(cfg.CertFile, cfg.KeyFile, cfg.CAFile)
+			if err != nil {
+				log.Printf("agent server: tls disabled (%v)", err)
+			} else {
+				gs, _, lis, err := agent.StartAgentGRPCServer(cfg.AgentListen, agentTLS, agent.AgentServerOptions{
+					Reporter: queue,
+					Logf:     log.Printf,
+				})
+				if err != nil {
+					log.Printf("agent server: listen %s failed: %v", cfg.AgentListen, err)
+				} else {
+					log.Printf("agent server: listening on %s (mTLS)", lis.Addr())
+					go func() {
+						if err := gs.Serve(lis); err != nil {
+							log.Printf("agent server: stopped: %v", err)
+						}
+					}()
+					agentGRPCStop = gs.GracefulStop
+				}
+			}
+		} else {
+			log.Printf("agent server: skipped (cert/key/ca not configured for mTLS on %s)", cfg.AgentListen)
+		}
+	}
 	go s.Run()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
 	cancel()
+	if agentGRPCStop != nil {
+		agentGRPCStop()
+	}
 	taskManager.Close()
 	s.Close()
 	s.Wait()

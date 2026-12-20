@@ -1,0 +1,273 @@
+package agent
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	nodev1 "cma/node/internal/pb/nodev1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+)
+
+type memReporter struct {
+	mu   sync.Mutex
+	seq  uint64
+	msgs []*nodev1.NodeMessage
+}
+
+func (m *memReporter) Enqueue(body *nodev1.NodeMessage) (uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.seq++
+	m.msgs = append(m.msgs, body)
+	return m.seq, nil
+}
+
+type memMetricSink struct {
+	mu    sync.Mutex
+	count int
+}
+
+func (m *memMetricSink) Consume(_ string, pts []*nodev1.MetricPoint) {
+	m.mu.Lock()
+	m.count += len(pts)
+	m.mu.Unlock()
+}
+
+type mapTokenValidator struct {
+	mu     sync.Mutex
+	tokens map[string]int
+}
+
+func (v *mapTokenValidator) ValidateAndConsume(token string, _ time.Time) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	left, ok := v.tokens[token]
+	if !ok || left <= 0 {
+		return ErrInvalidToken
+	}
+	v.tokens[token] = left - 1
+	return nil
+}
+
+func makeTestCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey, []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "cma-test-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, key, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func makeSignedCert(t *testing.T, ca *x509.Certificate, caKey *ecdsa.PrivateKey, cn string, notBefore, notAfter time.Time, isServer bool) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: cn},
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+	}
+	if isServer {
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+		tmpl.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
+	} else {
+		tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+func makeCSR(t *testing.T, cn string) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.CertificateRequest{Subject: pkix.Name{CommonName: cn}}
+	der, err := x509.CreateCertificateRequest(rand.Reader, tmpl, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})
+}
+
+func TestAgentCA_TokenExchangeBoundaries(t *testing.T) {
+	ca, caKey, caPEM := makeTestCA(t)
+	validator := &mapTokenValidator{tokens: map[string]int{"valid-tok": 1}}
+	agentCA := NewAgentCA(ca, caKey, caPEM, validator)
+	csr := makeCSR(t, "10.0.0.10")
+
+	// 正常签发
+	resp, err := agentCA.IssueCertificate(CertIssueRequest{HostIP: "10.0.0.10", Token: "valid-tok", CSRPEM: csr})
+	if err != nil {
+		t.Fatalf("expected valid cert issuance, got %v", err)
+	}
+	if len(resp.CertificatePEM) == 0 || len(resp.CACertificatePEM) == 0 {
+		t.Fatalf("missing pem output")
+	}
+	// 单次令牌再次使用应被拒绝
+	if _, err := agentCA.IssueCertificate(CertIssueRequest{HostIP: "10.0.0.10", Token: "valid-tok", CSRPEM: csr}); err == nil {
+		t.Fatalf("expected exhausted token error")
+	}
+	// 未知令牌应被拒绝
+	if _, err := agentCA.IssueCertificate(CertIssueRequest{HostIP: "10.0.0.10", Token: "bad-tok", CSRPEM: csr}); err == nil {
+		t.Fatalf("expected invalid token error")
+	}
+	// 无效 CSR 应被拒绝
+	validator2 := &mapTokenValidator{tokens: map[string]int{"tok2": 1}}
+	agentCA2 := NewAgentCA(ca, caKey, caPEM, validator2)
+	if _, err := agentCA2.IssueCertificate(CertIssueRequest{HostIP: "10.0.0.10", Token: "tok2", CSRPEM: []byte("not-a-csr")}); err == nil {
+		t.Fatalf("expected invalid csr error")
+	}
+}
+
+func TestAgentServer_MTLSRejectsInvalidCertsAndForwardsReports(t *testing.T) {
+	ca, caKey, caPEM := makeTestCA(t)
+	otherCA, otherCAKey, _ := makeTestCA(t)
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(caPEM)
+
+	serverCert := makeSignedCert(t, ca, caKey, "127.0.0.1", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), true)
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{serverCert},
+		ClientCAs:    pool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+	}
+
+	rep := &memReporter{}
+	sink := &memMetricSink{}
+	gs, svc, lis, err := StartAgentGRPCServer("127.0.0.1:0", tlsCfg, AgentServerOptions{Reporter: rep, MetricSink: sink})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gs.Stop()
+	go func() { _ = gs.Serve(lis) }()
+
+	sendOnce := func(clientTLS *tls.Config) (*nodev1.AgentAck, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		conn, err := grpc.DialContext(ctx, lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)), grpc.WithBlock())
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = conn.Close() }()
+		cli := nodev1.NewAgentServiceClient(conn)
+		stream, err := cli.Report(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req := &nodev1.AgentReport{
+			HostIp: "10.0.1.9",
+			Capabilities: &nodev1.AgentCapabilities{
+				Os:             "linux",
+				Arch:           "amd64",
+				KernelRelease:  "3.10.0",
+				Mode:           ModePoll,
+				Fallback:       true,
+				FallbackReason: "kernel < 4.18",
+			},
+			HostPayloadJson: []byte(`{"system":{"hostname":"node-a"}}`),
+			Connections:     []*nodev1.Connection{{SrcIp: "10.0.1.9", DstIp: "10.0.1.2", DstPort: 3306, Protocol: "tcp", Count: 1}},
+			Metrics:         []*nodev1.MetricPoint{{HostIp: "10.0.1.9", Metric: "cpu", Ts: time.Now().Unix(), Avg: 12.5, Max: 12.5}},
+			CollectedAt:     time.Now().Unix(),
+		}
+		if err := stream.Send(req); err != nil {
+			return nil, err
+		}
+		return stream.CloseAndRecv()
+	}
+
+	// 1) 无客户端证书应被拒绝
+	noCertTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, ServerName: "127.0.0.1"}
+	if _, err := sendOnce(noCertTLS); err == nil {
+		t.Fatalf("expected missing client cert to be rejected")
+	}
+
+	// 2) 伪造/不受信任 CA 签发证书应被拒绝
+	forgedCert := makeSignedCert(t, otherCA, otherCAKey, "10.0.1.9", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), false)
+	forgedTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{forgedCert}, RootCAs: pool, ServerName: "127.0.0.1"}
+	if _, err := sendOnce(forgedTLS); err == nil {
+		t.Fatalf("expected forged client cert to be rejected")
+	}
+
+	// 3) 过期证书应被拒绝
+	expiredCert := makeSignedCert(t, ca, caKey, "10.0.1.9", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour), false)
+	expiredTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{expiredCert}, RootCAs: pool, ServerName: "127.0.0.1"}
+	if _, err := sendOnce(expiredTLS); err == nil {
+		t.Fatalf("expected expired client cert to be rejected")
+	}
+
+	// 4) 合法 mTLS 证书应成功接收，写入队列且标记「依赖不完整」，并返回控制指令
+	svc.QueueControl("10.0.1.9", "stop")
+	validCert := makeSignedCert(t, ca, caKey, "10.0.1.9", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), false)
+	validTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{validCert}, RootCAs: pool, ServerName: "127.0.0.1"}
+	ack, err := sendOnce(validTLS)
+	if err != nil {
+		t.Fatalf("expected valid mTLS report to succeed, got %v", err)
+	}
+	if !ack.GetOk() || ack.GetControlAction() != "stop" {
+		t.Fatalf("unexpected ack: %+v", ack)
+	}
+
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if len(rep.msgs) != 3 {
+		t.Fatalf("expected 3 queued messages (host/conn/metric), got %d", len(rep.msgs))
+	}
+	var doc map[string]any
+	hostPayload := rep.msgs[0].GetHostBatch().GetHosts()[0].GetPayloadJson()
+	if err := json.Unmarshal(hostPayload, &doc); err != nil {
+		t.Fatalf("unmarshal enriched host payload: %v", err)
+	}
+	flags, _ := doc["flags"].([]any)
+	foundFlag := false
+	for _, f := range flags {
+		if f == FlagIncompleteDependency {
+			foundFlag = true
+		}
+	}
+	if !foundFlag {
+		t.Fatalf("expected flag %q in %+v", FlagIncompleteDependency, doc)
+	}
+	if sink.count != 1 {
+		t.Fatalf("expected metricSink count=1, got %d", sink.count)
+	}
+}

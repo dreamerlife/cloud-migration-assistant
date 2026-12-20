@@ -1,0 +1,406 @@
+package agent
+
+import (
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	nodev1 "cma/node/internal/pb/nodev1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+)
+
+const (
+	// DefaultAgentListen Agent 上报服务默认监听地址（TCP 8443，mTLS）。
+	DefaultAgentListen = ":8443"
+	// DefaultAgentCertTTL Agent 客户端证书默认有效期（1 年）。
+	DefaultAgentCertTTL = 365 * 24 * time.Hour
+)
+
+var (
+	// ErrInvalidToken 表示安装令牌无效、已过期或已用尽。
+	ErrInvalidToken = errors.New("agent: invalid, expired, or exhausted install token")
+	// ErrInvalidCSR 表示 CSR 无效或自签名校验失败。
+	ErrInvalidCSR = errors.New("agent: invalid certificate signing request")
+)
+
+// EnqueueReporter 上报队列出口（buffer.Queue 满足该接口，入队自动分配 seq > 0）。
+type EnqueueReporter interface {
+	Enqueue(body *nodev1.NodeMessage) (uint64, error)
+}
+
+// MetricSink 指标接收端口（供 T3-11 聚合器接线，默认可为空）。
+type MetricSink interface {
+	Consume(hostIP string, points []*nodev1.MetricPoint)
+}
+
+// TokenValidator 校验并消费 Agent 安装令牌（严禁记录明文令牌）。
+type TokenValidator interface {
+	ValidateAndConsume(token string, now time.Time) error
+}
+
+// CertIssueRequest Agent 用安装令牌提交 CSR 申请签发客户端证书（私钥不离开 Agent 主机）。
+type CertIssueRequest struct {
+	HostIP  string
+	Token   string
+	CSRPEM  []byte
+}
+
+// CertIssueResponse 签发结果。
+type CertIssueResponse struct {
+	CertificatePEM   []byte
+	CACertificatePEM []byte
+	ExpiresAt        time.Time
+	SerialNumber     string
+}
+
+// AgentCA 负责校验安装令牌与 CSR，使用节点 CA 签发 Agent 客户端证书。
+type AgentCA struct {
+	cert      *x509.Certificate
+	caPEM     []byte
+	key       *ecdsa.PrivateKey
+	validator TokenValidator
+	certTTL   time.Duration
+	now       func() time.Time
+}
+
+// NewAgentCA 构造 AgentCA。
+func NewAgentCA(cert *x509.Certificate, key *ecdsa.PrivateKey, caPEM []byte, validator TokenValidator) *AgentCA {
+	return &AgentCA{
+		cert:      cert,
+		caPEM:     append([]byte(nil), caPEM...),
+		key:       key,
+		validator: validator,
+		certTTL:   DefaultAgentCertTTL,
+		now:       time.Now,
+	}
+}
+
+// IssueCertificate 校验安装令牌与 CSR 签名，签发 CN=host_ip 的客户端证书。
+func (a *AgentCA) IssueCertificate(req CertIssueRequest) (CertIssueResponse, error) {
+	if a == nil || a.cert == nil || a.key == nil {
+		return CertIssueResponse{}, errors.New("agent ca not configured")
+	}
+	if a.validator == nil {
+		return CertIssueResponse{}, ErrInvalidToken
+	}
+	now := a.now()
+	if strings.TrimSpace(req.Token) == "" {
+		return CertIssueResponse{}, ErrInvalidToken
+	}
+	if err := a.validator.ValidateAndConsume(req.Token, now); err != nil {
+		return CertIssueResponse{}, fmt.Errorf("%w: %v", ErrInvalidToken, err)
+	}
+	block, _ := pem.Decode(req.CSRPEM)
+	if block == nil || block.Type != "CERTIFICATE REQUEST" {
+		return CertIssueResponse{}, ErrInvalidCSR
+	}
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		return CertIssueResponse{}, fmt.Errorf("%w: %v", ErrInvalidCSR, err)
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return CertIssueResponse{}, fmt.Errorf("%w: signature check failed", ErrInvalidCSR)
+	}
+	cn := strings.TrimSpace(req.HostIP)
+	if cn == "" {
+		cn = strings.TrimSpace(csr.Subject.CommonName)
+	}
+	if cn == "" {
+		return CertIssueResponse{}, fmt.Errorf("%w: missing host_ip or CN", ErrInvalidCSR)
+	}
+
+	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
+	serial, err := rand.Int(rand.Reader, serialLimit)
+	if err != nil {
+		return CertIssueResponse{}, fmt.Errorf("generate serial: %w", err)
+	}
+	expires := now.Add(a.certTTL)
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: cn},
+		NotBefore:    now.Add(-5 * time.Minute),
+		NotAfter:     expires,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, a.cert, csr.PublicKey, a.key)
+	if err != nil {
+		return CertIssueResponse{}, fmt.Errorf("sign agent certificate: %w", err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	return CertIssueResponse{
+		CertificatePEM:   certPEM,
+		CACertificatePEM: append([]byte(nil), a.caPEM...),
+		ExpiresAt:        expires,
+		SerialNumber:     serial.Text(16),
+	}, nil
+}
+
+// BuildAgentServerTLSConfig 构造 AgentService 服务端 mTLS 配置（强制校验客户端证书，TLS 1.2+）。
+func BuildAgentServerTLSConfig(certFile, keyFile, caFile string) (*tls.Config, error) {
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load server key pair: %w", err)
+	}
+	caPEM, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("read ca cert: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("append ca cert failed")
+	}
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+		ClientCAs:    pool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+	}, nil
+}
+
+// AgentServerOptions AgentService 服务端配置。
+type AgentServerOptions struct {
+	Reporter   EnqueueReporter
+	MetricSink MetricSink
+	Now        func() time.Time
+	Logf       func(format string, args ...any)
+}
+
+// AgentServer 实现 proto AgentService.Report 服务端（T3-03）。
+type AgentServer struct {
+	nodev1.UnimplementedAgentServiceServer
+	reporter   EnqueueReporter
+	metricSink MetricSink
+	now        func() time.Time
+	logf       func(format string, args ...any)
+
+	mu       sync.Mutex
+	controls map[string]string // host_ip -> stop | uninstall
+}
+
+// NewAgentServer 创建 AgentService gRPC 服务端实现。
+func NewAgentServer(opts AgentServerOptions) *AgentServer {
+	n := opts.Now
+	if n == nil {
+		n = time.Now
+	}
+	l := opts.Logf
+	if l == nil {
+		l = func(string, ...any) {}
+	}
+	return &AgentServer{
+		reporter:   opts.Reporter,
+		metricSink: opts.MetricSink,
+		now:        n,
+		logf:       l,
+		controls:   make(map[string]string),
+	}
+}
+
+// QueueControl 为指定 host_ip 入队远程控制指令（stop | uninstall），下次上报 Ack 返回。
+func (s *AgentServer) QueueControl(hostIP, action string) {
+	key := strings.TrimSpace(hostIP)
+	if key == "" || (action != "stop" && action != "uninstall") {
+		return
+	}
+	s.mu.Lock()
+	s.controls[key] = action
+	s.mu.Unlock()
+}
+
+func (s *AgentServer) takeControl(hostIP string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := strings.TrimSpace(hostIP)
+	act := s.controls[key]
+	if act != "" {
+		delete(s.controls, key)
+	}
+	return act
+}
+
+// Report 接收 Agent 客户端流，解析能力、主机配置、连接与指标并经本地队列可靠转发控制台。
+func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
+	var lastHostIP string
+	var lastCaps *nodev1.AgentCapabilities
+	var received int
+
+	for {
+		report, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			ack := &nodev1.AgentAck{Ok: true}
+			if lastHostIP != "" {
+				if ctrl := s.takeControl(lastHostIP); ctrl != "" {
+					ack.ControlAction = ctrl
+					ack.Message = "control command issued by collect node"
+				}
+			}
+			return stream.SendAndClose(ack)
+		}
+		if err != nil {
+			return err
+		}
+		if report == nil {
+			continue
+		}
+		received++
+		hostIP := strings.TrimSpace(report.GetHostIp())
+		if hostIP != "" {
+			lastHostIP = hostIP
+		}
+		if report.GetCapabilities() != nil {
+			lastCaps = report.GetCapabilities()
+		}
+		collectedAt := report.GetCollectedAt()
+		if collectedAt <= 0 {
+			collectedAt = s.now().Unix()
+		}
+
+		// 1) 主机配置快照与能力上报 -> HostBatch (source=agent)
+		if len(report.GetHostPayloadJson()) > 0 || report.GetCapabilities() != nil {
+			payload, err := enrichHostPayload(report.GetHostPayloadJson(), lastCaps)
+			if err != nil {
+				return status.Errorf(codes.Internal, "enrich host payload: %v", err)
+			}
+			msg := &nodev1.NodeMessage{
+				Body: &nodev1.NodeMessage_HostBatch{
+					HostBatch: &nodev1.HostBatch{
+						Hosts: []*nodev1.HostRecord{{
+							Ip:          lastHostIP,
+							Source:      "agent",
+							PayloadJson: payload,
+							CollectedAt: collectedAt,
+						}},
+					},
+				},
+			}
+			if s.reporter != nil {
+				if _, err := s.reporter.Enqueue(msg); err != nil {
+					return status.Errorf(codes.Internal, "enqueue host batch: %v", err)
+				}
+			}
+		}
+
+		// 2) 连接 -> ConnectionBatch
+		if conns := report.GetConnections(); len(conns) > 0 && s.reporter != nil {
+			msg := &nodev1.NodeMessage{
+				Body: &nodev1.NodeMessage_ConnectionBatch{
+					ConnectionBatch: &nodev1.ConnectionBatch{Items: conns},
+				},
+			}
+			if _, err := s.reporter.Enqueue(msg); err != nil {
+				return status.Errorf(codes.Internal, "enqueue connection batch: %v", err)
+			}
+		}
+
+		// 3) 指标 -> MetricSink（等待 T3-11 聚合器）+ MetricBatch 经队列转发控制台
+		if metrics := report.GetMetrics(); len(metrics) > 0 {
+			if s.metricSink != nil {
+				s.metricSink.Consume(lastHostIP, metrics)
+			}
+			if s.reporter != nil {
+				msg := &nodev1.NodeMessage{
+					Body: &nodev1.NodeMessage_MetricBatch{
+						MetricBatch: &nodev1.MetricBatch{Points: metrics},
+					},
+				}
+				if _, err := s.reporter.Enqueue(msg); err != nil {
+					return status.Errorf(codes.Internal, "enqueue metric batch: %v", err)
+				}
+			}
+		}
+	}
+}
+
+// enrichHostPayload 把 AgentCapabilities 与回退标记（依赖不完整）合入 HostRecord payload JSON。
+func enrichHostPayload(raw []byte, caps *nodev1.AgentCapabilities) ([]byte, error) {
+	doc := make(map[string]any)
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			// 非法原始 JSON 时不丢弃能力信息，保留原文在 raw_payload
+			doc = map[string]any{"raw_payload": string(raw)}
+		}
+	}
+	if caps != nil {
+		fallback := caps.GetFallback() || caps.GetMode() == ModePoll
+		doc["agent_capabilities"] = map[string]any{
+			"os":                 caps.GetOs(),
+			"arch":               caps.GetArch(),
+			"kernel_release":     caps.GetKernelRelease(),
+			"kernel_version":     caps.GetKernelVersion(),
+			"mode":               caps.GetMode(),
+			"fallback":           fallback,
+			"fallback_reason":    caps.GetFallbackReason(),
+			"ebpf_active":        caps.GetEbpfActive(),
+			"sock_diag_available": caps.GetSockDiagAvailable(),
+			"proc_net_available": caps.GetProcNetAvailable(),
+			"cpu_limit_percent":  caps.GetCpuLimitPercent(),
+			"memory_limit_mb":    caps.GetMemoryLimitMb(),
+		}
+		if fallback {
+			flags := appendUniqueFlag(doc["flags"], FlagIncompleteDependency)
+			doc["flags"] = flags
+		}
+	}
+	return json.Marshal(doc)
+}
+
+func appendUniqueFlag(existing any, flag string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	switch v := existing.(type) {
+	case []string:
+		for _, f := range v {
+			if !seen[f] {
+				seen[f] = true
+				out = append(out, f)
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if f, ok := item.(string); ok && !seen[f] {
+				seen[f] = true
+				out = append(out, f)
+			}
+		}
+	}
+	if !seen[flag] {
+		out = append(out, flag)
+	}
+	return out
+}
+
+// StartAgentGRPCServer 启动带 mTLS 的 AgentService gRPC 服务端并返回服务与监听句柄。
+func StartAgentGRPCServer(listenAddr string, tlsCfg *tls.Config, opts AgentServerOptions) (*grpc.Server, *AgentServer, net.Listener, error) {
+	if strings.TrimSpace(listenAddr) == "" {
+		listenAddr = DefaultAgentListen
+	}
+	lis, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("listen %s: %w", listenAddr, err)
+	}
+	var serverOpts []grpc.ServerOption
+	if tlsCfg != nil {
+		serverOpts = append(serverOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
+	}
+	gs := grpc.NewServer(serverOpts...)
+	svc := NewAgentServer(opts)
+	nodev1.RegisterAgentServiceServer(gs, svc)
+	return gs, svc, lis, nil
+}
