@@ -83,6 +83,7 @@ cma:
     public-grpc-address: ${CMA_NODE_PUBLIC_GRPC_ADDR:}     # 节点接入的 gRPC 地址（host:port），前端生成注册命令时使用
     stream-interval-ms: ${CMA_NODE_STREAM_INTERVAL_MS:2000}      # 节点状态 SSE 推送的比对周期（≤ 5 秒）
     stream-max-subscribers: ${CMA_NODE_STREAM_MAX_SUBSCRIBERS:20} # 单个项目的 SSE 订阅上限
+    node-dist-dir: node-dist              # 节点安装包目录（随控制台镜像发布，默认在 /app/node-dist）
     tls:
       enabled: ${GRPC_TLS_ENABLED:false}  # 生产环境必须为 true（mTLS，ADR-09）
       certificate-chain: ${GRPC_TLS_CERT:}

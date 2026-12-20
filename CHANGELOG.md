@@ -66,6 +66,7 @@
 - 迭代 2 交付报告（本地维护 `iterations/iteration-2.md`）：汇总 T2-01 ~ T2-12 完成情况、文档更新、测试结果（后端单元 554 / 集成 94、前端 137 用例、Go 241 个测试函数、db-sync 54、脚本与测试环境拓扑 29）、迭代 2 退出标准达成情况（Linux 70 台 + 二级跳板 10 台测试环境实测通过，4 台真实 Windows 主机采集实测通过；Windows 30 台按用户决定暂以 4 台真实主机验收，全池一次任务成功率 ≥95% 待资源到位后复验）；修正 `docs/api/endpoints.md` 审计动作说明（`COLLECT_COMMAND` 已在 T2-02 落地）
 
 - AWS 双主机自动部署配置（2026-12-18）：新增 `deploy/compose/docker-compose.middleware.yml`（PostgreSQL/Redis/MinIO 仅绑定内网 IP）、`deploy/compose/docker-compose.app.yml`（console/web 使用 GHCR `:<完整 commit SHA>` 镜像指向中间件内网）、`deploy/aws/deploy-app.sh`（更新 CMA_VERSION、拉取镜像、健康检查、失败自动回滚上一版本并清理旧镜像）与 `.github/workflows/deploy.yml`（`ci` 在 main 成功后通过 GitHub OIDC 假定 `AWS_ROLE_ARN`、经 SSM `SendCommand` 在应用主机执行部署；支持 `workflow_dispatch` 手动触发）；补充 `deploy/aws/README.md` 与 `docs/ops/deployment.md` 2.5；本地验证 `actionlint`、`docker compose config`、`bash -n`
+- 节点一键注册命令（2026-12-20）：生成的注册命令改为 `curl` 拉取控制台 `GET /api/v1/public/nodes/install.sh` 并执行，脚本按主机架构下载同版本 `cma-node`（linux amd64/arm64）、校验 SHA-256、安装到 `/usr/local/bin/cma-node` 并注册，SaaS 与私有化均从控制台获取、不依赖外网；新增免认证接口 `/api/v1/public/nodes/install.sh`、`/bin/{artifact}` 与 `.sha256`（`NodeDistributionController`），新增错误码 `50304 NODE_DIST_UNAVAILABLE`；节点二进制由 `make node-dist` 交叉编译，CI 新增 `build-node-dist` 产物并打入控制台镜像 `/app/node-dist`；页面新增「控制台证书 → 跳过校验」（自签证书私有化场景，命令加 `curl -k` 与 `--insecure`），命令参数均做 shell 单引号转义；`cma-node register` 输出启动提示带 `--mode`；同步 `docs/ops/configuration.md`、`docs/ops/deployment.md`、`docs/ops/ci.md`、`docs/api/endpoints.md`、`docs/api/errors.md` 与帮助页
 
 ### 安全
 

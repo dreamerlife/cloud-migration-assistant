@@ -16,3 +16,6 @@ target/
 sbom.json
 /node/db-sync.jar
 /tmp-db-sync/
+# 节点安装包（CI 构建进控制台镜像；本地由 make node-dist 生成）
+/server/node-dist/*
+!/server/node-dist/.gitkeep

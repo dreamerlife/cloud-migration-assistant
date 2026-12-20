@@ -746,6 +746,51 @@
         }
       }
     },
+    "/api/v1/public/nodes/install.sh" : {
+      "get" : {
+        "tags" : [ "node-distribution-controller" ],
+        "operationId" : "installScript",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/nodes/bin/{artifact}" : {
+      "get" : {
+        "tags" : [ "node-distribution-controller" ],
+        "operationId" : "download",
+        "parameters" : [ {
+          "name" : "artifact",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/nodes" : {
       "get" : {
         "tags" : [ "node-controller" ],

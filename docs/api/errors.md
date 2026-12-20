@@ -36,3 +36,4 @@
 | 50301 | 503 | `NODE_OFFLINE` | 节点离线 |  |
 | 50302 | 503 | `MODEL_UNAVAILABLE` | 模型不可用，已切换规则问答 |  |
 | 50303 | 503 | `CREDENTIAL_SYNC_FAILED` | 凭据同步到节点失败 | 节点未确认或确认失败（T2-01） |
+| 50304 | 503 | `NODE_DIST_UNAVAILABLE` | 节点安装包不可用 | 控制台镜像未随附对应架构的 cma-node 二进制 |

@@ -86,6 +86,9 @@
           </template>
           <el-input v-model="form.grpcAddress" placeholder="host:port" :disabled="!!result" />
         </el-form-item>
+        <el-form-item label="控制台证书">
+          <el-checkbox v-model="form.insecure" :disabled="!!result">跳过校验</el-checkbox>
+        </el-form-item>
       </el-form>
 
       <template v-if="result">
@@ -95,7 +98,7 @@
             <el-icon class="tip-icon"><IconQuestion /></el-icon>
           </el-tooltip>
         </div>
-        <el-input :model-value="command" type="textarea" :rows="8" readonly />
+        <el-input :model-value="command" type="textarea" :rows="10" readonly />
         <div class="flex-c gap-2 mt-2">
           <el-button type="primary" @click="copy(command)">复制命令</el-button>
         </div>
@@ -189,30 +192,44 @@
   const configuredAddress = ref('')
   const result = ref<RegistrationToken | null>(null)
   const fieldErrors = ref<Record<string, string>>({})
-  const form = reactive<{ mode: NodeMode; name: string; grpcAddress: string }>({
+  const form = reactive<{ mode: NodeMode; name: string; grpcAddress: string; insecure: boolean }>({
     mode: 'collect',
     name: '',
-    grpcAddress: ''
+    grpcAddress: '',
+    insecure: false
   })
+
+  function shellQuote(value: string): string {
+    return `'${value.replace(/'/g, "'\\''")}'`
+  }
 
   const command = computed(() => {
     if (!result.value) return ''
-    const console = typeof window === 'undefined' ? '' : window.location.origin
-    return [
-      'cma-node register \\',
-      `  --token ${result.value.token} \\`,
-      `  --console ${console} \\`,
-      `  --grpc-addr ${form.grpcAddress.trim()} \\`,
-      `  --name ${form.name.trim()} \\`,
+    const consoleOrigin = typeof window === 'undefined' ? '' : window.location.origin
+    const scriptUrl = `${consoleOrigin}/api/v1/public/nodes/install.sh`
+    const curlFlags = form.insecure ? '-fsSL -k' : '-fsSL'
+    const lines = [
+      `f=$(mktemp) && curl ${curlFlags} ${shellQuote(scriptUrl)} -o "$f" && bash "$f" \\`,
+      `  --token ${shellQuote(result.value.token)} \\`,
+      `  --console ${shellQuote(consoleOrigin)} \\`,
+      `  --grpc-addr ${shellQuote(form.grpcAddress.trim())} \\`,
+      `  --name ${shellQuote(form.name.trim())} \\`,
       '  --config /etc/cma/node.yaml \\',
       '  --data-dir /var/lib/cma'
-    ].join('\n')
+    ]
+    if (form.insecure) {
+      lines[lines.length - 1] += ' \\'
+      lines.push('  --insecure')
+    }
+    lines.push('rm -f "$f"')
+    return lines.join('\n')
   })
 
   async function openRegister() {
     form.mode = 'collect'
     form.name = ''
     form.grpcAddress = ''
+    form.insecure = false
     fieldErrors.value = {}
     result.value = null
     infoLoaded.value = false

@@ -132,6 +132,31 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: db-sync-jar, path: db-sync/target/db-sync-*.jar, if-no-files-found: error }
 
+  build-node-dist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: '${{ env.GO_VERSION }}', cache-dependency-path: node/go.mod }
+      - name: 生成 Go 协议代码（T0-03，生成代码不入库）
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
+          GOPATH_BIN="$(go env GOPATH)/bin"
+          export PATH="$GOPATH_BIN:$PATH"
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@${{ env.PROTOC_GEN_GO_VERSION }}
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@${{ env.PROTOC_GEN_GO_GRPC_VERSION }}
+      - name: 交叉编译节点安装包（随控制台镜像分发）
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          make node-dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: node-dist
+          path: |
+            server/node-dist/cma-node-linux-amd64
+            server/node-dist/cma-node-linux-arm64
+          if-no-files-found: error
+
   # ---------- scan ----------
   scan:
     runs-on: ubuntu-latest
@@ -159,7 +184,7 @@ jobs:
 
   # ---------- build ----------
   images:
-    needs: [test-java, test-go, test-web, build-db-sync, lint-scripts, scan]
+    needs: [test-java, test-go, test-web, build-db-sync, build-node-dist, lint-scripts, scan]
     runs-on: ubuntu-latest
     permissions: { contents: read, packages: write }
     strategy:
@@ -175,6 +200,9 @@ jobs:
       - if: matrix.name == 'console'
         uses: actions/download-artifact@v8
         with: { name: console-jar, path: server/cma-app/target }
+      - if: matrix.name == 'console'
+        uses: actions/download-artifact@v8
+        with: { name: node-dist, path: server/node-dist }
       - if: matrix.name == 'node-migrate'
         uses: actions/download-artifact@v8
         with: { name: db-sync-jar, path: tmp-db-sync }
@@ -217,7 +245,7 @@ jobs:
   # 分支保护只需把这一项设为必需检查
   ci-ok:
     if: always()
-    needs: [lint-web, lint-java, lint-go, lint-scripts, test-java, test-go, test-web, build-db-sync, scan, images]
+    needs: [lint-web, lint-java, lint-go, lint-scripts, test-java, test-go, test-web, build-db-sync, build-node-dist, scan, images]
     runs-on: ubuntu-latest
     steps:
       - name: 汇总结果
