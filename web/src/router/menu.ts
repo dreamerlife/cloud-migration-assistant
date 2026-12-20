@@ -11,6 +11,7 @@ export const menuRoutes: RouteRecordRaw[] = [
   { path: '', name: 'dashboard', component: () => import('@/views/dashboard/index.vue'), meta: { title: '工作台', icon: 'ri:dashboard-line', perm: 'WORKBENCH', requiresProject: true } },
   { path: 'discovery-tasks', name: 'discovery-tasks', component: () => import('@/views/discovery/tasks/index.vue'), meta: { title: '采集任务', icon: 'ri:radar-line', perm: 'WORKBENCH', requiresProject: true } },
   { path: 'discovery-inventory', name: 'discovery-inventory', component: () => import('@/views/discovery/inventory/index.vue'), meta: { title: '资源清单', icon: 'ri:server-line', perm: 'VIEW', requiresProject: true } },
+  { path: 'discovery-inventory/:id', name: 'discovery-inventory-detail', component: () => import('@/views/discovery/inventory/HostDetail.vue'), meta: { title: '资源详情', perm: 'VIEW', requiresProject: true, isHide: true } },
   { path: 'survey', name: 'survey', component: () => import('@/views/survey/index.vue'), meta: { title: '客户问卷', icon: 'ri:file-list-3-line', perm: 'SURVEY', requiresProject: true } },
   { path: 'assessment', name: 'assessment', component: () => import('@/views/assessment/index.vue'), meta: { title: '评估规划', icon: 'ri:bar-chart-box-line', perm: 'VIEW', requiresProject: true } },
   { path: 'migration', name: 'migration', component: () => import('@/views/migration/index.vue'), meta: { title: '数据迁移', icon: 'ri:folder-transfer-line', perm: 'WORKBENCH', requiresProject: true } },

@@ -7,6 +7,9 @@ import { vPerm } from '@/directives/perm'
 import type { HostDetail, HostSummary } from '@/api/hosts'
 
 const hostApi = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), filters: vi.fn() }))
+const routerPush = vi.hoisted(() => vi.fn())
+
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: routerPush }) }))
 
 vi.mock('@/api/hosts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/hosts')>()
@@ -67,10 +70,6 @@ function button(wrapper: VueWrapper, text: string) {
   const found = wrapper.findAll('button').find((item) => item.text().includes(text))
   if (!found) throw new Error(`未找到按钮：${text}`)
   return found
-}
-
-function screenText(wrapper: VueWrapper): string {
-  return wrapper.text() + (document.body.textContent ?? '')
 }
 
 describe('资源清单页', () => {
@@ -162,23 +161,14 @@ describe('资源清单页', () => {
     expect(hostApi.list).toHaveBeenLastCalledWith('p1', { page: 2, size: 20 })
   })
 
-  it('打开主机详情抽屉展示字段来源、中间件、进程与端口', async () => {
+  it('点击详情跳转到独立资源详情页', async () => {
     const { wrapper } = mountView()
     await flushPromises()
 
     await button(wrapper, '详情').trigger('click')
     await flushPromises()
 
-    expect(hostApi.detail).toHaveBeenCalledWith('p1', 'h1')
-    const text = screenText(wrapper)
-    expect(text).toContain('字段来源')
-    expect(text).toContain('操作系统 · SSH')
-    expect(text).toContain('MySQL')
-    expect(text).toContain('8.0.36')
-    expect(text).toContain('mysqld')
-    expect(text).toContain('3306')
-    expect(text).toContain('进程 (1)')
-    expect(text).toContain('端口 (1)')
+    expect(routerPush).toHaveBeenCalledWith({ name: 'discovery-inventory-detail', params: { id: 'h1' } })
   })
 
   it('空态与加载失败重试', async () => {
