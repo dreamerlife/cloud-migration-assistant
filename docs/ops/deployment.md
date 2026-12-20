@@ -75,7 +75,7 @@ docker compose exec -T postgres sh /docker-entrypoint-initdb.d/01-app-role.sh
 
 1. 确认客户服务器能访问控制台 HTTPS 地址（REST 与安装包下载）及 gRPC 端口（默认 9090，mTLS）。私有化 compose 已暴露 `${CMA_NODE_GRPC_PORT:-9090}:9090`；把节点可达的地址写入 `CMA_NODE_PUBLIC_GRPC_ADDR`，页面生成命令时据此填 `--grpc-addr`。
 2. 在页面选择节点模式（采集 / 迁移）、填写节点名称，确认接入地址后生成命令。**注册令牌只显示一次，24 小时内单次有效。**控制台使用自签证书时勾选「跳过校验」。
-3. 在客户服务器执行命令：命令从控制台下载并校验 `cma-node`（Linux amd64 / arm64），安装到 `/usr/local/bin/cma-node`，在节点本地生成私钥并完成注册，再按输出提示启动节点：`cma-node --mode collect --config /etc/cma/node.yaml`（迁移节点为 `--mode migrate`）。节点主机需要 `curl`、`sudo`（或 root）与 `sha256sum`/`shasum`。
+3. 在客户服务器执行命令：命令从控制台下载并校验 `cma-node`（Linux amd64 / arm64），安装到 `/usr/local/bin/cma-node`，在节点本地生成私钥并完成注册，随后安装并启动 systemd 服务 `cma-node.service`（按所选模式执行 `--mode collect|migrate`，`Restart=always`，日志 `journalctl -u cma-node -f`）；无 systemd 时打印手动启动命令。节点主机需要 `curl`、`sudo`（或 root）与 `sha256sum`/`shasum`。
 4. 节点上线后列表 5 秒内自动刷新（SSE）；注销节点会立即吊销证书并断开其长连接。
 
 节点二进制随控制台镜像分发（`server/node-dist`，由 CI `build-node-dist` 或本地 `make node-dist` 生成），不依赖外网；节点安装手册等客户安全审批材料仍按 T9-06 交付。

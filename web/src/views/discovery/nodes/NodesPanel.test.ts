@@ -141,6 +141,7 @@ describe('采集节点面板', () => {
     expect(command).toContain("--token 'plain-token'")
     expect(command).toContain("--grpc-addr 'console.example.com:9090'")
     expect(command).toContain("--name 'web-01'")
+    expect(command).toContain("--mode 'collect'")
     expect(command).toContain("--console '")
     expect(command).not.toContain('--insecure')
   })
