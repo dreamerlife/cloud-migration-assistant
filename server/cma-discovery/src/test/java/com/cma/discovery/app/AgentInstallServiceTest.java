@@ -1,5 +1,8 @@
 package com.cma.discovery.app;
 
+import com.cma.common.BizException;
+import com.cma.common.CollectTaskStatus;
+import com.cma.common.ErrorCode;
 import com.cma.common.TokenDigests;
 import com.cma.discovery.domain.AgentDeployResult;
 import com.cma.discovery.domain.AgentHostSupportRepository;
@@ -8,6 +11,8 @@ import com.cma.discovery.domain.AgentInstallToken;
 import com.cma.discovery.domain.AgentInstallTokenRepository;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskDispatch;
+import com.cma.discovery.domain.CollectTaskJumpHost;
+import com.cma.discovery.domain.CollectTaskOptions;
 import com.cma.discovery.domain.CollectTaskRepository;
 import com.cma.discovery.domain.CredentialMetadata;
 import com.cma.discovery.domain.CredentialRepository;
@@ -30,9 +35,11 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -86,6 +93,9 @@ class AgentInstallServiceTest {
         assertEquals(TokenDigests.sha256Hex(created.token()), hashCap.getValue());
         assertTrue(created.installCommand().contains("--token " + created.token()));
         assertTrue(created.installCommand().contains("--server 10.0.0.10:8443"));
+        assertTrue(created.installCommand().contains(
+                "https://cma.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
+        assertTrue(created.installCommand().contains("--console https://cma.example.com"));
     }
 
     @Test
@@ -117,9 +127,79 @@ class AgentInstallServiceTest {
         verify(taskRepo, times(2)).insert(any(CollectTask.class));
         ArgumentCaptor<CollectTaskDispatch> dispatchCap = ArgumentCaptor.forClass(CollectTaskDispatch.class);
         verify(channel, times(2)).dispatch(eq(tenantId), eq(projectId), eq(nodeId), dispatchCap.capture());
-        assertEquals("agent", dispatchCap.getAllValues().get(0).method());
+        CollectTaskDispatch agentDispatch = dispatchCap.getAllValues().get(0);
+        assertEquals("agent", agentDispatch.method());
+        assertNotNull(agentDispatch.installToken());
+        assertEquals(43, agentDispatch.installToken().length());
+        assertNull(dispatchCap.getAllValues().get(1).installToken());
         assertEquals("ssh", dispatchCap.getAllValues().get(1).method());
         verify(audit).record(eq(tenantId), eq(actor), eq(projectId),
                 eq(AuditActions.AGENT_DEPLOY), eq(result.deployTaskId().toString()), any());
+    }
+
+    @Test
+    void deployRollsBackTokenAndTaskWhenNodeOffline() {
+        when(credRepo.find(tenantId, projectId, "ssh-main")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "ssh-main", CredentialType.SSH_PASSWORD,
+                        nodeId, false, NOW, NOW)));
+        when(hostRepo.findByProject(tenantId, projectId)).thenReturn(List.of());
+        doThrow(new BizException(ErrorCode.NODE_OFFLINE)).when(channel)
+                .dispatch(eq(tenantId), eq(projectId), eq(nodeId), any());
+
+        BizException ex = org.junit.jupiter.api.Assertions.assertThrows(BizException.class, () ->
+                service.deploy(tenantId, projectId, actor,
+                        new AgentInstallService.DeployCommand(
+                                nodeId, "ssh", List.of("10.0.1.4"), "ssh-main", List.of(), 20, true)));
+        assertEquals(ErrorCode.NODE_OFFLINE, ex.errorCode());
+        verify(tokenRepo).delete(eq(tenantId), eq(projectId), any());
+        verify(taskRepo).delete(eq(tenantId), eq(projectId), any());
+    }
+
+    @Test
+    void applyInstallReportsMarksFallbackHostAndCreatesAgentlessFallbackTask() {
+        UUID hostId = UUID.randomUUID();
+        UUID sourceTaskId = UUID.randomUUID();
+        when(hostRepo.findHostIdByTarget(tenantId, projectId, "10.0.1.4")).thenReturn(Optional.of(hostId));
+        CollectTaskOptions options = new CollectTaskOptions("ssh-main",
+                List.of(new CollectTaskJumpHost("jump.example.com:22", "jump-key")), List.of(), 14, 20);
+        CollectTask sourceTask = new CollectTask(sourceTaskId, tenantId, projectId, nodeId,
+                "Agent 批量下发", "agent", List.of("10.0.1.4", "10.0.1.5"), options,
+                CollectTaskStatus.RUNNING, 50, List.of(), actor, null, NOW, NOW, NOW, null);
+        when(taskRepo.find(tenantId, projectId, sourceTaskId)).thenReturn(Optional.of(sourceTask));
+        when(credRepo.find(tenantId, projectId, "ssh-main")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "ssh-main", CredentialType.SSH_PASSWORD,
+                        nodeId, false, NOW, NOW)));
+
+        service.applyInstallReports(tenantId, projectId, nodeId, List.of(
+                new AgentInstallService.InstallReport(sourceTaskId.toString(), "10.0.1.4", "installed", null,
+                        "Ubuntu", "22.04", "x86_64", "poll", true, "kernel < 4.18", ""),
+                new AgentInstallService.InstallReport(sourceTaskId.toString(), "10.0.1.5", "skipped_agentless",
+                        "PRD 3.2.2 不支持 CentOS 6.10", "CentOS", "6.10", "x86_64", "", false, null, "")));
+
+        verify(hostRepo).recordCapabilities(tenantId, projectId, hostId, "poll", true, "kernel < 4.18");
+
+        ArgumentCaptor<CollectTask> taskCap = ArgumentCaptor.forClass(CollectTask.class);
+        verify(taskRepo).insert(taskCap.capture());
+        CollectTask fallback = taskCap.getValue();
+        assertEquals("ssh", fallback.method());
+        assertEquals(List.of("10.0.1.5"), fallback.targets());
+        assertEquals("ssh-main", fallback.options().credentialAlias());
+        assertEquals(1, fallback.options().jumpHosts().size());
+        ArgumentCaptor<CollectTaskDispatch> dispatchCap = ArgumentCaptor.forClass(CollectTaskDispatch.class);
+        verify(channel).dispatch(eq(tenantId), eq(projectId), eq(nodeId), dispatchCap.capture());
+        assertEquals("ssh", dispatchCap.getValue().method());
+        assertEquals(List.of("10.0.1.5"), dispatchCap.getValue().targets());
+        verify(audit).record(eq(tenantId), eq(actor), eq(projectId), eq(AuditActions.AGENT_DEPLOY),
+                eq(fallback.id().toString()), any());
+    }
+
+    @Test
+    void applyInstallReportsSkipsFallbackWhenSourceTaskMissing() {
+        when(hostRepo.findHostIdByTarget(eq(tenantId), eq(projectId), any())).thenReturn(Optional.empty());
+        service.applyInstallReports(tenantId, projectId, nodeId, List.of(
+                new AgentInstallService.InstallReport(UUID.randomUUID().toString(), "10.0.1.9",
+                        "skipped_agentless", "不支持", "CentOS", "6.10", "x86_64", "", false, null, "")));
+        verify(taskRepo, times(0)).insert(any(CollectTask.class));
+        verify(channel, times(0)).dispatch(any(), any(), any(), any());
     }
 }

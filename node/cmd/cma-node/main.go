@@ -7,15 +7,18 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 
 	"syscall"
 	"time"
 
 	"cma/node/internal/buffer"
+	"cma/node/internal/collectors/agentinstall"
 	"cma/node/internal/collectors/linux"
 	"cma/node/internal/collectors/windows"
 	"cma/node/internal/config"
@@ -92,6 +95,16 @@ func runSession(args []string) {
 	collectorRouter.Register("winrm", windows.New(windows.Options{
 		Credentials: windowsCredentialProvider{service: credentialService},
 		Logf:        log.Printf,
+	}))
+	// Agent 批量安装（T3-02）：按凭据类型经 SSH/WinRM 探测目标系统并执行一键安装脚本与能力探测
+	collectorRouter.Register("agent", agentinstall.New(agentinstall.Options{
+		Credentials:              agentInstallCredentialProvider{service: credentialService},
+		ConsoleURL:               agentInstallConsoleURL(cfg),
+		ServerAddr:               agentInstallServerAddr(cfg),
+		Insecure:                 cfg.AgentInstallInsecure,
+		SSHKnownHostsPath:        cfg.SSHKnownHosts,
+		SSHInsecureIgnoreHostKey: cfg.SSHInsecureIgnoreHostKey,
+		Logf:                     log.Printf,
 	}))
 	taskExecutor := executor.New(collectorRouter, queue, executor.Options{Checkpoints: queue, Logf: log.Printf})
 	taskManager := executor.NewManager(taskExecutor)
@@ -197,6 +210,50 @@ func (p windowsCredentialProvider) Lookup(alias string) (windows.Credential, err
 		return windows.Credential{}, err
 	}
 	return windows.Credential{Type: cred.Type, Username: cred.Username, Secret: cred.Secret}, nil
+}
+
+// agentInstallCredentialProvider 把节点 vault 中的凭据适配给 Agent 安装采集器（T3-02）。
+type agentInstallCredentialProvider struct {
+	service *credentials.Service
+}
+
+func (p agentInstallCredentialProvider) Lookup(alias string) (agentinstall.Credential, error) {
+	cred, err := p.service.Lookup(alias)
+	if err != nil {
+		return agentinstall.Credential{}, err
+	}
+	return agentinstall.Credential{
+		Type:       cred.Type,
+		Username:   cred.Username,
+		Secret:     cred.Secret,
+		Passphrase: cred.Passphrase,
+	}, nil
+}
+
+// agentInstallConsoleURL 目标主机可达的控制台地址（配置显式指定优先，否则 https://<console>）。
+func agentInstallConsoleURL(cfg *config.Config) string {
+	if strings.TrimSpace(cfg.AgentInstallConsole) != "" {
+		return strings.TrimSpace(cfg.AgentInstallConsole)
+	}
+	if strings.TrimSpace(cfg.ConsoleAddr) == "" {
+		return ""
+	}
+	return "https://" + strings.TrimSpace(cfg.ConsoleAddr)
+}
+
+// agentInstallServerAddr 目标主机可达的采集节点地址（配置显式指定优先，否则 console 主机 + :8443）。
+func agentInstallServerAddr(cfg *config.Config) string {
+	if strings.TrimSpace(cfg.AgentServerAddr) != "" {
+		return strings.TrimSpace(cfg.AgentServerAddr)
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(cfg.ConsoleAddr))
+	if err != nil {
+		host = strings.TrimSpace(cfg.ConsoleAddr)
+	}
+	if host == "" {
+		return ""
+	}
+	return host + ":8443"
 }
 
 // runRegister 用注册令牌换取 mTLS 证书并写入节点配置（T1-09，架构 7.3）。

@@ -20,6 +20,7 @@
 | `cat /proc/diskstats` | 磁盘 IO |
 | `cat /proc/net/dev` | 网卡流量 |
 | `cat /etc/os-release` | 系统版本 |
+| `cat /etc/redhat-release` | 老系统（CentOS 6 / RHEL 6）系统版本回退（T3-02） |
 | `uname -a` | 内核与架构 |
 | `hostname` | 主机名 |
 | `whoami` | 当前登录用户（计划任务归属） |
@@ -49,6 +50,18 @@
 | `httpd -S` | Apache 配置（vhost、监听、证书路径，T2-03） |
 | `openssl x509 -in /* -noout -subject -enddate -ext subjectAltName` | 读取证书主题、到期时间与 SAN（T2-03） |
 | `openssl x509 -in /* -noout -subject -enddate` | 老系统 openssl 不支持 `-ext` 时回退（T2-03） |
+
+## Agent 安装动作（T3-02）
+
+Agent 批量安装（`CollectTask.method = agent`）除上述只读探测命令（`uname -a`、`cat /etc/os-release`、`cat /etc/redhat-release`，Windows 为 `Win32_OperatingSystem` 查询）外，还需在目标主机执行两类受控动作：
+
+| 动作 | 命令模板 | 说明 |
+|---|---|---|
+| 安装 Agent | `curl -fsSL '<console>/api/v1/public/agents/install.sh' \| bash -s -- --token '<token>' --server '<host:8443>' --console '<console>' [--insecure]` | 仅由节点安装器按固定模板构造；`console` 必须为 `http(s)://` 地址，`server` 仅允许 `[A-Za-z0-9.:_-]`，`token` 仅允许 `[A-Za-z0-9._-]{16,128}`（防命令注入）；安装令牌来自 `CollectTask.install_token`（仅内存），不落节点磁盘/日志 |
+| 能力探测 | `/usr/local/bin/cma-agent --capabilities` | 解析内核/BTF/权限与回退原因，结果经 `AgentInstallBatch` 上报 |
+
+- 这两类动作不经过用户输入的任意命令或 shell 参数拼接，只接受上述固定模板；执行前后各生成一条 `AuditEntry`（命令中令牌以 `***` 脱敏，`result = ok|error`）随 `AuditBatch` 上报。
+- 安装脚本在目标主机内完成二进制下载、SHA-256 校验、systemd 服务单元写入与启动；脚本内容由控制台随镜像发布，目标主机不执行其他写操作。
 
 ## Linux sudo（PRD 3.2.3，仅此四条）
 

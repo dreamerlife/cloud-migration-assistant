@@ -544,6 +544,79 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/agents/install-tokens" : {
+      "post" : {
+        "tags" : [ "agent-controller" ],
+        "operationId" : "createInstallToken",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/InstallTokenRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseInstallTokenResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/agents/deploy" : {
+      "post" : {
+        "tags" : [ "agent-controller" ],
+        "operationId" : "deploy",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/DeployRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseDeployResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nodes/register" : {
       "post" : {
         "tags" : [ "node-registration-controller" ],
@@ -768,6 +841,51 @@
       "get" : {
         "tags" : [ "node-distribution-controller" ],
         "operationId" : "download",
+        "parameters" : [ {
+          "name" : "artifact",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/agents/install.sh" : {
+      "get" : {
+        "tags" : [ "agent-distribution-controller" ],
+        "operationId" : "installScript_1",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/agents/bin/{artifact}" : {
+      "get" : {
+        "tags" : [ "agent-distribution-controller" ],
+        "operationId" : "download_1",
         "parameters" : [ {
           "name" : "artifact",
           "in" : "path",
@@ -1724,6 +1842,180 @@
           "finishedAt" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "InstallTokenRequest" : {
+        "type" : "object",
+        "properties" : {
+          "nodeId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "maxUses" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "serverAddr" : {
+            "type" : "string"
+          },
+          "consoleUrl" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResponseInstallTokenResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/InstallTokenResponse"
+          }
+        }
+      },
+      "InstallTokenResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "token" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "maxUses" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "serverAddr" : {
+            "type" : "string"
+          },
+          "installCommand" : {
+            "type" : "string"
+          }
+        }
+      },
+      "DeployRequest" : {
+        "type" : "object",
+        "properties" : {
+          "nodeId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "method" : {
+            "type" : "string"
+          },
+          "targets" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "minItems" : 1
+          },
+          "credentialAlias" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "jumpHosts" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/JumpHostRequest"
+            }
+          },
+          "concurrency" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "fallbackToAgentless" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "credentialAlias", "nodeId", "targets" ]
+      },
+      "ApiResponseDeployResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/DeployResponse"
+          }
+        }
+      },
+      "DeployResponse" : {
+        "type" : "object",
+        "properties" : {
+          "deployTaskId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "agentlessTaskId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "tokenId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "tokenExpiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "supportedTargets" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "unsupportedSkipped" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SkippedHost"
+            }
+          },
+          "unsupportedSkippedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "agentlessFallbackCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "ebpfFallbackCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "SkippedHost" : {
+        "type" : "object",
+        "properties" : {
+          "target" : {
+            "type" : "string"
+          },
+          "osName" : {
+            "type" : "string"
+          },
+          "osVersion" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
           }
         }
       },

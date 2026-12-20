@@ -34,6 +34,7 @@ message NodeMessage {
     MigrationProgress migration_progress = 8;
     CertRenewRequest cert_renew_request = 9;
     CredentialResponse credential_response = 10;
+    AgentInstallBatch agent_install_batch = 11;
   }
   uint64 seq = 15;            // 断连续传序号，控制台按序号幂等写入
 }
@@ -98,6 +99,7 @@ message CollectTask {
   int32 perf_days = 8;               // 7 | 14 | 30
   int32 concurrency = 9;             // 默认 50，节点上限 200
   string operator = 10;              // 任务发起人（用户标识），写入命令审计
+  string install_token = 11;         // Agent 安装令牌（T3-02，仅内存与 mTLS 流，不落节点磁盘/日志）
 }
 message JumpHost { string address = 1; string credential_alias = 2; }
 
@@ -149,3 +151,19 @@ message AgentAck {
   string control_action = 2; // stop | uninstall
   string message = 3;
 }
+
+// Agent 安装结果上报（T3-02）：节点经 SSH/WinRM 探测目标系统后安装并执行 --capabilities 探测。
+message AgentInstallReport {
+  string task_id = 1;
+  string target = 2;
+  string action = 3;          // installed | skipped_agentless | failed
+  string reason = 4;
+  string os_name = 5;
+  string os_version = 6;
+  string arch = 7;
+  string mode = 8;            // ebpf+poll | poll
+  bool fallback = 9;
+  string fallback_reason = 10;
+  string agent_version = 11;
+}
+message AgentInstallBatch { repeated AgentInstallReport items = 1; }

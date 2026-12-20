@@ -83,6 +83,9 @@ chmod 600 "$CA_DIR/ca.key"
 | `agent_listen` | `:8443` | Agent 接入监听地址 |
 | `ssh_known_hosts` | （空） | 目标主机与跳板机的主机密钥校验文件（OpenSSH `known_hosts` 格式，T2-04）；**未配置且未显式跳过时默认拒绝未知主机密钥**。可用 `ssh-keyscan -p <端口> <主机> >> /etc/cma/known_hosts` 收集（非 22 端口条目形如 `[host]:port`） |
 | `ssh_insecure_ignore_host_key` | `false` | 显式跳过 SSH 主机密钥校验，**仅用于测试/临时环境**；启用时节点日志输出告警，生产环境不得开启 |
+| `agent_server_addr` | 由 `console` 推导 | Agent 批量安装时写入目标主机 `--server` 的采集节点地址 `host:8443`；留空时取 `console` 主机 + `:8443`（T3-02） |
+| `agent_install_console` | 由 `console` 推导 | 目标主机可达的控制台地址（Agent 安装脚本与二进制下载）；留空时取 `https://<console>`（T3-02） |
+| `agent_install_insecure` | `false` | 目标主机下载 Agent 时跳过控制台证书校验，**仅限自签证书的私有化部署**（T3-02） |
 
 节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。节点 gRPC keepalive 固定为 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`（ADR-09 第 5 节），用于发现半开连接；控制台侧对应放行配置见下文「节点网关 keepalive」。
 
@@ -139,7 +142,7 @@ f=$(mktemp) && curl -fsSL 'https://<控制台>/api/v1/public/nodes/install.sh' -
 rm -f "$f"
 ```
 
-- 分发包只放在控制台镜像的 `node-dist` 目录（`cma.node-gateway.node-dist-dir`，默认相对工作目录 `node-dist`，镜像内为 `/app/node-dist`），SaaS 与私有化都从控制台获取，不依赖外网。
+- 分发包只放在控制台镜像的 `node-dist` 目录（`cma.node-gateway.node-dist-dir`，默认相对工作目录 `node-dist`，镜像内为 `/app/node-dist`），SaaS 与私有化都从控制台获取，不依赖外网；`make node-dist` 同时构建 `cma-node-linux-{amd64,arm64}` 与 `cma-agent-linux-{amd64,arm64}`（T3-02）。
 - 控制器节点需为 Linux amd64 / arm64，且具备 `curl`、`sha256sum`（或 `shasum`）与 `sudo`（或 root）。
 - 控制台使用自签证书时勾选「跳过校验」：命令中的 `curl` 增加 `-k`，安装脚本向 `cma-node register` 传入 `--insecure`，并跳过安装包下载的证书校验。
 - 注册成功后脚本写入 `/etc/systemd/system/cma-node.service`（`ExecStart=/usr/local/bin/cma-node --mode <collect|migrate> --config <config>`，`Restart=always`），执行 `daemon-reload`、`enable` 并重启服务；无 systemd 时打印手动启动命令。`--mode` 由页面按所选节点模式传入，服务日志用 `journalctl -u cma-node -f` 查看。
@@ -251,6 +254,7 @@ Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端�
 | `--tls-cert` / `--tls-key` / `--tls-ca` / `--tls-server-name` | （空） | mTLS 客户端证书、私钥、CA 证书路径与服务端名称校验（`--tls=true` 时必填前三个） |
 | `--max-queue` | `512` | 上报有界内存队列最大批次数；满时丢弃最旧批次并计入 `reports_dropped`，保证内存 ≤ 100 MB |
 | `--work-dir` | （空） | Agent 工作目录（证书与数据）；远程 `uninstall` 时清理 |
+| `--token-file` | （空） | 安装令牌文件路径（T3-02 安装脚本写入 `/etc/cma-agent/token`，权限 600）；仅读入内存，不写日志，T3-03 用于换取 Agent 证书 |
 | `--service-unit` | （空） | systemd 服务单元文件路径；远程 `uninstall` 时删除并执行 `systemctl daemon-reload` |
 | `--config-interval` | `5m` | 本机 PRD 3.2.1 配置项采集上报间隔；`0` 关闭 |
 | `--disk-path` | `/` | 磁盘使用率（`disk_used`）采样挂载点 |
@@ -289,3 +293,9 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 ```
+
+Agent 安装与分发（T3-02）：
+
+- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认 `127.0.0.1:8443`）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认 `http://127.0.0.1:8080`）用于生成一键安装命令；`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`）为 Agent 二进制目录。compose 与 Helm 已同步。
+- 一键安装脚本 `GET /api/v1/public/agents/install.sh` 参数：`--token <安装令牌>`（必填，7 天有效）、`--server <采集节点 host:8443>`（必填）、`--console <控制台地址>`（必填）、`--work-dir`（默认 `/var/lib/cma-agent`）、`--config-dir`（默认 `/etc/cma-agent`）、`--proxy`、`--insecure`。脚本下载 `cma-agent-linux-<arch>` 并校验 SHA-256，安装到 `/usr/local/bin/cma-agent`，写入 `/etc/cma-agent/token`（0600）与 `cma-agent.service`（`--collector`、`--token-file`、`--work-dir`、`--service-unit`）。
+- 批量下发 `POST /projects/{projectId}/agents/deploy` 创建 `method=agent` 任务，节点按 vault 凭据类型经 SSH/WinRM 探测目标系统后执行同一安装脚本与 `cma-agent --capabilities`，结果经 `AgentInstallBatch` 回传：回退轮询的主机写 `host.agent_mode/agent_fallback` 并在 `flags` 追加「依赖不完整」；3.2.2 不支持或 Windows 原生 Agent 未实现的主机自动跳过并创建无代理回退任务（T3-02）。

@@ -83,8 +83,8 @@ public class AgentInstallService {
         this.projectGuard = projectGuard;
         this.auditService = auditService;
         this.clock = clock;
-        this.defaultServerAddr = defaultServerAddr;
-        this.defaultConsoleUrl = defaultConsoleUrl;
+        this.defaultServerAddr = blankOrDefault(defaultServerAddr, "127.0.0.1:8443");
+        this.defaultConsoleUrl = blankOrDefault(defaultConsoleUrl, "http://127.0.0.1:8080");
     }
 
     public record CreateTokenCommand(UUID nodeId, Integer maxUses, String serverAddr, String consoleUrl) {
@@ -120,7 +120,7 @@ public class AgentInstallService {
 
         String installCommand = "curl -fsSL " + consoleUrl + "/api/v1/public/agents/install.sh"
                 + " | sudo bash -s -- --token " + plainToken
-                + " --server " + serverAddr;
+                + " --server " + serverAddr + " --console " + consoleUrl;
 
         auditService.record(tenantId, actor, projectId, AuditActions.AGENT_INSTALL_TOKEN,
                 record.id().toString(), Map.of(
@@ -178,6 +178,9 @@ public class AgentInstallService {
         UUID tokenId = null;
         Instant tokenExpiresAt = null;
         UUID deployTaskId = null;
+        CollectTask agentTask = null;
+        CollectTask fallbackTask = null;
+        int agentlessFallbackCount = 0;
         if (!supported.isEmpty()) {
             String plainToken = TokenDigests.randomToken();
             tokenExpiresAt = now.plus(TOKEN_TTL);
@@ -190,28 +193,36 @@ public class AgentInstallService {
             CollectTaskOptions options = new CollectTaskOptions(
                     alias, jumpHosts, List.of("agent_install", "capabilities_probe"),
                     CollectTaskOptions.DEFAULT_PERF_DAYS, concurrency);
-            CollectTask agentTask = new CollectTask(
+            agentTask = new CollectTask(
                     Ids.uuidv7(), tenantId, projectId, command.nodeId(),
                     "Agent 批量下发", "agent", supported, options,
                     CollectTaskStatus.PENDING, 0, List.of(), actor, null, now, now, null, null);
-            persistAndDispatch(agentTask);
             deployTaskId = agentTask.id();
+            try {
+                persistAndDispatch(agentTask, plainToken);
+            } catch (RuntimeException e) {
+                tokenRepository.delete(tenantId, projectId, tokenId);
+                throw e;
+            }
         }
 
-        UUID agentlessTaskId = null;
-        int agentlessFallbackCount = 0;
         if (fallbackToAgentless && !skipped.isEmpty()) {
             List<String> skippedTargets = skipped.stream().map(AgentDeployResult.SkippedTarget::target).toList();
             CollectTaskOptions options = new CollectTaskOptions(
                     alias, jumpHosts, List.of(), CollectTaskOptions.DEFAULT_PERF_DAYS, concurrency);
-            CollectTask fallbackTask = new CollectTask(
+            fallbackTask = new CollectTask(
                     Ids.uuidv7(), tenantId, projectId, command.nodeId(),
                     "Agent 不支持系统回退无代理采集", method, skippedTargets, options,
                     CollectTaskStatus.PENDING, 0, List.of(), actor, null, now, now, null, null);
-            persistAndDispatch(fallbackTask);
-            agentlessTaskId = fallbackTask.id();
+            try {
+                persistAndDispatch(fallbackTask, null);
+            } catch (RuntimeException e) {
+                rollbackDispatched(tenantId, projectId, command.nodeId(), agentTask, tokenId);
+                throw e;
+            }
             agentlessFallbackCount = skippedTargets.size();
         }
+        UUID agentlessTaskId = fallbackTask == null ? null : fallbackTask.id();
 
         int ebpfFallbackCount = hostSupportRepository.countFallbackHosts(tenantId, projectId, supported);
 
@@ -235,14 +246,102 @@ public class AgentInstallService {
         hostSupportRepository.recordCapabilities(tenantId, projectId, hostId, mode, fallback, fallbackReason);
     }
 
-    private void persistAndDispatch(CollectTask task) {
+    /** 节点上报的 Agent 安装结果（AgentInstallReport）。 */
+    public record InstallReport(String taskId, String target, String action, String reason,
+                                String osName, String osVersion, String arch,
+                                String mode, boolean fallback, String fallbackReason, String agentVersion) {
+    }
+
+    /**
+     * 处理节点经 AgentInstallBatch 上报的安装结果（T3-02）：
+     * 1. installed：按目标解析主机并记录能力（回退轮询标记「依赖不完整」）；
+     * 2. skipped_agentless：自动为不支持系统创建无代理采集回退任务并计数。
+     */
+    public void applyInstallReports(UUID tenantId, UUID projectId, UUID nodeId, List<InstallReport> reports) {
+        if (reports == null || reports.isEmpty()) {
+            return;
+        }
+        List<String> skippedTargets = new ArrayList<>();
+        String sourceTaskId = null;
+        for (InstallReport report : reports) {
+            if (report == null || report.target() == null || report.target().isBlank()) {
+                continue;
+            }
+            if ("installed".equals(report.action())) {
+                hostSupportRepository.findHostIdByTarget(tenantId, projectId, report.target())
+                        .ifPresent(hostId -> recordCapabilities(tenantId, projectId, hostId,
+                                report.mode(), report.fallback(), report.fallbackReason()));
+            } else if ("skipped_agentless".equals(report.action())) {
+                skippedTargets.add(report.target().trim());
+                if (sourceTaskId == null) {
+                    sourceTaskId = report.taskId();
+                }
+            }
+        }
+        if (!skippedTargets.isEmpty()) {
+            createRuntimeAgentlessFallback(tenantId, projectId, nodeId, sourceTaskId, skippedTargets);
+        }
+    }
+
+    private void createRuntimeAgentlessFallback(UUID tenantId, UUID projectId, UUID nodeId,
+                                                String sourceTaskId, List<String> targets) {
+        CollectTask source = null;
+        if (sourceTaskId != null && !sourceTaskId.isBlank()) {
+            try {
+                source = taskRepository.find(tenantId, projectId, UUID.fromString(sourceTaskId)).orElse(null);
+            } catch (IllegalArgumentException ignored) {
+                source = null;
+            }
+        }
+        if (source == null) {
+            return;
+        }
+        CollectTaskOptions opts = source.options();
+        String fallbackMethod = credentialRepository.find(tenantId, projectId, opts.credentialAlias())
+                .map(meta -> meta.type() == CredentialType.WINRM_PASSWORD ? "winrm" : "ssh")
+                .orElse(null);
+        if (fallbackMethod == null) {
+            return;
+        }
+        List<CollectTaskJumpHost> jumps = "ssh".equals(fallbackMethod) ? opts.jumpHosts() : List.of();
+        Instant now = clock.instant();
+        CollectTaskOptions fallbackOpts = new CollectTaskOptions(
+                opts.credentialAlias(), jumps, List.of(), opts.perfDays(), opts.concurrency());
+        CollectTask fallback = new CollectTask(
+                Ids.uuidv7(), tenantId, projectId, nodeId,
+                "Agent 不支持系统回退无代理采集", fallbackMethod, targets, fallbackOpts,
+                CollectTaskStatus.PENDING, 0, List.of(), source.createdBy(), null, now, now, null, null);
+        persistAndDispatch(fallback, null);
+        auditService.record(tenantId, source.createdBy(), projectId, AuditActions.AGENT_DEPLOY,
+                fallback.id().toString(), Map.of(
+                        "autoFallback", true,
+                        "sourceTaskId", sourceTaskId == null ? "" : sourceTaskId,
+                        "unsupportedSkippedCount", targets.size()));
+    }
+
+    private void rollbackDispatched(UUID tenantId, UUID projectId, UUID nodeId,
+                                    CollectTask agentTask, UUID tokenId) {
+        if (agentTask != null) {
+            try {
+                nodeTaskChannel.cancel(tenantId, projectId, nodeId, agentTask.id().toString());
+            } catch (RuntimeException ignored) {
+                // 回滚尽力而为：任务可能尚未开始或节点已断开
+            }
+            taskRepository.delete(tenantId, projectId, agentTask.id());
+        }
+        if (tokenId != null) {
+            tokenRepository.delete(tenantId, projectId, tokenId);
+        }
+    }
+
+    private void persistAndDispatch(CollectTask task, String installToken) {
         taskRepository.insert(task);
         try {
             CollectTaskOptions opts = task.options();
             nodeTaskChannel.dispatch(task.tenantId(), task.projectId(), task.nodeId(), new CollectTaskDispatch(
                     task.id().toString(), task.projectId().toString(), task.method(), task.targets(),
                     opts.credentialAlias(), opts.jumpHosts(), opts.items(), opts.perfDays(),
-                    opts.concurrency(), task.createdBy().toString()));
+                    opts.concurrency(), task.createdBy().toString(), installToken));
         } catch (RuntimeException e) {
             taskRepository.delete(task.tenantId(), task.projectId(), task.id());
             throw e;

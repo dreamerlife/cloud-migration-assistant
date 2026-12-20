@@ -2,6 +2,7 @@ package com.cma.discovery.domain;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -15,6 +16,9 @@ public interface AgentHostSupportRepository {
     List<KnownHost> findByProject(UUID tenantId, UUID projectId);
 
     int countFallbackHosts(UUID tenantId, UUID projectId, Collection<String> targets);
+
+    /** 按目标（IP 或主机名，忽略大小写）解析项目内主机标识 */
+    Optional<UUID> findHostIdByTarget(UUID tenantId, UUID projectId, String target);
 
     void recordCapabilities(UUID tenantId, UUID projectId, UUID hostId,
                             String mode, boolean fallback, String fallbackReason);

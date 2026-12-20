@@ -63,4 +63,10 @@ public class JdbcAgentInstallTokenRepository implements AgentInstallTokenReposit
                 tenantId, tokenId, Timestamp.from(now));
         return updated == 1;
     }
+
+    @Override
+    public void delete(UUID tenantId, UUID projectId, UUID tokenId) {
+        jdbc.update("delete from agent_install_token where tenant_id = ? and project_id = ? and id = ?",
+                tenantId, projectId, tokenId);
+    }
 }

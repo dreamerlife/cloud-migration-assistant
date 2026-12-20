@@ -180,6 +180,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/agents/install-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createInstallToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/agents/deploy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nodes/register": {
         parameters: {
             query?: never;
@@ -316,6 +348,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["download"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/agents/install.sh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["installScript_1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/agents/bin/{artifact}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["download_1"];
         put?: never;
         post?: never;
         delete?: never;
@@ -688,6 +752,72 @@ export interface components {
             startedAt?: string;
             /** Format: date-time */
             finishedAt?: string;
+        };
+        InstallTokenRequest: {
+            /** Format: uuid */
+            nodeId?: string;
+            /** Format: int32 */
+            maxUses?: number;
+            serverAddr?: string;
+            consoleUrl?: string;
+        };
+        ApiResponseInstallTokenResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["InstallTokenResponse"];
+        };
+        InstallTokenResponse: {
+            /** Format: uuid */
+            id?: string;
+            token?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** Format: int32 */
+            maxUses?: number;
+            serverAddr?: string;
+            installCommand?: string;
+        };
+        DeployRequest: {
+            /** Format: uuid */
+            nodeId: string;
+            method?: string;
+            targets: string[];
+            credentialAlias: string;
+            jumpHosts?: components["schemas"]["JumpHostRequest"][];
+            /** Format: int32 */
+            concurrency?: number;
+            fallbackToAgentless?: boolean;
+        };
+        ApiResponseDeployResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["DeployResponse"];
+        };
+        DeployResponse: {
+            /** Format: uuid */
+            deployTaskId?: string;
+            /** Format: uuid */
+            agentlessTaskId?: string;
+            /** Format: uuid */
+            tokenId?: string;
+            /** Format: date-time */
+            tokenExpiresAt?: string;
+            supportedTargets?: string[];
+            unsupportedSkipped?: components["schemas"]["SkippedHost"][];
+            /** Format: int32 */
+            unsupportedSkippedCount?: number;
+            /** Format: int32 */
+            agentlessFallbackCount?: number;
+            /** Format: int32 */
+            ebpfFallbackCount?: number;
+        };
+        SkippedHost: {
+            target?: string;
+            osName?: string;
+            osVersion?: string;
+            reason?: string;
         };
         NodeRegistrationRequest: {
             token: string;
@@ -1369,6 +1499,58 @@ export interface operations {
             };
         };
     };
+    createInstallToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["InstallTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseInstallTokenResponse"];
+                };
+            };
+        };
+    };
+    deploy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDeployResponse"];
+                };
+            };
+        };
+    };
     register: {
         parameters: {
             query?: never;
@@ -1556,6 +1738,48 @@ export interface operations {
         };
     };
     download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+        };
+    };
+    installScript_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+        };
+    };
+    download_1: {
         parameters: {
             query?: never;
             header?: never;

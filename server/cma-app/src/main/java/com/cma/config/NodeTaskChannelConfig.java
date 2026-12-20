@@ -29,7 +29,8 @@ public class NodeTaskChannelConfig {
                         .addAllItems(dispatch.items())
                         .setPerfDays(dispatch.perfDays())
                         .setConcurrency(dispatch.concurrency())
-                        .setOperator(empty(dispatch.operator()));
+                        .setOperator(empty(dispatch.operator()))
+                        .setInstallToken(empty(dispatch.installToken()));
                 for (CollectTaskJumpHost jump : dispatch.jumpHosts()) {
                     builder.addJumpHosts(JumpHost.newBuilder()
                             .setAddress(empty(jump.address()))

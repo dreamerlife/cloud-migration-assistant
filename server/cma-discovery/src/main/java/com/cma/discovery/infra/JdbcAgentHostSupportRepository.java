@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -63,6 +64,20 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
             }
         }
         return count;
+    }
+
+    @Override
+    public Optional<UUID> findHostIdByTarget(UUID tenantId, UUID projectId, String target) {
+        if (target == null || target.isBlank()) {
+            return Optional.empty();
+        }
+        String value = target.trim();
+        List<UUID> rows = jdbc.query(
+                "select id from host where tenant_id = ? and project_id = ?"
+                        + " and (host(ip) = ? or lower(hostname) = lower(?)) limit 1",
+                (rs, rowNum) -> rs.getObject("id", UUID.class),
+                tenantId, projectId, value, value);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
     @Override

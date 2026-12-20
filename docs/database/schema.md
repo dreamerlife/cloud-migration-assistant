@@ -24,6 +24,7 @@
 | [`node_directory`](#node_directory) | 节点目录（握手前按 node_id 解析租户；不启用行级安全） | — |
 | [`node_upload`](#node_upload) | 上报序号账本（按序号幂等） | — |
 | [`credential`](#credential) | 凭据元数据（控制台只存别名与必要元数据，T2-01） | — |
+| [`agent_install_token`](#agent_install_token) | Agent 安装令牌（只存 SHA-256 摘要，7 天有效，T3-02） | — |
 | [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
@@ -204,6 +205,25 @@
 
 索引：`credential_node_idx (tenant_id, node_id)`。
 
+### agent_install_token
+
+Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限制使用次数；启用并强制行级安全（策略与 V6 一致）。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| node_id | `uuid` | — | 关联的采集节点（可空） |
+| token_hash | `varchar(64)` | not null unique | 令牌 SHA-256 摘要（不存明文） |
+| max_uses | `int` | not null default 1 | 最大使用次数（批量下发按支持主机数） |
+| used_count | `int` | not null default 0 | 已使用次数（令牌换证时递增，T3-03） |
+| expires_at | `timestamptz` | not null | 到期时间（创建后 7 天） |
+| created_by | `uuid` | not null | 创建人 |
+| created_at | `timestamptz` | not null default now() | — |
+
+索引：`agent_install_token_project_idx (tenant_id, project_id, created_at desc)`。
+
 ### application
 
 应用（重要性、使用 SaaS 替代）
@@ -264,6 +284,9 @@
 | strategy | `varchar(16)` | — | 冗余当前策略，加速列表 |
 | field_sources | `jsonb` | not null default '{}' | 逐字段取值来源 `{field: source}`（T2-08） |
 | roles | `varchar(16)[]` | not null default '{}' | 主机角色（`database` / `cache` / `file` / `web` / `app`，按顺序，T2-09 推断） |
+| agent_mode | `varchar(32)` | — | Agent 采集模式：`ebpf+poll` / `poll`（T3-02） |
+| agent_fallback | `boolean` | not null default false | 是否因内核/BTF/权限原因回退轮询（T3-02，回退时 `flags` 追加「依赖不完整」） |
+| agent_fallback_reason | `varchar(255)` | — | Agent 回退原因摘要（T3-02） |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |
 | （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |

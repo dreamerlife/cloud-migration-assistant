@@ -28,6 +28,9 @@ type ReporterConfig struct {
 	MaxQueue    int
 	RetryMin    time.Duration
 	RetryMax    time.Duration
+	// InstallToken 安装令牌（T3-02 安装脚本写入令牌文件，T3-03 用于换取 Agent 客户端证书）；
+	// 仅保存在内存，不写日志、不回传。
+	InstallToken string
 }
 
 func (c ReporterConfig) normalize() ReporterConfig {

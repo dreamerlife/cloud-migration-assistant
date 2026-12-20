@@ -20,9 +20,9 @@ create index agent_install_token_project_idx
 
 alter table agent_install_token enable row level security;
 alter table agent_install_token force row level security;
-create policy tenant_isolation on agent_install_token
-    using (tenant_id = current_setting('app.tenant_id')::uuid)
-    with check (tenant_id = current_setting('app.tenant_id')::uuid);
+create policy tenant_isolation on agent_install_token using
+    (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+    with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 alter table host add column if not exists agent_mode varchar(32);
 alter table host add column if not exists agent_fallback boolean not null default false;

@@ -4,6 +4,7 @@ import com.cma.auth.app.AuthService;
 import com.cma.auth.app.InvitationAcceptService;
 import com.cma.config.OpenApiConfig;
 import com.cma.discovery.api.CollectTaskStream;
+import com.cma.discovery.app.AgentInstallService;
 import com.cma.discovery.app.CollectTaskService;
 import com.cma.discovery.app.CredentialService;
 import com.cma.discovery.app.HostQueryService;
@@ -147,6 +148,11 @@ class OpenApiExportTest {
         @Bean
         HostQueryService hostQueryService() {
             return Mockito.mock(HostQueryService.class);
+        }
+
+        @Bean
+        AgentInstallService agentInstallService() {
+            return Mockito.mock(AgentInstallService.class);
         }
     }
 

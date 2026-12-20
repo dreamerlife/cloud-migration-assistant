@@ -90,6 +90,25 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 - **远程控制**：`AgentAck.control_action` 取 `stop`（停止采集并退出）或 `uninstall`（停止并清理工作目录/证书与配置的 systemd 服务单元）；`message` 为可读说明。
 - **平台边界**：T3-01 的 Agent 采集实现基于 Linux procfs / sock_diag / eBPF（x86_64、ARM64）；Windows 主机由无代理 WinRM 采集（T2-05）覆盖，Windows 原生 Agent 实现不在 T3-01 范围。
 
+### Agent 安装流程（T3-02）
+
+控制台 `POST /projects/{projectId}/agents/install-tokens` 生成 7 天有效的安装令牌（库中只存 SHA-256 摘要）与一键安装命令；`POST /projects/{projectId}/agents/deploy` 创建 `method = agent` 的 `CollectTask`（随 `CollectTask.install_token` 下发令牌）并针对已知的 PRD 3.2.2 不支持主机创建无代理回退任务。
+
+```
+控制台 ── CollectTask(method=agent, items=[agent_install, capabilities_probe], install_token) ──► 节点
+节点 ── SSH/WinRM 连接目标主机 ──► 探测 OS/架构（只读白名单命令）
+节点 ── 支持：在目标主机执行 `curl <console>/api/v1/public/agents/install.sh | bash -s -- --token ... --server ... --console ...`
+节点 ── 安装后执行 `<agent_path> --capabilities` 解析能力 ──► AgentInstallBatch(installed, mode, fallback, fallback_reason)
+节点 ── 不支持（CentOS 6/RHEL 6/Windows Server 2008 R2 及更早/32 位/Windows 原生 Agent 未实现）──► AgentInstallBatch(skipped_agentless, reason)
+控制台 ── 收到 installed：写 host.agent_mode/agent_fallback，回退时 flags 追加「依赖不完整」
+控制台 ── 收到 skipped_agentless：自动创建无代理采集回退任务（method 按凭据类型取 ssh/winrm）并写审计
+```
+
+- 节点按 vault 凭据类型选择传输通道：`winrm_password` 走 WinRM（T2-05），其余走 SSH（T2-03，支持 T2-04 多级跳板机）。
+- 安装脚本从控制台 `/api/v1/public/agents/install.sh` 获取，下载同版本 `cma-agent` 并校验 SHA-256，写入安装令牌文件与 systemd 服务单元（`--token-file`）。
+- 节点执行安装动作与 `--capabilities` 探测时生成 `AuditEntry`（命令中令牌以 `***` 脱敏）随 `AuditBatch` 上报；`result` 取 `ok` / `error`。
+- `AgentInstallBatch` 按 `(node_id, seq)` 幂等入账；重复序号不重复创建回退任务。
+
 
 ## 3. 消息
 
@@ -107,6 +126,7 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 | migration_progress | `MigrationProgress` | 8 | — |
 | cert_renew_request | `CertRenewRequest` | 9 | 证书续签（T1-08）：提交 CSR，私钥不离开节点；`seq` 必须为 0 |
 | credential_response | `CredentialResponse` | 10 | 凭据保存/删除确认（T2-01）：`seq` 必须为 0，不入上报账本 |
+| agent_install_batch | `AgentInstallBatch` | 11 | Agent 安装结果与能力探测上报（T3-02），业务上报 `seq > 0` |
 | seq | `uint64` | 15 | 断连续传序号，仅业务上报携带且必须 > 0；握手、心跳、续签请求与凭据确认均为 0 |
 
 ### ConsoleMessage
@@ -197,6 +217,7 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 | perf_days | `int32` | 8 | 7 / 14 / 30 |
 | concurrency | `int32` | 9 | 默认 50，节点上限 200（超出按上限执行，T2-02） |
 | operator | `string` | 10 | 任务发起人（用户标识 UUID），写入命令审计的 `operator`（T2-02） |
+| install_token | `string` | 11 | Agent 安装令牌（T3-02）：仅 `method=agent` 任务携带，只在节点内存与 mTLS 流中流转，不写节点磁盘/日志，命令审计中脱敏 |
 
 ### JumpHost
 
@@ -386,3 +407,25 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 | ok | `bool` | 1 | — |
 | control_action | `string` | 2 | 远程控制动作（T3-01 追加）：`stop` / `uninstall` |
 | message | `string` | 3 | 可读说明（T3-01 追加） |
+
+### AgentInstallBatch
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| items | `repeated AgentInstallReport` | 1 | Agent 安装结果（T3-02） |
+
+### AgentInstallReport
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| task_id | `string` | 1 | 对应 CollectTask 标识 |
+| target | `string` | 2 | 目标 IP / 主机名 |
+| action | `string` | 3 | `installed` / `skipped_agentless` / `failed` |
+| reason | `string` | 4 | 跳过或失败原因 |
+| os_name | `string` | 5 | 探测到的操作系统名称 |
+| os_version | `string` | 6 | 操作系统版本 |
+| arch | `string` | 7 | 架构（`x86_64` / `aarch64` / `i686` 等） |
+| mode | `string` | 8 | 能力探测模式：`ebpf+poll` / `poll` |
+| fallback | `bool` | 9 | 是否回退轮询（true 时控制台标记「依赖不完整」） |
+| fallback_reason | `string` | 10 | 回退原因 |
+| agent_version | `string` | 11 | Agent 版本（可空） |

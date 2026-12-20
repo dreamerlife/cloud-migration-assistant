@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/pprof"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -47,6 +48,7 @@ func main() {
 	tlsServerName := flag.String("tls-server-name", "", "mTLS 服务端名称校验")
 	maxQueue := flag.Int("max-queue", 512, "上报有界缓冲队列最大批次数（防 OOM）")
 	workDir := flag.String("work-dir", "", "Agent 工作目录（证书与数据，远程 uninstall 清理）")
+	tokenFile := flag.String("token-file", "", "安装令牌文件路径（T3-02 安装脚本写入，T3-03 用于换取 Agent 证书）")
 	serviceUnit := flag.String("service-unit", "", "systemd 服务单元文件路径（远程 uninstall 清理，可空）")
 	configInterval := flag.Duration("config-interval", 5*time.Minute, "本机配置项（PRD 3.2.1）采集上报间隔，0 表示关闭")
 	diskPath := flag.String("disk-path", "/", "磁盘使用率采样挂载点")
@@ -99,6 +101,19 @@ func main() {
 		if h, err := os.Hostname(); err == nil {
 			reportHost = h
 		}
+	}
+
+	installToken := ""
+	if *tokenFile != "" {
+		data, err := os.ReadFile(*tokenFile)
+		if err != nil {
+			log.Fatalf("read token file: %v", err)
+		}
+		installToken = strings.TrimSpace(string(data))
+		if installToken == "" {
+			log.Fatalf("token file is empty: %s", *tokenFile)
+		}
+		log.Printf("agent: install token loaded from %s", *tokenFile)
 	}
 
 	var eventsFile *os.File
@@ -168,14 +183,15 @@ func main() {
 			}
 		}
 		reporter = agent.NewReporter(agent.ReporterConfig{
-			Addr:        *collectorAddr,
-			HostIP:      reportHost,
-			TLSEnabled:  *tlsEnabled,
-			TLSCertFile: *tlsCert,
-			TLSKeyFile:  *tlsKey,
-			TLSCAFile:   *tlsCA,
-			ServerName:  *tlsServerName,
-			MaxQueue:    *maxQueue,
+			Addr:         *collectorAddr,
+			HostIP:       reportHost,
+			TLSEnabled:   *tlsEnabled,
+			TLSCertFile:  *tlsCert,
+			TLSKeyFile:   *tlsKey,
+			TLSCAFile:    *tlsCA,
+			ServerName:   *tlsServerName,
+			MaxQueue:     *maxQueue,
+			InstallToken: installToken,
 		}, ctrl)
 	}
 

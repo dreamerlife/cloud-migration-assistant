@@ -21,6 +21,12 @@ type Config struct {
 	SSHKnownHosts string
 	// SSHInsecureIgnoreHostKey 显式跳过主机密钥校验（仅测试/临时环境；默认 false 拒绝未知主机密钥）
 	SSHInsecureIgnoreHostKey bool
+	// AgentServerAddr 目标主机可达的采集节点地址 host:8443（Agent 安装后上报地址，T3-02）；空则取 console 主机 + :8443
+	AgentServerAddr string
+	// AgentInstallConsole 目标主机可达的控制台地址（Agent 一键安装脚本与二进制下载，T3-02）；空则取 https://<console>
+	AgentInstallConsole string
+	// AgentInstallInsecure 目标主机下载 Agent 时跳过控制台证书校验（仅自签证书私有化部署，T3-02）
+	AgentInstallInsecure bool
 }
 
 func Load(path string) (*Config, error) {
@@ -58,6 +64,12 @@ func Load(path string) (*Config, error) {
 			c.SSHKnownHosts = v
 		case "ssh_insecure_ignore_host_key":
 			c.SSHInsecureIgnoreHostKey = v == "true" || v == "1" || strings.EqualFold(v, "yes")
+		case "agent_server_addr":
+			c.AgentServerAddr = v
+		case "agent_install_console":
+			c.AgentInstallConsole = v
+		case "agent_install_insecure":
+			c.AgentInstallInsecure = v == "true" || v == "1" || strings.EqualFold(v, "yes")
 		}
 	}
 	return c, sc.Err()

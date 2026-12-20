@@ -13,4 +13,7 @@ public interface AgentInstallTokenRepository {
     Optional<AgentInstallToken> findByTokenHash(UUID tenantId, String tokenHash);
 
     boolean consumeOne(UUID tenantId, UUID tokenId, java.time.Instant now);
+
+    /** 删除令牌（下发失败回滚用） */
+    void delete(UUID tenantId, UUID projectId, UUID tokenId);
 }

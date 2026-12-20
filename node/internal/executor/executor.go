@@ -46,6 +46,7 @@ type Task struct {
 	Items           []string
 	PerfDays        int32
 	Concurrency     int32
+	InstallToken    string
 }
 
 // FromProto 把协议 CollectTask 转为执行器任务。
@@ -68,6 +69,7 @@ func FromProto(task *nodev1.CollectTask) Task {
 		Items:           append([]string(nil), task.GetItems()...),
 		PerfDays:        task.GetPerfDays(),
 		Concurrency:     task.GetConcurrency(),
+		InstallToken:    task.GetInstallToken(),
 	}
 }
 
@@ -364,6 +366,7 @@ func (e *Executor) runHost(ctx context.Context, task Task, target string) outcom
 		JumpHosts:       task.JumpHosts,
 		Items:           task.Items,
 		PerfDays:        task.PerfDays,
+		InstallToken:    task.InstallToken,
 	}
 	out := outcome{target: target}
 	session, err := e.collector.Open(hostCtx, req)
@@ -380,7 +383,7 @@ func (e *Executor) runHost(ctx context.Context, task Task, target string) outcom
 	guarded := &guardedRunner{ctx: hostCtx, osName: session.OS(), session: session, audit: audit}
 	result, err := e.collector.Collect(hostCtx, req, session, guarded)
 	out.result = result
-	out.audits = audit.entries
+	out.audits = append(audit.entries, result.Audits...)
 	if err != nil {
 		if errors.Is(hostCtx.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("host timeout: %w", context.DeadlineExceeded)
@@ -449,5 +452,24 @@ func (e *Executor) emitHostResults(taskID string, out outcome) {
 		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_AuditBatch{
 			AuditBatch: &nodev1.AuditBatch{Items: out.audits},
 		}})
+	}
+	if len(out.result.AgentInstalls) > 0 {
+		batch := &nodev1.AgentInstallBatch{}
+		for _, report := range out.result.AgentInstalls {
+			batch.Items = append(batch.Items, &nodev1.AgentInstallReport{
+				TaskId:         report.TaskID,
+				Target:         report.Target,
+				Action:         report.Action,
+				Reason:         report.Reason,
+				OsName:         report.OSName,
+				OsVersion:      report.OSVersion,
+				Arch:           report.Arch,
+				Mode:           report.Mode,
+				Fallback:       report.Fallback,
+				FallbackReason: report.FallbackReason,
+				AgentVersion:   report.AgentVersion,
+			})
+		}
+		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_AgentInstallBatch{AgentInstallBatch: batch}})
 	}
 }
