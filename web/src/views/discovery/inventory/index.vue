@@ -120,25 +120,23 @@
       </div>
     </el-card>
 
-    <HostDetailDrawer v-model="detailVisible" :detail="detail" :loading="detailLoading" />
   </div>
 </template>
 
 <script setup lang="ts">
   import { computed, reactive, ref, watch } from 'vue'
+  import { useRouter } from 'vue-router'
   import dayjs from 'dayjs'
   import IconSettings from '~icons/ri/settings-3-line'
   import {
     HOST_ROLE_LABEL,
     HOST_SOURCE_LABEL,
     hostApi,
-    type HostDetail,
     type HostFilterOptions,
     type HostQueryParams,
     type HostSummary
   } from '@/api/hosts'
   import { useSession } from '@/stores/session'
-  import HostDetailDrawer from './HostDetailDrawer.vue'
 
   interface ColumnDef {
     key: string
@@ -160,6 +158,7 @@
   ]
   const DEFAULT_VISIBLE = ['hostname', 'ip', 'os', 'spec', 'roles', 'sources']
 
+  const router = useRouter()
   const session = useSession()
 
   const hosts = ref<HostSummary[]>([])
@@ -266,22 +265,8 @@
   )
 
   // ---------- 主机详情 ----------
-  const detailVisible = ref(false)
-  const detailLoading = ref(false)
-  const detail = ref<HostDetail | null>(null)
-
-  async function openDetail(row: HostSummary) {
-    detail.value = null
-    detailVisible.value = true
-    if (!session.projectId) return
-    detailLoading.value = true
-    try {
-      detail.value = await hostApi.detail(session.projectId, row.id)
-    } catch {
-      // 错误提示由请求层统一给出
-    } finally {
-      detailLoading.value = false
-    }
+  function openDetail(row: HostSummary) {
+    void router.push({ name: 'discovery-inventory-detail', params: { id: row.id } })
   }
 
   function sourceLabel(source: string): string {

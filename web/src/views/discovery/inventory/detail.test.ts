@@ -1,0 +1,244 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { ElLoadingDirective } from 'element-plus/es/components/loading/index'
+import { makeProject } from '@/test/factories'
+import { vPerm } from '@/directives/perm'
+import type { HostDetail } from '@/api/hosts'
+
+const hostApi = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), filters: vi.fn() }))
+const routerPush = vi.hoisted(() => vi.fn())
+const route = vi.hoisted(() => ({ params: { id: 'h1' } as Record<string, string> }))
+
+vi.mock('vue-router', () => ({
+  useRoute: () => route,
+  useRouter: () => ({ push: routerPush })
+}))
+
+vi.mock('@/api/hosts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/hosts')>()
+  return { ...actual, hostApi }
+})
+
+import DetailView from './HostDetail.vue'
+import { useSession } from '@/stores/session'
+
+function makeDetail(overrides: Partial<HostDetail> = {}): HostDetail {
+  return {
+    host: {
+      id: 'h1',
+      projectId: 'p1',
+      ip: '10.0.0.5',
+      hostname: 'db-01',
+      osName: 'centos',
+      osVersion: '7.9',
+      vcpu: 4,
+      memGb: 8,
+      appId: 'a1',
+      appName: '核心系统',
+      sources: ['ssh', 'agent'],
+      flags: ['闲置'],
+      roles: ['database'],
+      fieldSources: { os_name: 'ssh', vcpu: 'agent' },
+      updatedAt: '2026-12-18T00:00:00Z'
+    },
+    middleware: [
+      {
+        type: 'mysql',
+        version: '8.0.36',
+        instanceKey: 'pid:300',
+        evidence: { processName: 'mysqld', ports: [3306] }
+      }
+    ],
+    processes: [
+      { pid: 300, user: 'mysql', comm: 'mysqld', args: '/usr/sbin/mysqld' },
+      { pid: 400, user: 'root', comm: 'sshd', args: '/usr/sbin/sshd -D' }
+    ],
+    ports: [
+      { protocol: 'tcp', address: '0.0.0.0', port: 3306, process: 'mysqld', pid: 300 },
+      { protocol: 'udp', address: '127.0.0.53', port: 53, process: 'systemd-resolved', pid: 200 }
+    ],
+    ...overrides
+  }
+}
+
+function mountView(projectId: string | null = 'p1') {
+  setActivePinia(createPinia())
+  const session = useSession()
+  session.setProjects(projectId ? [makeProject({ id: projectId, role: 'ENGINEER' })] : [])
+  const wrapper = mount(DetailView, {
+    global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
+  })
+  return { wrapper, session }
+}
+
+function button(wrapper: VueWrapper, text: string) {
+  const found = wrapper.findAll('button').find((item) => item.text().includes(text))
+  if (!found) throw new Error(`未找到按钮：${text}`)
+  return found
+}
+
+async function openTab(wrapper: VueWrapper, label: string) {
+  const tab = wrapper.findAll('.el-tabs__item').find((item) => item.text().includes(label))
+  if (!tab) throw new Error(`未找到页签：${label}`)
+  await tab.trigger('click')
+  await flushPromises()
+}
+
+describe('资源详情页', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    route.params.id = 'h1'
+    hostApi.detail.mockResolvedValue(makeDetail())
+  })
+
+  it('按路由参数加载主机详情并展示概览、字段来源与页签', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    expect(hostApi.detail).toHaveBeenCalledWith('p1', 'h1')
+    const text = wrapper.text()
+    expect(text).toContain('db-01')
+    expect(text).toContain('10.0.0.5')
+    expect(text).toContain('centos 7.9')
+    expect(text).toContain('4C / 8GB')
+    expect(text).toContain('核心系统')
+    expect(text).toContain('数据库')
+    expect(text).toContain('SSH')
+    expect(text).toContain('Agent')
+    expect(text).toContain('闲置')
+    expect(text).toContain('字段来源')
+    expect(text).toContain('操作系统')
+    expect(text).toContain('vCPU')
+    expect(text).toContain('中间件与数据库 (1)')
+    expect(text).toContain('进程列表 (2)')
+    expect(text).toContain('监听端口 (2)')
+  })
+
+  it('中间件页签展示类型、版本与端口', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    await openTab(wrapper, '中间件与数据库')
+    const text = wrapper.text()
+    expect(text).toContain('MySQL')
+    expect(text).toContain('8.0.36')
+    expect(text).toContain('3306')
+  })
+
+  it('进程列表支持按进程名、参数与用户筛选', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    await openTab(wrapper, '进程列表')
+
+    const input = wrapper.find('input[placeholder="进程名 / 参数 / 用户"]')
+    await input.setValue('sshd')
+    await flushPromises()
+    expect(wrapper.text()).toContain('/usr/sbin/sshd -D')
+    expect(wrapper.text()).not.toContain('/usr/sbin/mysqld')
+
+    await input.setValue('mysql')
+    await flushPromises()
+    expect(wrapper.text()).toContain('/usr/sbin/mysqld')
+    expect(wrapper.text()).not.toContain('/usr/sbin/sshd -D')
+  })
+
+  it('监听端口支持按协议与关键字筛选', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    await openTab(wrapper, '监听端口')
+
+    const select = wrapper.findComponent({ name: 'ElSelect' })
+    select.vm.$emit('update:modelValue', 'udp')
+    await flushPromises()
+    expect(wrapper.text()).toContain('127.0.0.53')
+    expect(wrapper.text()).not.toContain('0.0.0.0')
+
+    select.vm.$emit('update:modelValue', '')
+    await flushPromises()
+    const input = wrapper.find('input[placeholder="地址 / 端口 / 进程"]')
+    await input.setValue('3306')
+    await flushPromises()
+    expect(wrapper.text()).toContain('0.0.0.0')
+    expect(wrapper.text()).not.toContain('127.0.0.53')
+  })
+
+  it('返回按钮回到资源清单，刷新重新加载详情', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    await wrapper.find('button[aria-label="返回资源清单"]').trigger('click')
+    expect(routerPush).toHaveBeenCalledWith({ name: 'discovery-inventory' })
+
+    hostApi.detail.mockClear()
+    await button(wrapper, '刷新').trigger('click')
+    await flushPromises()
+    expect(hostApi.detail).toHaveBeenCalledWith('p1', 'h1')
+  })
+
+  it('加载失败显示错误与重试，重试成功后恢复内容', async () => {
+    hostApi.detail.mockRejectedValueOnce(new Error('boom'))
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('加载失败')
+
+    hostApi.detail.mockResolvedValueOnce(makeDetail())
+    await button(wrapper, '重试').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('db-01')
+    expect(wrapper.text()).not.toContain('加载失败')
+  })
+
+  it('空数据展示空态与零计数', async () => {
+    hostApi.detail.mockResolvedValue(
+      makeDetail({
+        middleware: [],
+        processes: [],
+        ports: [],
+        host: {
+          ...makeDetail().host,
+          hostname: null,
+          ip: null,
+          roles: [],
+          sources: [],
+          flags: [],
+          fieldSources: {},
+          appName: null
+        }
+      })
+    )
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('资源详情')
+    expect(text).toContain('中间件与数据库 (0)')
+    expect(text).toContain('进程列表 (0)')
+    expect(text).toContain('监听端口 (0)')
+    expect(text).toContain('暂无数据')
+  })
+
+  it('缺少项目或路由参数时不请求详情', async () => {
+    const { wrapper } = mountView(null)
+    await flushPromises()
+    expect(hostApi.detail).not.toHaveBeenCalled()
+
+    route.params.id = ''
+    const { wrapper: noId } = mountView('p1')
+    await flushPromises()
+    expect(hostApi.detail).not.toHaveBeenCalled()
+    expect(noId.text()).toContain('资源详情')
+    expect(wrapper.exists()).toBe(true)
+  })
+
+  it('切换项目时重新加载当前主机详情', async () => {
+    const { wrapper, session } = mountView()
+    await flushPromises()
+    hostApi.detail.mockClear()
+
+    session.setProjects([makeProject({ id: 'p2', role: 'ENGINEER' })])
+    await flushPromises()
+    expect(hostApi.detail).toHaveBeenCalledWith('p2', 'h1')
+    expect(wrapper.exists()).toBe(true)
+  })
+})
