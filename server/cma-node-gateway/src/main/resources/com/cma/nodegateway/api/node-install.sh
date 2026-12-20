@@ -4,7 +4,7 @@
 set -euo pipefail
 
 usage() {
-  echo "用法：install.sh --token <令牌> --console <控制台地址> --name <节点名称> [--grpc-addr <host:port>] [--config <路径>] [--data-dir <目录>] [--proxy <代理>] [--insecure]" >&2
+  echo "用法：install.sh --token <令牌> --console <控制台地址> --name <节点名称> --mode <collect|migrate> [--grpc-addr <host:port>] [--config <路径>] [--data-dir <目录>] [--proxy <代理>] [--insecure]" >&2
 }
 
 require_value() {
@@ -19,6 +19,7 @@ TOKEN=""
 CONSOLE=""
 GRPC_ADDR=""
 NAME=""
+MODE="collect"
 CONFIG="/etc/cma/node.yaml"
 DATA_DIR="/var/lib/cma"
 PROXY=""
@@ -44,6 +45,11 @@ while [ "$#" -gt 0 ]; do
     --name)
       require_value "$@"
       NAME="$2"
+      shift 2
+      ;;
+    --mode)
+      require_value "$@"
+      MODE="$2"
       shift 2
       ;;
     --config)
@@ -80,6 +86,10 @@ done
 [ -n "$TOKEN" ] || { echo "缺少 --token" >&2; usage; exit 2; }
 [ -n "$CONSOLE" ] || { echo "缺少 --console" >&2; usage; exit 2; }
 [ -n "$NAME" ] || { echo "缺少 --name" >&2; usage; exit 2; }
+case "$MODE" in
+  collect|migrate) ;;
+  *) echo "--mode 取值为 collect 或 migrate" >&2; usage; exit 2 ;;
+esac
 
 case "$CONSOLE" in
   http://*|https://*) ;;
@@ -175,3 +185,31 @@ if [ "$INSECURE" -eq 1 ]; then
   REGISTER_ARGS+=(--insecure)
 fi
 as_root "$INSTALL_DIR/cma-node" "${REGISTER_ARGS[@]}"
+
+NODE_BIN="$INSTALL_DIR/cma-node"
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  UNIT_FILE="$TMP_DIR/cma-node.service"
+  cat > "$UNIT_FILE" <<EOF
+[Unit]
+Description=Cloud Migration Assistant Node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$NODE_BIN --mode $MODE --config $CONFIG
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  as_root install -m 0644 "$UNIT_FILE" /etc/systemd/system/cma-node.service
+  as_root systemctl daemon-reload
+  as_root systemctl enable cma-node.service >/dev/null
+  as_root systemctl restart cma-node.service
+  echo "已安装并启动 systemd 服务 cma-node.service（日志：journalctl -u cma-node -f）"
+else
+  echo "未检测到 systemd，请手动启动节点：$NODE_BIN --mode $MODE --config $CONFIG"
+fi

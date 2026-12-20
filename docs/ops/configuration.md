@@ -133,6 +133,7 @@ f=$(mktemp) && curl -fsSL 'https://<控制台>/api/v1/public/nodes/install.sh' -
   --console 'https://<控制台>' \
   --grpc-addr '<host:port>' \
   --name 'web-01' \
+  --mode 'collect' \
   --config /etc/cma/node.yaml \
   --data-dir /var/lib/cma
 rm -f "$f"
@@ -141,6 +142,7 @@ rm -f "$f"
 - 分发包只放在控制台镜像的 `node-dist` 目录（`cma.node-gateway.node-dist-dir`，默认相对工作目录 `node-dist`，镜像内为 `/app/node-dist`），SaaS 与私有化都从控制台获取，不依赖外网。
 - 控制器节点需为 Linux amd64 / arm64，且具备 `curl`、`sha256sum`（或 `shasum`）与 `sudo`（或 root）。
 - 控制台使用自签证书时勾选「跳过校验」：命令中的 `curl` 增加 `-k`，安装脚本向 `cma-node register` 传入 `--insecure`，并跳过安装包下载的证书校验。
+- 注册成功后脚本写入 `/etc/systemd/system/cma-node.service`（`ExecStart=/usr/local/bin/cma-node --mode <collect|migrate> --config <config>`，`Restart=always`），执行 `daemon-reload`、`enable` 并重启服务；无 systemd 时打印手动启动命令。`--mode` 由页面按所选节点模式传入，服务日志用 `journalctl -u cma-node -f` 查看。
 - 安装脚本等价于直接执行 `cma-node register`，其余参数见下表。
 
 ```bash

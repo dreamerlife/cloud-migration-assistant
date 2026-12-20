@@ -214,6 +214,7 @@
       `  --console ${shellQuote(consoleOrigin)} \\`,
       `  --grpc-addr ${shellQuote(form.grpcAddress.trim())} \\`,
       `  --name ${shellQuote(form.name.trim())} \\`,
+      `  --mode ${shellQuote(form.mode)} \\`,
       '  --config /etc/cma/node.yaml \\',
       '  --data-dir /var/lib/cma'
     ]
