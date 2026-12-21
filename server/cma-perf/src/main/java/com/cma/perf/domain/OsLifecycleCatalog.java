@@ -67,14 +67,17 @@ public final class OsLifecycleCatalog {
         }
         String os = normalizeOs(osName);
         String rawVer = osVersion.trim().toLowerCase(Locale.ROOT);
+        String rawName = osName.trim().toLowerCase(Locale.ROOT);
 
         LocalDate exact = eolByKey.get(os + "|" + rawVer);
         if (exact != null) {
             return Optional.of(exact);
         }
         if ("windows server".equals(os)) {
+            // 真实 Windows 采集数据：os_name=Caption（如 Microsoft Windows Server 2012 R2 Standard），
+            // os_version=Version（如 6.3.9600 / 10.0.17763），年份在产品名中而非版本号中。
             for (String candidate : new String[]{"2008 r2", "2012 r2", "2016", "2019", "2022"}) {
-                if (rawVer.contains(candidate)) {
+                if (rawVer.contains(candidate) || rawName.contains(candidate)) {
                     return Optional.ofNullable(eolByKey.get(os + "|" + candidate));
                 }
             }
@@ -82,7 +85,7 @@ public final class OsLifecycleCatalog {
         if ("kylin".equals(os) && rawVer.contains("10")) {
             return Optional.ofNullable(eolByKey.get("kylin|v10"));
         }
-        if ("uos".equals(os) && rawVer.contains("20")) {
+        if ("uos".equals(os) && (rawVer.contains("20") || rawVer.contains("1050"))) {
             return Optional.ofNullable(eolByKey.get("uos|v20"));
         }
         Matcher mm = MAJOR_MINOR_PATTERN.matcher(rawVer);
@@ -122,6 +125,12 @@ public final class OsLifecycleCatalog {
         }
         if (s.contains("debian")) {
             return "debian";
+        }
+        if (s.contains("rocky")) {
+            return "rocky";
+        }
+        if (s.contains("almalinux") || s.contains("alma linux") || s.startsWith("alma")) {
+            return "alma";
         }
         if (s.contains("windows")) {
             return "windows server";

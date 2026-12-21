@@ -317,6 +317,17 @@ class CloudSyncIT extends IntegrationTestBase {
         assertEquals(40101, call(HttpMethod.POST, path, null,
                 triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14)).getBody().path("code").asInt());
 
+        // 查询接口：VIEW 角色可查；客户角色未定版返回 40303；非成员 40301
+        for (String query : List.of("cloud-resources", "cloud-supplements")) {
+            String queryPath = "/api/v1/projects/" + projectId + "/" + query;
+            assertEquals(HttpStatus.OK,
+                    call(HttpMethod.GET, queryPath, engineer.token(), null).getStatusCode());
+            assertEquals(40303, call(HttpMethod.GET, queryPath, customer.token(), null)
+                    .getBody().path("code").asInt());
+            assertEquals(40301, call(HttpMethod.GET, queryPath, outsider.token(), null)
+                    .getBody().path("code").asInt());
+        }
+
         // 参数校验
         assertEquals(40001, call(HttpMethod.POST, path, engineer.token(),
                 triggerBody(nodeId, "aws", List.of("cn-hangzhou"), "ali-ro", 14)).getBody().path("code").asInt());

@@ -6,7 +6,7 @@
 
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-  import * as echarts from 'echarts/core'
+  import { init as initChart, use as useECharts } from 'echarts/core'
   import { LineChart } from 'echarts/charts'
   import { GridComponent, MarkAreaComponent, TooltipComponent } from 'echarts/components'
   import { CanvasRenderer } from 'echarts/renderers'
@@ -14,7 +14,7 @@
   import type { HostMetricGap, HostMetricPoint } from '@/api/hosts'
   import { formatMetricValue, type MetricChartLine, type MetricUnit } from './hostMetrics'
 
-  echarts.use([LineChart, GridComponent, TooltipComponent, MarkAreaComponent, CanvasRenderer])
+  useECharts([LineChart, GridComponent, TooltipComponent, MarkAreaComponent, CanvasRenderer])
 
   const props = defineProps<{
     unit: MetricUnit
@@ -24,7 +24,8 @@
   }>()
 
   const chartRef = ref<HTMLDivElement | null>(null)
-  let chart: ReturnType<typeof echarts.init> | null = null
+  let chart: ReturnType<typeof initChart> | null = null
+  let resizeObserver: ResizeObserver | null = null
 
   const hasData = computed(() =>
     props.lines.some((line) => (props.pointsByMetric[line.metric]?.length ?? 0) > 0)
@@ -120,7 +121,7 @@
     }
     void nextTick(() => {
       if (!chartRef.value) return
-      if (!chart) chart = echarts.init(chartRef.value)
+      if (!chart) chart = initChart(chartRef.value)
       chart.setOption(buildOption(), true)
     })
   }
@@ -129,13 +130,22 @@
     chart?.resize()
   }
 
+  function observeResize() {
+    if (resizeObserver || !chartRef.value || typeof ResizeObserver === 'undefined') return
+    resizeObserver = new ResizeObserver(onResize)
+    resizeObserver.observe(chartRef.value)
+  }
+
   onMounted(() => {
     window.addEventListener('resize', onResize)
+    observeResize()
     renderChart()
   })
 
   onBeforeUnmount(() => {
     window.removeEventListener('resize', onResize)
+    resizeObserver?.disconnect()
+    resizeObserver = null
     chart?.dispose()
     chart = null
   })

@@ -58,8 +58,11 @@ func TestControlHandler(t *testing.T) {
 func TestControlHandlerUninstallRemovesServiceUnit(t *testing.T) {
 	dir := t.TempDir()
 	workDir := filepath.Join(dir, "work")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		t.Fatal(err)
+	configDir := filepath.Join(dir, "config")
+	for _, path := range []string{workDir, configDir} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	unit := filepath.Join(dir, "cma-agent.service")
 	if err := os.WriteFile(unit, []byte("[Unit]\n"), 0o644); err != nil {
@@ -67,12 +70,18 @@ func TestControlHandlerUninstallRemovesServiceUnit(t *testing.T) {
 	}
 	stopped := 0
 	reloaded := 0
+	var systemctlCalls []string
 	h := &ControlHandler{
 		WorkDir:     workDir,
+		ConfigDir:   configDir,
 		ServiceUnit: unit,
 		OnStop:      func() { stopped++ },
 		ReloadService: func() error {
 			reloaded++
+			return nil
+		},
+		Systemctl: func(args ...string) error {
+			systemctlCalls = append(systemctlCalls, args...)
 			return nil
 		},
 	}
@@ -82,10 +91,31 @@ func TestControlHandlerUninstallRemovesServiceUnit(t *testing.T) {
 	if stopped != 1 || reloaded != 1 {
 		t.Fatalf("stopped=%d reloaded=%d, want 1/1", stopped, reloaded)
 	}
-	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
-		t.Fatalf("workDir still exists")
+	for _, path := range []string{workDir, configDir, unit} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists after uninstall", path)
+		}
 	}
-	if _, err := os.Stat(unit); !os.IsNotExist(err) {
-		t.Fatalf("service unit still exists")
+	if len(systemctlCalls) == 0 || systemctlCalls[0] != "disable" {
+		t.Fatalf("expected systemctl disable on uninstall, got %v", systemctlCalls)
+	}
+}
+
+func TestControlHandlerStopDisablesSystemdService(t *testing.T) {
+	stopped := 0
+	var calls [][]string
+	h := &ControlHandler{
+		ServiceUnit: "/etc/systemd/system/cma-agent.service",
+		OnStop:      func() { stopped++ },
+		Systemctl: func(args ...string) error {
+			calls = append(calls, append([]string(nil), args...))
+			return nil
+		},
+	}
+	if err := h.Handle(ControlActionStop); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if stopped != 1 || len(calls) < 2 || calls[0][0] != "disable" || calls[1][0] != "stop" {
+		t.Fatalf("unexpected stop behavior: stopped=%d calls=%v", stopped, calls)
 	}
 }

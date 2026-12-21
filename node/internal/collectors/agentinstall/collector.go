@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"regexp"
 	"strings"
 	"time"
@@ -165,7 +166,7 @@ func (c *Collector) collectLinux(ctx context.Context, req executor.Request, sess
 	if !tokenPattern.MatchString(req.InstallToken) {
 		return executor.CollectResult{}, errors.New("agentinstall: invalid or missing install token")
 	}
-	installCmd, err := c.buildInstallCommand(req.InstallToken)
+	installCmd, err := c.buildInstallCommand(req.InstallToken, req.Target)
 	if err != nil {
 		return executor.CollectResult{}, err
 	}
@@ -242,7 +243,7 @@ func (c *Collector) collectWindows(ctx context.Context, req executor.Request,
 	}}}, nil
 }
 
-func (c *Collector) buildInstallCommand(token string) (string, error) {
+func (c *Collector) buildInstallCommand(token, target string) (string, error) {
 	console := strings.TrimRight(strings.TrimSpace(c.opts.ConsoleURL), "/")
 	if !strings.HasPrefix(console, "http://") && !strings.HasPrefix(console, "https://") {
 		return "", fmt.Errorf("agentinstall: invalid console url %q", c.opts.ConsoleURL)
@@ -254,6 +255,9 @@ func (c *Collector) buildInstallCommand(token string) (string, error) {
 	scriptURL := console + "/api/v1/public/agents/install.sh"
 	cmd := "curl -fsSL " + shellQuote(scriptURL) + " | bash -s -- --token " + shellQuote(token) +
 		" --server " + shellQuote(server) + " --console " + shellQuote(console)
+	if ip := net.ParseIP(strings.TrimSpace(target)); ip != nil {
+		cmd += " --host-ip " + shellQuote(ip.String())
+	}
 	if c.opts.Insecure {
 		cmd += " --insecure"
 	}

@@ -331,4 +331,37 @@ describe('http 请求封装', () => {
     ).resolves.toEqual(['/projects/a', '/projects/b'])
     expect(refresh).toHaveBeenCalledTimes(1)
   })
+
+  it('文本与 Blob 请求失败时解析 JSON 错误信封保留业务错误码', async () => {
+    const textAdapter: AxiosAdapter = async (config) => {
+      const response = responseOf(
+        config,
+        JSON.stringify(envelope(40303, null, '仅能查看已定版结果')),
+        403
+      )
+      throw new AxiosError('Request failed', AxiosError.ERR_BAD_REQUEST, config, undefined, response)
+    }
+    const textError = (await http
+      .get('/projects/1/hosts/sudoers', { adapter: textAdapter, responseType: 'text' })
+      .catch((e) => e)) as ApiError
+    expect(textError.code).toBe(40303)
+    expect(textError.message).toBe('仅能查看已定版结果')
+
+    const blobAdapter: AxiosAdapter = async (config) => {
+      const response = responseOf(
+        config,
+        new Blob([JSON.stringify(envelope(40302, null, '项目已归档，数据只读'))], {
+          type: 'application/json'
+        }),
+        403
+      )
+      throw new AxiosError('Request failed', AxiosError.ERR_BAD_REQUEST, config, undefined, response)
+    }
+    const blobError = (await http
+      .get('/templates/inventory', { adapter: blobAdapter, responseType: 'blob' })
+      .catch((e) => e)) as ApiError
+    expect(blobError.code).toBe(40302)
+    expect(blobError.message).toBe('项目已归档，数据只读')
+    expect(toastError).toHaveBeenCalledWith('项目已归档，数据只读')
+  })
 })

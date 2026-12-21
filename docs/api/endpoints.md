@@ -89,7 +89,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 导出返回 `text/csv`（UTF-8 带 BOM）附件 `audit-logs.csv`，表头为「时间,操作人,动作,对象,详情」；导出动作本身写入一条 `EXPORT` 审计。归档项目仍可查询与导出。
 
-已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`、凭据使用 `CREDENTIAL_USE`（T2-01）、采集命令 `COLLECT_COMMAND`（T2-02）；人工调整、定版、模型调用在对应任务落地时接入（`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
+已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`、凭据使用 `CREDENTIAL_USE`（T2-01）、采集命令 `COLLECT_COMMAND`（T2-02）、Agent 安装令牌 `AGENT_INSTALL_TOKEN`（T3-02）、Agent 批量下发 `AGENT_DEPLOY`（T3-02）、Agent 远程控制 `AGENT_CONTROL`（T3-01、T3-03）、云 API 同步 `CLOUD_SYNC`（T3-04）、资产清单导入 `INVENTORY_IMPORT` / `INVENTORY_IMPORT_APPLY`（T3-09）；人工调整、定版、模型调用在对应任务落地时接入（`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
 
 ## 采集任务
 
@@ -138,23 +138,23 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 ## 主机与清单
 
-计划任务：T3-09
+计划任务：无（T3-08、T3-09、T3-16 已实现；导出清单待后续任务）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
 | GET | `/projects/{projectId}/hosts` | 主机列表（筛选、分页） | VIEW | 已实现（T2-11） |
 | GET | `/projects/{projectId}/hosts/{hostId}` | 主机详情 | VIEW | 已实现（T2-11） |
-| GET | `/projects/{projectId}/hosts/sudoers` | 下载 PRD 3.2.3 只读 sudoers 配置片段（`VIEW`，仅含 4 条只读命令；客户角色 40303，非成员 40301，归档只读可访问） | — | 已实现（T3-08） |
+| GET | `/projects/{projectId}/hosts/sudoers` | 下载 PRD 3.2.3 只读 sudoers 配置片段（仅含 4 条只读命令；客户角色 40303，非成员 40301，归档只读可访问） | VIEW | 已实现（T3-08） |
 | GET | `/projects/{projectId}/hosts/filters` | 主机筛选项（应用、来源、标签） | VIEW | 已实现（T2-11） |
 | GET | `/projects/{projectId}/hosts/{hostId}/metrics` | 主机性能曲线、统计值与缺失时段（`days=7/14/30`，默认 14；`metrics` 可选筛选；客户 40303、非成员 40301、跨项目 40401、归档只读） | VIEW | 已实现（T3-16） |
 | GET | `/projects/{projectId}/hosts/export` | 导出清单 | VIEW | 计划 |
-| GET | `/templates/inventory` | 清单模板下载（PRD 3.2.4 + ADR-13 对象存储桶 sheet，`poi-ooxml`） | — | 已实现（T3-09） |
+| GET | `/templates/inventory` | 清单模板下载（PRD 3.2.4 + ADR-13 对象存储桶 sheet，`poi-ooxml`） | 登录即可 | 已实现（T3-09） |
 | POST | `/projects/{projectId}/inventory-imports` | 上传清单并比对（xlsx/csv，≤2000 行，超限/非法 `40003`，归档 `40302`） | TASK | 已实现（T3-09） |
 | POST | `/projects/{projectId}/inventory-imports/{importId}/apply` | 确认合并与逐条冲突解决（写 `inventory_adjustment` 与审计） | TASK | 已实现（T3-09） |
 
 - 模板下载 `GET /api/v1/templates/inventory`：需登录（任意已登录用户），返回 `cma-inventory-template.xlsx`（`资产清单` 与 `对象存储桶` 两个 sheet，PRD 3.2.4 + ADR-13 缺失项列）。
-- 上传 `POST /projects/{projectId}/inventory-imports`：`multipart/form-data` 字段 `file`，支持 `.xlsx` / `.csv`，文件 ≤ 10MB（控制台 `spring.servlet.multipart.max-file-size=10MB`、`max-request-size=12MB`）、数据行 ≤ 2000，超限/格式非法/环境值非法/仅表头返回 `40003`；CSV/XLSX 单元格对 `=`/`+`/`-`/`@` 开头内容加前导单引号防公式注入。返回 `{ id, projectId, filename, status, totalRows, matchedCount, uncollectedCount, extraCount, conflictCount, bucketRowCount, matched[], uncollected[], extra[], conflicts[], createdAt }`，四类明细项含 `key`（如 `row-6`）、`ip`、`hostname`、`row`、`conflicts[{field, collectedValue, importValue}]`。
-- 确认合并 `POST /projects/{projectId}/inventory-imports/{importId}/apply`：请求体 `{ "decisions": [{ "key": "row-6", "field": "hostname"|"app_name", "choice": "collected"|"import" }] }`（缺省按 `collected`）；返回 `{ id, status, createdHosts, flaggedExtra, resolvedConflicts, importedBuckets }`。合并行为：清单有未采集 → 新建主机并标记 `未采集`、应用不存在自动创建；已采集清单无 → 标记 `清单外`；`import` 来源字段不覆盖更高优先级来源（`agent`/`ssh`/`winrm`/`cloud_api`）已有字段，仅用户显式选择 `import` 时覆盖并写 `field_sources=import`；每条冲突写 `inventory_adjustment`，上传/合并分别写审计 `INVENTORY_IMPORT` / `INVENTORY_IMPORT_APPLY`；保留 `host_snapshot(source=import)`；对象存储桶 sheet 按 `provider + region + bucketName` upsert `cloud_resource(resource_kind=bucket)`（与云同步同一行，payload 含 `object_count`/`size_bytes`/`storage_class`/`source=customer_import`）。重复确认返回 `40001`，归档 `40302`，跨项目 `40401`，非成员 `40301`。
+- 上传 `POST /projects/{projectId}/inventory-imports`：`multipart/form-data` 字段 `file`，支持 `.xlsx` / `.csv`，文件 ≤ 10MB（控制台 `spring.servlet.multipart.max-file-size=10MB`、`max-request-size=12MB`；超过 10MB 由容器拦截返回 `41301`）、数据行 ≤ 2000，行数超限/格式非法/环境值非法/仅表头返回 `40003`；CSV/XLSX 单元格对 `=`/`+`/`-`/`@` 开头内容加前导单引号防公式注入。返回 `{ id, projectId, filename, status, totalRows, matchedCount, uncollectedCount, extraCount, conflictCount, bucketRowCount, matched[], uncollected[], extra[], conflicts[], createdAt }`，四类明细项含 `key`（如 `row-6`）、`ip`、`hostname`、`row`、`conflicts[{field, collectedValue, importValue}]`。
+- 确认合并 `POST /projects/{projectId}/inventory-imports/{importId}/apply`：请求体 `{ "decisions": [{ "key": "row-6", "field": "hostname"|"app_name", "choice": "collected"|"import" }] }`（缺省按 `collected`；字段或取值非法返回 `40001` 且字段定位 `decisions`）；返回 `{ id, status, createdHosts, flaggedExtra, resolvedConflicts, importedBuckets }`。合并行为：清单有未采集 → 新建主机并标记 `未采集`、应用不存在自动创建；已采集清单无 → 标记 `清单外`；`import` 来源字段不覆盖更高优先级来源（`agent`/`ssh`/`winrm`/`cloud_api`）已有字段，仅用户显式选择 `import` 时覆盖并写 `field_sources=import`；每条冲突写 `inventory_adjustment`，上传/合并分别写审计 `INVENTORY_IMPORT` / `INVENTORY_IMPORT_APPLY`；保留 `host_snapshot(source=import)`；对象存储桶 sheet 按 `provider + region + bucketName` upsert `cloud_resource(resource_kind=bucket)`（与云同步同一行，payload 含 `object_count`/`size_bytes`/`storage_class`/`source=customer_import`）。重复确认返回 `40001`，归档 `40302`，跨项目 `40401`，非成员 `40301`。
 
 - 列表查询参数：通用分页 `page` / `size`（按 `updatedAt` 倒序，`size` ≤ 100）、`keyword`（主机名 / IP / 操作系统模糊匹配，忽略 `%`、`_` 通配）、`source`（`agent` / `ssh` / `winrm` / `cloud_api` / `import`，非法返回 `40001`）、`appId`、`tag`（主机 `flags` 标签）。列表项为 `{ id, projectId, ip, hostname, osName, osVersion, vcpu, memGb, appId, appName, sources, flags, roles, fieldSources, updatedAt }`。
 - 主机详情为 `{ host: 列表项, middleware: [{ type, version, instanceKey, evidence }], processes: [{ pid, user, comm, args }], ports: [{ protocol, address, port, process, pid }], disks: [{ name, type, model, sizeBytes, rotational, mountpoint }], partitions: [{ device, mountpoint, fstype, sizeBytes, usedBytes, availableBytes }] }`；`middleware` 来自 T2-09 识别结果（`host_middleware`），`processes`、`ports`、`disks`、`partitions` 取来源优先级最高的有效快照（`host_snapshot`，规则同 T2-09 识别）；`disks`/`partitions` 解析快照 `resources.disks`、`resources.partitions`（Linux `lsblk`/`df`，Windows `Win32_DiskDrive`/`Win32_LogicalDisk`）。
@@ -165,12 +165,13 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 ## Agent
 
-计划任务：T3-02（已实现）
+计划任务：无（T3-02、T3-03 已实现）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
 | POST | `/projects/{projectId}/agents/install-tokens` | 生成 7 天安装令牌与一键安装命令 | TASK | 已实现（T3-02） |
 | POST | `/projects/{projectId}/agents/deploy` | 批量下发：经 SSH/WinRM 探测系统，自动跳过 3.2.2 不支持主机改走无代理并计数 | TASK | 已实现（T3-02） |
+| POST | `/projects/{projectId}/agents/control` | Agent 远程控制：`stop` 停止采集 / `uninstall` 卸载并清理服务、证书与工作目录（广播到项目在线采集节点，Agent 下次上报 Ack 返回） | TASK | 已实现（T3-01、T3-03） |
 | GET | `/public/agents/install.sh` | Agent 一键安装脚本 | 免认证 | 已实现（T3-02） |
 | GET | `/public/agents/bin/{artifact}` | Agent 二进制（`cma-agent-linux-amd64`、`cma-agent-linux-arm64`） | 免认证 | 已实现（T3-02） |
 | GET | `/public/agents/bin/{artifact}.sha256` | Agent 二进制 SHA-256 校验和（`<hex>  cma-agent`） | 免认证 | 已实现（T3-02） |
@@ -178,6 +179,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 - 生成安装令牌请求体 `{ "nodeId"?, "maxUses"?, "serverAddr"?, "consoleUrl"? }`（`maxUses` 1~1000，默认 100），返回 `{ id, token, expiresAt, maxUses, serverAddr, installCommand }`；令牌明文只返回一次，仓储只保存 SHA-256 摘要，有效期 7 天；`installCommand` 形如 `curl -fsSL <console>/api/v1/public/agents/install.sh | sudo bash -s -- --token <令牌> --server <采集节点地址> --console <console>`。
 - 批量下发请求体 `{ "nodeId", "method": "ssh"|"winrm", "targets", "credentialAlias", "jumpHosts"?, "concurrency"?, "fallbackToAgentless"? }`，返回 `{ deployTaskId, agentlessTaskId, tokenId, tokenExpiresAt, supportedTargets, unsupportedSkipped, unsupportedSkippedCount, agentlessFallbackCount, ebpfFallbackCount }`：已采集过的目标按 `host` 表 OS 信息预筛选 PRD 3.2.2 不支持系统（CentOS 6 及更早、RHEL 6 及更早、Windows Server 2008 R2 及更早、32 位），跳过安装并为这些目标创建无代理采集任务（`method = 请求 method`）；支持的目标创建 `method = agent` 任务并随 `CollectTask.install_token` 下发安装令牌。节点侧探测到的不支持系统经 `AgentInstallBatch` 上报后自动创建无代理回退任务。
+- 远程控制请求体 `{ "hostId", "action": "stop"|"uninstall" }`，返回 `{ hostId, hostIp, action }`：按主机当前 IP 经项目内在线的采集节点下发 `ConsoleMessage.agent_control_request`，无在线采集节点返回 `50301`，主机不存在或缺少 IP 返回 `40401`，参数非法 `40001`；写审计 `AGENT_CONTROL`（只记 hostId/hostIp/action）。
 - 归档项目写操作返回 `40302`；仅交付工程师（`TASK`）可调用；跨项目不可用（`40301`/`40401`）。
 - 安装包分发为免认证接口：`GET /public/agents/install.sh` 返回一键安装脚本（`text/x-shellscript`）；`GET /public/agents/bin/cma-agent-linux-{amd64,arm64}` 返回二进制，`.sha256` 后缀返回 `<hex>  cma-agent` 校验和；`GET /public/agents/ca.crt` 返回 CA 证书（PEM，安装脚本写入 `/etc/cma-agent/ca.crt` 供 Agent 校验节点证书链，T3-03）。控制台镜像未随附对应二进制时返回 `50305`，未知文件名返回 `40401`。
 
@@ -281,7 +283,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 ## 云 API 同步
 
-计划任务：T3-04 ~ T3-07
+计划任务：无（T3-04 ~ T3-07 已实现）
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
@@ -290,6 +292,6 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | GET | `/projects/{projectId}/cloud-supplements` | 查询 ADR-13 缺失项与补齐来源 | VIEW | 已实现（T3-04） |
 
 - 触发同步请求体 `{ "nodeId", "provider": "aliyun"|"huawei"|"tencent"|"ctyun", "regions": ["cn-hangzhou", ...], "credentialAlias", "perfDays"?: 7|14|30 }`（`perfDays` 默认 14）：`credentialAlias` 必须是绑定在该 `nodeId` 上的 `cloud_ak_sk` 凭据（AK/SK 只经内存与节点 mTLS 流进入节点 vault，控制台只存别名与元数据，不落库、不写日志/审计）；创建 `CollectTask(method=cloud_api, targets=[provider:region], items=[cloud_resources, metrics], perfDays)` 并下发到节点，返回任务；节点离线返回 `50301` 且回滚任务；写审计 `CLOUD_SYNC`（只记 provider/nodeId/regions/perfDays）。
-- 权限与归档：触发 `TASK`、查询 `VIEW`；非项目成员 `40301`，归档项目触发同步 `40302`；参数非法返回 `40001`。
+- 权限与归档：触发 `TASK`、查询 `VIEW`（客户角色未定版读取云资源/缺失项返回 `40303`）；非项目成员 `40301`，归档项目触发同步 `40302`；参数非法返回 `40001`。
 - 查询返回：`cloud-resources` 为 `{id, provider, region, resourceKind, resourceId, name, payloadJson, syncedAt}`（`resourceKind` 取 `disk`/`vpc`/`subnet`/`security_group`/`load_balancer`/`eip`/`bucket`）；`cloud-supplements` 为 `{id, provider, region, item, reason, fallback, updatedAt}`（`fallback` 取 `host_collect`/`customer_import`/`monitor_api`/`none`）。
-- 入库路径：节点执行 `cloud_api` 任务，实例经 `HostBatch(source=cloud_api)` 走多来源合并（优先级 `agent > ssh/winrm > cloud_api > import`，同步触发中间件识别）；首条实例记录或无实例时 `cloud.summary=true` 的地域摘要记录携带 `cloud_resources` 与 `supplements`，控制台入库 `cloud_resource`/`cloud_sync_supplement`（摘要记录不创建主机）；近 14 天监控经 `MetricBatch` 上报（控制台指标入库由 T3-12 接线）。华为云（T3-05）：`project_id` 按凭据 AK 经 IAM 自动解析，EIP 走 VPC 终端节点，OBS `GetBucketStorage` 缺失与 Telescope 未安装的内存/磁盘指标以 `supplements`（`host_collect`/`none`）上报。腾讯云（T3-06）：CPU 使用免组件 `BaseCpuUsage`，内存/磁盘依赖监控组件（`host_collect`），COS 桶对象数/容量/存储类型缺失以 `customer_import` 上报供 T3-09 导入补齐。天翼云（T3-07）：`region` 为资源池 `RegionID`，监控维度键 `uuid`；ZOS 未开通（`RegionNotOrdered`）或桶统计缺失记入 `cloud_errors` 与 `customer_import` 缺失项且不中断其他资源，UVP VMTools 未安装时内存/磁盘指标以 `host_collect` 上报。
+- 入库路径：节点执行 `cloud_api` 任务，实例经 `HostBatch(source=cloud_api)` 走多来源合并（优先级 `agent > ssh/winrm > cloud_api > import`，同步触发中间件识别）；首条实例记录或无实例时 `cloud.summary=true` 的地域摘要记录携带 `cloud_resources` 与 `supplements`，控制台入库 `cloud_resource`/`cloud_sync_supplement`（摘要记录不创建主机）；近 14 天监控经 `MetricBatch` 上报并由控制台 `MetricBatchHandler` 入库 `metric_1m`（T3-12）。华为云（T3-05）：`project_id` 按凭据 AK 经 IAM 自动解析，EIP 走 VPC 终端节点，OBS `GetBucketStorage` 缺失与 Telescope 未安装的内存/磁盘指标以 `supplements`（`host_collect`/`none`）上报。腾讯云（T3-06）：CPU 使用免组件 `BaseCpuUsage`，内存/磁盘依赖监控组件（`host_collect`），COS 桶对象数/容量/存储类型缺失以 `customer_import` 上报供 T3-09 导入补齐。天翼云（T3-07）：`region` 为资源池 `RegionID`，监控维度键 `uuid`；ZOS 未开通（`RegionNotOrdered`）或桶统计缺失记入 `cloud_errors` 与 `customer_import` 缺失项且不中断其他资源，UVP VMTools 未安装时内存/磁盘指标以 `host_collect` 上报。

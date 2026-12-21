@@ -41,7 +41,8 @@ public class ConnectionBatchHandler implements NodeReportHandler {
     private static NodeTaskReportSink.ConnectionReport connection(Connection item) {
         Instant firstSeen = item.getFirstSeen() > 0 ? Instant.ofEpochSecond(item.getFirstSeen()) : null;
         Instant lastSeen = item.getLastSeen() > 0 ? Instant.ofEpochSecond(item.getLastSeen()) : null;
+        String protocol = item.getProtocol() == null || item.getProtocol().isBlank() ? "tcp" : item.getProtocol();
         return new NodeTaskReportSink.ConnectionReport(item.getSrcIp(), item.getDstIp(), item.getDstPort(),
-                item.getProcess(), firstSeen, lastSeen, item.getCount());
+                item.getProcess(), firstSeen, lastSeen, item.getCount(), protocol, item.getProcessArgsList());
     }
 }

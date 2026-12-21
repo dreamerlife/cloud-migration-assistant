@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -260,10 +261,11 @@ func SnapshotToMetricPoints(snap *Snapshot) []*nodev1.MetricPoint {
 	var out []*nodev1.MetricPoint
 	for _, series := range snap.Metrics {
 		hostIP := ipByID[series.ResourceID]
-		if hostIP == "" {
-			hostIP = series.ResourceID
+		// 指标按主机 IP 入库；无 IP 的实例跳过指标，避免控制台按 inet[] 解析时整批失败。
+		if hostIP == "" || net.ParseIP(hostIP) == nil {
+			continue
 		}
-		metricName := normalizeMetricName(series.Metric)
+		metricName := normalizeMetricName(series.Metric, series.MetricName)
 		for _, pt := range series.Points {
 			out = append(out, &nodev1.MetricPoint{
 				HostIp: hostIP,
@@ -277,13 +279,18 @@ func SnapshotToMetricPoints(snap *Snapshot) []*nodev1.MetricPoint {
 	return out
 }
 
-func normalizeMetricName(kind MetricKind) string {
+func normalizeMetricName(kind MetricKind, metricName string) string {
 	switch kind {
 	case MetricMemory:
 		return "mem"
 	case MetricDisk:
 		return "disk_used"
 	case MetricNetwork:
+		name := strings.ToLower(metricName)
+		if strings.Contains(name, "out") || strings.Contains(name, "tx") ||
+			strings.Contains(name, "egress") || strings.Contains(name, "send") {
+			return "net_tx"
+		}
 		return "net_rx"
 	default:
 		return string(kind)

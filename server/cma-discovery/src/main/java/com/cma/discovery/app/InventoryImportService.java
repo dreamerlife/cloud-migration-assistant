@@ -2,6 +2,7 @@ package com.cma.discovery.app;
 
 import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
+import com.cma.common.FieldViolation;
 import com.cma.common.Ids;
 import com.cma.discovery.domain.CloudResource;
 import com.cma.discovery.domain.CloudResourceRepository;
@@ -213,9 +214,19 @@ public class InventoryImportService {
         Map<String, String> decisionMap = new HashMap<>();
         if (decisions != null) {
             for (ApplyDecision d : decisions) {
-                if (d != null && d.key() != null && d.field() != null && d.choice() != null) {
-                    decisionMap.put(d.key() + ":" + d.field(), d.choice().trim().toLowerCase(Locale.ROOT));
+                if (d == null || d.key() == null || d.key().isBlank()
+                        || d.field() == null || d.choice() == null) {
+                    throw invalidDecision("冲突选择不能为空");
                 }
+                String field = d.field().trim().toLowerCase(Locale.ROOT);
+                if (!"hostname".equals(field) && !"app_name".equals(field)) {
+                    throw invalidDecision("冲突字段不合法: " + d.field());
+                }
+                String choice = d.choice().trim().toLowerCase(Locale.ROOT);
+                if (!"collected".equals(choice) && !"import".equals(choice)) {
+                    throw invalidDecision("冲突选择不合法: " + d.choice());
+                }
+                decisionMap.put(d.key().trim() + ":" + field, choice);
             }
         }
 
@@ -330,5 +341,9 @@ public class InventoryImportService {
 
     private static String nullIfEmpty(String s) {
         return (s == null || s.isBlank()) ? null : s.trim();
+    }
+
+    private static BizException invalidDecision(String message) {
+        return new BizException(ErrorCode.BAD_REQUEST, message, List.of(new FieldViolation("decisions", message)));
     }
 }

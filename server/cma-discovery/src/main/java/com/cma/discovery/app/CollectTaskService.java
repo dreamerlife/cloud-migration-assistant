@@ -227,7 +227,8 @@ public class CollectTaskService {
         if (!metadata.nodeId().equals(nodeId)) {
             throw invalid(field, "凭据不在所选节点上");
         }
-        if ("ssh".equals(method) && metadata.type() == CredentialType.WINRM_PASSWORD) {
+        if ("ssh".equals(method)
+                && metadata.type() != CredentialType.SSH_PASSWORD && metadata.type() != CredentialType.SSH_KEY) {
             throw invalid(field, "SSH 采集需使用 SSH 凭据");
         }
         if ("winrm".equals(method) && metadata.type() != CredentialType.WINRM_PASSWORD) {

@@ -1,6 +1,7 @@
 package com.cma.discovery.domain;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -14,7 +15,7 @@ public interface HostReportRepository {
     UUID saveHost(UUID tenantId, UUID projectId, String ip, String hostname, HostSource source, String payloadJson,
                   Instant collectedAt);
 
-    /** 写入一条主机连接：按项目与源 IP 找到源主机，按 (project_id, src_host, dst_ip, dst_port) 去重合并 */
+    /** 写入一条主机连接：按项目与源 IP 找到源主机，按 (project_id, src_host, dst_ip, dst_port, protocol) 去重合并 */
     void saveConnection(UUID tenantId, UUID projectId, String srcIp, String dstIp, int dstPort, String process,
-                        Instant firstSeen, Instant lastSeen, long count);
+                        Instant firstSeen, Instant lastSeen, long count, String protocol, List<String> processArgs);
 }

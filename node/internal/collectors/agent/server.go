@@ -35,6 +35,8 @@ const (
 	// agentBackfillThreshold 上报样本时间早于当前时间超过该阈值时视为断网重连后的历史补采（T3-14）。
 	// 与聚合器 30 秒宽限期对齐：阈值内的样本仍由正常聚合路径处理。
 	agentBackfillThreshold = 30 * time.Second
+	// maxPendingBackfillPoints 单条流内暂存的历史样本上限（约 6 小时 × 9 指标的 10 秒样本），防止异常流占满内存。
+	maxPendingBackfillPoints = 200000
 )
 
 var (
@@ -49,7 +51,7 @@ type EnqueueReporter interface {
 	Enqueue(body *nodev1.NodeMessage) (uint64, error)
 }
 
-// MetricSink 指标接收端口（供 T3-11 聚合器接线，默认可为空）。
+// MetricSink 指标接收端口（T3-11 聚合器实现，默认可为空）。
 type MetricSink interface {
 	Consume(hostIP string, points []*nodev1.MetricPoint)
 }
@@ -348,10 +350,28 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 	var lastHostIP string
 	var lastCaps *nodev1.AgentCapabilities
 	var received int
+	// 断网重连时 Agent 会把同一分钟的 6 个 10 秒样本拆成多条 AgentReport 放在同一流中补发；
+	// 先按流累积历史样本，流结束前统一聚合一次，避免同一分钟桶被多次 Backfill 互相覆盖（T3-14）。
+	var pendingBackfill []*nodev1.MetricPoint
+	flushBackfill := func() {
+		if len(pendingBackfill) == 0 {
+			return
+		}
+		points := pendingBackfill
+		pendingBackfill = nil
+		if backfill, ok := s.metricSink.(BackfillMetricSink); ok && lastHostIP != "" {
+			if _, _, err := backfill.Backfill(lastHostIP, points); err != nil {
+				s.logf("agent server: backfill metrics for %s failed: %v", lastHostIP, err)
+			}
+		} else if s.metricSink != nil && lastHostIP != "" {
+			s.metricSink.Consume(lastHostIP, points)
+		}
+	}
 
 	for {
 		report, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
+			flushBackfill()
 			ack := &nodev1.AgentAck{Ok: true}
 			if lastHostIP != "" {
 				if ctrl := s.takeControl(lastHostIP); ctrl != "" {
@@ -426,14 +446,17 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 		if metrics := report.GetMetrics(); len(metrics) > 0 {
 			if s.metricSink != nil {
 				if s.metricSinkOwnsEnqueue && isBackfillMetrics(report, metrics, s.now()) {
-					if backfill, ok := s.metricSink.(BackfillMetricSink); ok {
-						if _, _, err := backfill.Backfill(lastHostIP, metrics); err != nil {
-							s.logf("agent server: backfill metrics for %s failed: %v", lastHostIP, err)
+					if _, ok := s.metricSink.(BackfillMetricSink); ok {
+						pendingBackfill = append(pendingBackfill, metrics...)
+						if len(pendingBackfill) >= maxPendingBackfillPoints {
+							flushBackfill()
 						}
 					} else {
 						s.metricSink.Consume(lastHostIP, metrics)
 					}
 				} else {
+					// 正常实时样本到达前先落盘已累积的历史样本，避免同一开放分钟桶乱序覆盖。
+					flushBackfill()
 					s.metricSink.Consume(lastHostIP, metrics)
 				}
 			}

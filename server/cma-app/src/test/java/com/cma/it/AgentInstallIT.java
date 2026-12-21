@@ -181,6 +181,7 @@ class AgentInstallIT extends IntegrationTestBase {
         final UUID projectId;
         final List<CollectTask> receivedTasks = new CopyOnWriteArrayList<>();
         final List<AgentEnrollResponse> enrollResponses = new CopyOnWriteArrayList<>();
+        final List<com.cma.node.v1.AgentControlRequest> receivedControls = new CopyOnWriteArrayList<>();
 
         FakeNode(UUID tenantId, UUID projectId, String nodeId) {
             this.nodeId = UUID.fromString(nodeId);
@@ -202,6 +203,10 @@ class AgentInstallIT extends IntegrationTestBase {
                         }
                         if (message.hasAgentEnrollResponse()) {
                             enrollResponses.add(message.getAgentEnrollResponse());
+                            return true;
+                        }
+                        if (message.hasAgentControlRequest()) {
+                            receivedControls.add(message.getAgentControlRequest());
                             return true;
                         }
                         CredentialResponse response = credentialResponse(message);
@@ -405,6 +410,24 @@ class AgentInstallIT extends IntegrationTestBase {
         assertFalse(TenantContext.callAs(manager.tenantId().toString(), nodeId,
                 () -> nodeRegistry.accept(node.record(), report)));
         assertEquals(3, node.receivedTasks.size());
+
+        // 远程控制：按主机 IP 下发 stop/uninstall 到在线采集节点并写审计
+        UUID hostId = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select id from host where project_id = ? and ip = '10.0.1.4'::inet",
+                UUID.class, UUID.fromString(projectId)));
+        String controlPath = "/api/v1/projects/" + projectId + "/agents/control";
+        ResponseEntity<JsonNode> controlled = call(HttpMethod.POST, controlPath, engineer.token(),
+                Map.of("hostId", hostId.toString(), "action", "uninstall"));
+        assertEquals(HttpStatus.OK, controlled.getStatusCode(), String.valueOf(controlled.getBody()));
+        assertEquals("10.0.1.4", controlled.getBody().path("data").path("hostIp").asText());
+        assertEquals("uninstall", controlled.getBody().path("data").path("action").asText());
+        assertEquals(1, node.receivedControls.size());
+        assertEquals("10.0.1.4", node.receivedControls.get(0).getHostIp());
+        assertEquals("uninstall", node.receivedControls.get(0).getAction());
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'AGENT_CONTROL'",
+                UUID.fromString(projectId)));
+        assertEquals(40001, call(HttpMethod.POST, controlPath, engineer.token(),
+                Map.of("hostId", hostId.toString(), "action", "reboot")).getBody().path("code").asInt());
     }
 
     @Test

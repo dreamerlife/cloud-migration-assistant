@@ -103,6 +103,7 @@
     <CloudSupplementsDialog
       v-model="cloudSupplementsVisible"
       :project-id="session.projectId"
+      :refresh-key="supplementsRefreshKey"
       @host-collect="onHostCollect"
       @customer-import="onCustomerImport"
     />
@@ -157,6 +158,7 @@
   const loading = ref(false)
   const nodes = ref<NodeInfo[]>([])
   const supplements = ref<CloudSupplement[]>([])
+  const supplementsRefreshKey = ref(0)
   const streamState = ref<StreamState>('connecting')
 
   const STATE_LABEL: Record<StreamState, string> = {
@@ -223,6 +225,12 @@
   }
 
   function applySnapshot(snapshot: CollectTask[]) {
+    const previousStatus = new Map(tasks.value.map((task) => [task.id, task.status]))
+    const cloudSyncFinished = snapshot.some((task) => {
+      if (task.method !== 'cloud_api' || !isTerminalStatus(task.status)) return false
+      const before = previousStatus.get(task.id)
+      return before !== undefined && !isTerminalStatus(before)
+    })
     if (page.value === 1) {
       tasks.value = snapshot.slice(0, size.value)
       total.value = Math.max(total.value, snapshot.length)
@@ -233,6 +241,9 @@
     if (detail.value) {
       const updated = snapshot.find((task) => task.id === detail.value?.id)
       if (updated) detail.value = updated
+    }
+    if (cloudSyncFinished) {
+      supplementsRefreshKey.value += 1
     }
   }
 

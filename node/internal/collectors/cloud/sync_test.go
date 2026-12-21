@@ -173,15 +173,58 @@ func TestParseCloudTargetAndProviderErrors(t *testing.T) {
 
 func TestSnapshotToMetricPoints(t *testing.T) {
 	snap := &Snapshot{
-		Instances: []Instance{{ID: "i-1", PrivateIPs: []string{"10.0.0.9"}}},
-		Metrics: []MetricSeries{{
-			ResourceID: "i-1",
-			Metric:     MetricMemory,
-			Points:     []MetricPoint{{Timestamp: time.Unix(1700000000, 0), Value: 42.0}},
-		}},
+		Instances: []Instance{
+			{ID: "i-1", PrivateIPs: []string{"10.0.0.9"}},
+			{ID: "i-no-ip"},
+		},
+		Metrics: []MetricSeries{
+			{
+				ResourceID: "i-1",
+				Metric:     MetricMemory,
+				Points:     []MetricPoint{{Timestamp: time.Unix(1700000000, 0), Value: 42.0}},
+			},
+			{
+				ResourceID: "i-1",
+				Metric:     MetricNetwork,
+				MetricName: "networkin_rate",
+				Points:     []MetricPoint{{Timestamp: time.Unix(1700000000, 0), Value: 100}},
+			},
+			{
+				ResourceID: "i-1",
+				Metric:     MetricNetwork,
+				MetricName: "networkout_rate",
+				Points:     []MetricPoint{{Timestamp: time.Unix(1700000000, 0), Value: 200}},
+			},
+			{
+				ResourceID: "i-no-ip",
+				Metric:     MetricMemory,
+				Points:     []MetricPoint{{Timestamp: time.Unix(1700000000, 0), Value: 7}},
+			},
+		},
 	}
 	pts := SnapshotToMetricPoints(snap)
-	if len(pts) != 1 || pts[0].GetHostIp() != "10.0.0.9" || pts[0].GetMetric() != "mem" {
+	byMetric := map[string]float64{}
+	for _, pt := range pts {
+		if pt.GetHostIp() != "10.0.0.9" {
+			t.Fatalf("unexpected host ip: %+v", pt)
+		}
+		byMetric[pt.GetMetric()] = pt.GetAvg()
+	}
+	if len(pts) != 3 || byMetric["mem"] != 42 || byMetric["net_rx"] != 100 || byMetric["net_tx"] != 200 {
 		t.Fatalf("unexpected metric points: %+v", pts)
+	}
+}
+
+func TestSnapshotToMetricPointsNoIPSkips(t *testing.T) {
+	snap := &Snapshot{
+		Instances: []Instance{{ID: "i-2"}},
+		Metrics: []MetricSeries{{
+			ResourceID: "i-2",
+			Metric:     MetricMemory,
+			Points:     []MetricPoint{{Timestamp: time.Unix(1700000000, 0), Value: 1}},
+		}},
+	}
+	if pts := SnapshotToMetricPoints(snap); len(pts) != 0 {
+		t.Fatalf("expected no points for instance without IP, got %+v", pts)
 	}
 }

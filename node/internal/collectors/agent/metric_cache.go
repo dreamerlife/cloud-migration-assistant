@@ -6,7 +6,7 @@ import (
 	nodev1 "cma/node/internal/pb/nodev1"
 )
 
-// DefaultMetricCacheSize 节点侧暂存的 Agent 指标点上界（防无界内存增长，等待 T3-11 聚合接线）。
+// DefaultMetricCacheSize 节点侧暂存的 Agent 指标点上界（防无界内存增长；T3-11 起生产路径由 aggregator 承接，本缓存保留作回退端口）。
 const DefaultMetricCacheSize = 5000
 
 // MetricCache 有界内存指标缓存，实现 MetricSink；超出容量时丢弃最旧的点并累计 dropped。

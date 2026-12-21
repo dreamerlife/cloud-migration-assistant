@@ -203,20 +203,28 @@ func TestCollectWindowsSkipsWithAgentless(t *testing.T) {
 
 func TestBuildInstallCommandValidation(t *testing.T) {
 	c := newTestCollector()
-	cmd, err := c.buildInstallCommand("abcdefghijklmnop1234")
+	cmd, err := c.buildInstallCommand("abcdefghijklmnop1234", "10.0.1.7")
 	if err != nil {
 		t.Fatalf("buildInstallCommand: %v", err)
 	}
 	if !strings.Contains(cmd, "'https://console.example.com/api/v1/public/agents/install.sh'") ||
-		!strings.Contains(cmd, "--server '10.0.0.5:8443'") || !strings.Contains(cmd, "--console 'https://console.example.com'") {
+		!strings.Contains(cmd, "--server '10.0.0.5:8443'") || !strings.Contains(cmd, "--console 'https://console.example.com'") ||
+		!strings.Contains(cmd, "--host-ip '10.0.1.7'") {
 		t.Fatalf("unexpected command: %s", cmd)
 	}
+	hostnameCmd, err := c.buildInstallCommand("abcdefghijklmnop1234", "web-01.example.com")
+	if err != nil {
+		t.Fatalf("buildInstallCommand hostname target: %v", err)
+	}
+	if strings.Contains(hostnameCmd, "--host-ip") {
+		t.Fatalf("hostname target should rely on install script auto-detection: %s", hostnameCmd)
+	}
 	bad := New(Options{ConsoleURL: "ftp://bad", ServerAddr: "10.0.0.5:8443"})
-	if _, err := bad.buildInstallCommand("abcdefghijklmnop1234"); err == nil {
+	if _, err := bad.buildInstallCommand("abcdefghijklmnop1234", "10.0.1.7"); err == nil {
 		t.Fatal("expected invalid console url error")
 	}
 	bad = New(Options{ConsoleURL: "https://console", ServerAddr: "bad host; rm"})
-	if _, err := bad.buildInstallCommand("abcdefghijklmnop1234"); err == nil {
+	if _, err := bad.buildInstallCommand("abcdefghijklmnop1234", "10.0.1.7"); err == nil {
 		t.Fatal("expected invalid server address error")
 	}
 }

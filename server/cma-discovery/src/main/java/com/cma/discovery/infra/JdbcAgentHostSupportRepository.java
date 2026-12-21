@@ -81,6 +81,18 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
     }
 
     @Override
+    public Optional<String> findHostIp(UUID tenantId, UUID projectId, UUID hostId) {
+        if (hostId == null) {
+            return Optional.empty();
+        }
+        List<String> rows = jdbc.query(
+                "select host(ip) from host where tenant_id = ? and project_id = ? and id = ? and ip is not null",
+                (rs, rowNum) -> rs.getString(1),
+                tenantId, projectId, hostId);
+        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.get(0));
+    }
+
+    @Override
     public void recordCapabilities(UUID tenantId, UUID projectId, UUID hostId,
                                    String mode, boolean fallback, String fallbackReason) {
         String truncatedReason = fallbackReason != null && fallbackReason.length() > 255

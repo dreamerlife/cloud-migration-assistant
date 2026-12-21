@@ -53,7 +53,7 @@ func TestLocalCommandRunnerRejectsNonWhitelisted(t *testing.T) {
 	if _, err := r.Run(context.Background(), "rm -rf /", false); err == nil {
 		t.Fatal("expected whitelist rejection")
 	}
-	if _, err := r.Run(context.Background(), "ss -tunap", true); err == nil {
+	if _, err := r.Run(context.Background(), "hostname", true); err == nil {
 		t.Fatal("sudo only allows PRD 3.2.3 four commands")
 	}
 	res, err := r.Run(context.Background(), "hostname", false)

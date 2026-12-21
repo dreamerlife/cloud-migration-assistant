@@ -174,7 +174,7 @@
     { key: 'tags', label: '标签', minWidth: 120 },
     { key: 'updatedAt', label: '更新时间', width: 160 }
   ]
-  const DEFAULT_VISIBLE = ['hostname', 'ip', 'os', 'spec', 'roles', 'sources']
+  const DEFAULT_VISIBLE = ['hostname', 'ip', 'os', 'spec', 'roles', 'sources', 'tags']
 
   const router = useRouter()
   const route = useRoute()

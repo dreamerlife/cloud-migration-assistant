@@ -61,4 +61,16 @@ public class AgentController {
                                 request.targets(), request.credentialAlias(), jumpHosts,
                                 request.concurrency(), request.fallbackToAgentless()))));
     }
+
+    /** 远程控制 Agent：stop（停止采集）/ uninstall（卸载并清理服务与证书、工作目录） */
+    @PostMapping("/control")
+    @RequirePerm(Permission.TASK)
+    public ApiResponse<AgentDtos.ControlResponse> control(
+            @AuthenticationPrincipal TenantAware principal,
+            @PathVariable UUID projectId,
+            @Valid @RequestBody AgentDtos.ControlRequest request) {
+        return ApiResponse.ok(AgentDtos.ControlResponse.of(
+                agentInstallService.controlAgent(principal.tenantId(), projectId, principal.userId(),
+                        request.hostId(), request.action())));
+    }
 }

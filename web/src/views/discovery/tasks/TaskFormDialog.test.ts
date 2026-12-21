@@ -160,10 +160,12 @@ describe('新建采集任务弹窗', () => {
     await flushPromises()
 
     expect(taskApi.create).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(wrapper.text()).toContain('请填写任务名称'))
-    expect(wrapper.text()).toContain('请选择采集节点')
-    expect(wrapper.text()).toContain('请填写目标')
-    expect(wrapper.text()).toContain('请选择凭据')
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('请填写任务名称')
+      expect(wrapper.text()).toContain('请选择采集节点')
+      expect(wrapper.text()).toContain('请填写目标')
+      expect(wrapper.text()).toContain('请选择凭据')
+    })
 
     const tooMany = Array.from({ length: 501 }, (_, index) => `10.0.0.${index}`).join(' ')
     await wrapper.find('textarea[placeholder="10.0.0.1, 10.0.0.0/24, web-01"]').setValue(tooMany)
@@ -189,7 +191,7 @@ describe('新建采集任务弹窗', () => {
       credentialAlias: 'ssh-a',
       jumpHosts: [],
       items: ['system', 'resources', 'network', 'software', 'storage', 'certificates'],
-      perfDays: 7,
+      perfDays: 14,
       concurrency: 50
     })
     expect(message.success).toHaveBeenCalledWith('任务已创建')

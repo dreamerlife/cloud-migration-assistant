@@ -52,6 +52,10 @@ public class AgentInstallService {
     public static final int DEFAULT_MAX_USES = 100;
     public static final int MAX_USES_LIMIT = 1000;
     private static final Set<String> DEPLOY_METHODS = Set.of("ssh", "winrm");
+    private static final java.util.regex.Pattern SERVER_ADDR =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9.:_-]+$");
+    private static final java.util.regex.Pattern CONSOLE_URL =
+            java.util.regex.Pattern.compile("^https?://[A-Za-z0-9.:_-]+(/[A-Za-z0-9._-]*)*$");
 
     private final AgentInstallTokenRepository tokenRepository;
     private final AgentHostSupportRepository hostSupportRepository;
@@ -99,6 +103,28 @@ public class AgentInstallService {
                                 Boolean fallbackToAgentless) {
     }
 
+    public record AgentControlResult(UUID hostId, String hostIp, String action) {
+    }
+
+    /** 远程控制 Agent（stop | uninstall）：按主机 IP 经项目在线采集节点下发，写审计 */
+    public AgentControlResult controlAgent(UUID tenantId, UUID projectId, UUID actor, UUID hostId, String action) {
+        projectGuard.requireWritable(projectId);
+        if (hostId == null) {
+            throw invalid("hostId", "不能为空");
+        }
+        String normalizedAction = action == null ? "" : action.trim().toLowerCase(Locale.ROOT);
+        if (!"stop".equals(normalizedAction) && !"uninstall".equals(normalizedAction)) {
+            throw invalid("action", "取值为 stop 或 uninstall");
+        }
+        String hostIp = hostSupportRepository.findHostIp(tenantId, projectId, hostId)
+                .filter(value -> value != null && !value.isBlank())
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "主机不存在或缺少 IP"));
+        nodeTaskChannel.broadcastAgentControl(tenantId, projectId, hostIp, normalizedAction);
+        auditService.record(tenantId, actor, projectId, AuditActions.AGENT_CONTROL, hostId.toString(),
+                Map.of("hostId", hostId.toString(), "hostIp", hostIp, "action", normalizedAction));
+        return new AgentControlResult(hostId, hostIp, normalizedAction);
+    }
+
     public CreatedInstallToken createInstallToken(UUID tenantId, UUID projectId, UUID actor,
                                                   CreateTokenCommand command) {
         projectGuard.requireWritable(projectId);
@@ -109,6 +135,12 @@ public class AgentInstallService {
         String serverAddr = blankOrDefault(command == null ? null : command.serverAddr(), defaultServerAddr);
         String consoleUrl = stripTrailingSlash(
                 blankOrDefault(command == null ? null : command.consoleUrl(), defaultConsoleUrl));
+        if (!SERVER_ADDR.matcher(serverAddr).matches()) {
+            throw invalid("serverAddr", "格式不正确");
+        }
+        if (!CONSOLE_URL.matcher(consoleUrl).matches()) {
+            throw invalid("consoleUrl", "格式不正确");
+        }
         UUID nodeId = command == null ? null : command.nodeId();
 
         String plainToken = TokenDigests.randomToken();
@@ -258,6 +290,7 @@ public class AgentInstallService {
      * 2. skipped_agentless：自动为不支持系统创建无代理采集回退任务并计数。
      */
     public void applyInstallReports(UUID tenantId, UUID projectId, UUID nodeId, List<InstallReport> reports) {
+        projectGuard.requireWritable(projectId);
         if (reports == null || reports.isEmpty()) {
             return;
         }
@@ -354,7 +387,8 @@ public class AgentInstallService {
         if (!metadata.nodeId().equals(nodeId)) {
             throw invalid("credentialAlias", "凭据不在所选节点上");
         }
-        if ("ssh".equals(method) && metadata.type() == CredentialType.WINRM_PASSWORD) {
+        if ("ssh".equals(method)
+                && metadata.type() != CredentialType.SSH_PASSWORD && metadata.type() != CredentialType.SSH_KEY) {
             throw invalid("credentialAlias", "SSH 通道需使用 SSH 凭据");
         }
         if ("winrm".equals(method) && metadata.type() != CredentialType.WINRM_PASSWORD) {

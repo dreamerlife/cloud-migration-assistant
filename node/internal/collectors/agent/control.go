@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"sync"
 )
 
@@ -93,32 +95,58 @@ func (q *BoundedQueue[T]) Dropped() uint64 {
 // ControlHandler 处理远程控制指令（停止采集、卸载清理服务单元与证书/工作目录）。
 type ControlHandler struct {
 	WorkDir     string
+	ConfigDir   string
 	ServiceUnit string
 	OnStop      func()
 	RemoveFunc  func(path string) error
 	// ReloadService 卸载服务单元后重载 systemd（测试可注入；默认执行 systemctl daemon-reload）。
 	ReloadService func() error
+	// Systemctl 执行 systemctl 子命令（测试可注入；默认仅在 systemd 主机上执行）。
+	Systemctl func(args ...string) error
 }
 
-// Handle 执行远程控制指令。
+func (h *ControlHandler) systemctl(args ...string) error {
+	if h.Systemctl != nil {
+		return h.Systemctl(args...)
+	}
+	if runtime.GOOS != "linux" || h.ServiceUnit == "" {
+		return nil
+	}
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return nil
+	}
+	return exec.Command("systemctl", args...).Run()
+}
+
+// Handle 执行远程控制指令。卸载先清理文件再停止进程，避免进程先退出导致清理未完成。
 func (h *ControlHandler) Handle(action string) error {
 	switch action {
 	case ControlActionStop:
+		if h.ServiceUnit != "" {
+			unit := filepath.Base(h.ServiceUnit)
+			_ = h.systemctl("disable", unit)
+			_ = h.systemctl("stop", "--no-block", unit)
+		}
 		if h.OnStop != nil {
 			h.OnStop()
 		}
 		return nil
 	case ControlActionUninstall:
-		if h.OnStop != nil {
-			h.OnStop()
-		}
 		rm := h.RemoveFunc
 		if rm == nil {
 			rm = os.RemoveAll
 		}
+		if h.ServiceUnit != "" {
+			_ = h.systemctl("disable", filepath.Base(h.ServiceUnit))
+		}
 		if h.WorkDir != "" {
 			if err := rm(h.WorkDir); err != nil {
 				return fmt.Errorf("cleanup workdir %q: %w", h.WorkDir, err)
+			}
+		}
+		if h.ConfigDir != "" {
+			if err := rm(h.ConfigDir); err != nil {
+				return fmt.Errorf("cleanup config dir %q: %w", h.ConfigDir, err)
 			}
 		}
 		if h.ServiceUnit != "" {
@@ -129,9 +157,13 @@ func (h *ControlHandler) Handle(action string) error {
 				if err := h.ReloadService(); err != nil {
 					return fmt.Errorf("reload service manager: %w", err)
 				}
-			} else if err := exec.Command("systemctl", "daemon-reload").Run(); err != nil {
+			} else if err := h.systemctl("daemon-reload"); err != nil {
 				return fmt.Errorf("reload service manager: %w", err)
 			}
+			_ = h.systemctl("stop", "--no-block", filepath.Base(h.ServiceUnit))
+		}
+		if h.OnStop != nil {
+			h.OnStop()
 		}
 		return nil
 	default:

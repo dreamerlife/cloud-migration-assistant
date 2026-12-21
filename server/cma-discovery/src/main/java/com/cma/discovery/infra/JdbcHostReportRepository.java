@@ -151,7 +151,8 @@ public class JdbcHostReportRepository implements HostReportRepository {
 
     @Override
     public void saveConnection(UUID tenantId, UUID projectId, String srcIp, String dstIp, int dstPort,
-                               String process, Instant firstSeen, Instant lastSeen, long count) {
+                               String process, Instant firstSeen, Instant lastSeen, long count,
+                               String protocol, List<String> processArgs) {
         String normalizedSrc = normalizeIp(srcIp);
         String normalizedDst = normalizeIp(dstIp);
         if (normalizedSrc == null || normalizedDst == null || dstPort < 1 || dstPort > 65535) {
@@ -165,6 +166,8 @@ public class JdbcHostReportRepository implements HostReportRepository {
         if (hosts.isEmpty()) {
             return;
         }
+        String normalizedProtocol = normalizeProtocol(protocol);
+        String argsJson = processArgsJson(processArgs);
         Instant now = clock.instant();
         Instant first = firstSeen == null ? now : firstSeen;
         Instant last = lastSeen == null ? first : lastSeen;
@@ -174,15 +177,48 @@ public class JdbcHostReportRepository implements HostReportRepository {
             last = swap;
         }
         jdbc.update("insert into connection (id, tenant_id, project_id, src_host, dst_ip, dst_port, process,"
-                        + " first_seen, last_seen, count) values (?, ?, ?, ?, ?::inet, ?, ?, ?, ?, ?)"
-                        + " on conflict (project_id, src_host, dst_ip, dst_port) do update"
+                        + " protocol, process_args, first_seen, last_seen, count)"
+                        + " values (?, ?, ?, ?, ?::inet, ?, ?, ?, ?::jsonb, ?, ?, ?)"
+                        + " on conflict (project_id, src_host, dst_ip, dst_port, protocol) do update"
                         + " set process = coalesce(excluded.process, connection.process),"
+                        + " process_args = case when jsonb_array_length(excluded.process_args) > 0"
+                        + " then excluded.process_args else connection.process_args end,"
                         + " first_seen = least(connection.first_seen, excluded.first_seen),"
                         + " last_seen = greatest(connection.last_seen, excluded.last_seen),"
                         + " count = connection.count + excluded.count",
                 Ids.uuidv7(), tenantId, projectId, hosts.get(0), normalizedDst, dstPort,
-                truncate(blankToNull(process), MAX_PROCESS_LENGTH), Timestamp.from(first), Timestamp.from(last),
-                Math.max(0, count));
+                truncate(blankToNull(process), MAX_PROCESS_LENGTH), normalizedProtocol, argsJson,
+                Timestamp.from(first), Timestamp.from(last), Math.max(0, count));
+    }
+
+    private static String normalizeProtocol(String protocol) {
+        String value = protocol == null ? "" : protocol.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (value) {
+            case "udp" -> "udp";
+            case "tcp" -> "tcp";
+            default -> "tcp";
+        };
+    }
+
+    private String processArgsJson(List<String> processArgs) {
+        if (processArgs == null || processArgs.isEmpty()) {
+            return "[]";
+        }
+        List<String> bounded = new ArrayList<>();
+        for (String arg : processArgs) {
+            if (arg == null || arg.isBlank()) {
+                continue;
+            }
+            bounded.add(truncate(arg, 512));
+            if (bounded.size() >= 64) {
+                break;
+            }
+        }
+        try {
+            return mapper.writeValueAsString(bounded);
+        } catch (JsonProcessingException e) {
+            return "[]";
+        }
     }
 
     private String fieldSourcesJson(Map<String, String> fieldSources) {

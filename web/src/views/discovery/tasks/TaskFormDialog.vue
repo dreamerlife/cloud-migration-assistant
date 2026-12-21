@@ -419,7 +419,7 @@
     credentialAlias: '',
     jumpHosts: [] as JumpFormRow[],
     items: COLLECT_ITEM_OPTIONS.map((item) => item.value) as string[],
-    perfDays: 7,
+    perfDays: 14,
     concurrency: 50,
     agentMode: 'command' as AgentMode,
     agentDeployMethod: 'ssh' as CollectTaskCreateMethod,
@@ -493,7 +493,7 @@
     form.credentialAlias = ''
     form.jumpHosts = []
     form.items = COLLECT_ITEM_OPTIONS.map((item) => item.value)
-    form.perfDays = 7
+    form.perfDays = 14
     form.concurrency = 50
     form.agentMode = 'command'
     form.agentDeployMethod = 'ssh'
@@ -734,8 +734,12 @@
 
   async function copyText(text: string) {
     if (!text) return
+    if (!navigator.clipboard) {
+      ElMessage.error('复制失败')
+      return
+    }
     try {
-      await navigator.clipboard?.writeText(text)
+      await navigator.clipboard.writeText(text)
       ElMessage.success('已复制')
     } catch {
       ElMessage.error('复制失败')

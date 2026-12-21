@@ -49,11 +49,13 @@ func (m *memMetricSink) Consume(_ string, pts []*nodev1.MetricPoint) {
 type backfillMetricSink struct {
 	memMetricSink
 	backfilled int
+	calls      int
 }
 
 func (m *backfillMetricSink) Backfill(_ string, pts []*nodev1.MetricPoint) (int, int, error) {
 	m.mu.Lock()
 	m.backfilled += len(pts)
+	m.calls++
 	m.mu.Unlock()
 	return len(pts), 1, nil
 }
@@ -474,13 +476,16 @@ func TestAgentServer_RoutesHistoricalMetricsToBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldTS := time.Now().Add(-50 * time.Minute).Unix()
-	if err := stream.Send(&nodev1.AgentReport{
-		HostIp:      "10.0.1.21",
-		Metrics:     []*nodev1.MetricPoint{{HostIp: "10.0.1.21", Metric: "cpu", Ts: oldTS, Avg: 10, Max: 10}},
-		CollectedAt: oldTS,
-	}); err != nil {
-		t.Fatal(err)
+	oldTS := time.Now().Add(-50 * time.Minute).Truncate(time.Minute).Unix()
+	// 模拟断网期间同一分钟的 6 个 10 秒样本分 6 条 AgentReport 补发，应在流结束时合并为一次 Backfill 聚合。
+	for i := int64(0); i < 6; i++ {
+		if err := stream.Send(&nodev1.AgentReport{
+			HostIp:      "10.0.1.21",
+			Metrics:     []*nodev1.MetricPoint{{HostIp: "10.0.1.21", Metric: "cpu", Ts: oldTS + i*10, Avg: 10 + float64(i), Max: 10 + float64(i)}},
+			CollectedAt: oldTS + i*10,
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	liveTS := time.Now().Unix()
 	if err := stream.Send(&nodev1.AgentReport{
@@ -495,10 +500,11 @@ func TestAgentServer_RoutesHistoricalMetricsToBackfill(t *testing.T) {
 	}
 
 	sink.mu.Lock()
-	consumed, backfilled := sink.count, sink.backfilled
+	consumed, backfilled, calls := sink.count, sink.backfilled, sink.calls
 	sink.mu.Unlock()
-	if consumed != 1 || backfilled != 1 {
-		t.Fatalf("expected 1 live consumed and 1 historical backfilled, got consumed=%d backfilled=%d", consumed, backfilled)
+	if consumed != 1 || backfilled != 6 || calls != 1 {
+		t.Fatalf("expected 1 live consumed and 6 historical backfilled in 1 call, got consumed=%d backfilled=%d calls=%d",
+			consumed, backfilled, calls)
 	}
 	rep.mu.Lock()
 	defer rep.mu.Unlock()

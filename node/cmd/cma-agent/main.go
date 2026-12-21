@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -40,7 +41,7 @@ type summary struct {
 
 func main() {
 	collectorAddr := flag.String("collector", "", "采集节点地址 host:8443")
-	hostIP := flag.String("host-ip", "", "本机上报标识 IP（空则使用 hostname）")
+	hostIP := flag.String("host-ip", "", "本机上报标识 IP（空则自动探测本机非回环 IPv4/IPv6，无法探测时退回 hostname）")
 	tlsEnabled := flag.Bool("tls", false, "启用 mTLS 连接采集节点")
 	tlsCert := flag.String("tls-cert", "", "mTLS 客户端证书路径")
 	tlsKey := flag.String("tls-key", "", "mTLS 客户端私钥路径")
@@ -48,6 +49,7 @@ func main() {
 	tlsServerName := flag.String("tls-server-name", "", "mTLS 服务端名称校验")
 	maxQueue := flag.Int("max-queue", 512, "上报有界缓冲队列最大批次数（防 OOM）")
 	workDir := flag.String("work-dir", "", "Agent 工作目录（证书与数据，远程 uninstall 清理）")
+	configDir := flag.String("config-dir", "", "Agent 配置目录（证书/私钥/安装令牌，远程 uninstall 清理，可空）")
 	tokenFile := flag.String("token-file", "", "安装令牌文件路径（T3-02 安装脚本写入，T3-03 用于换取 Agent 证书）")
 	serviceUnit := flag.String("service-unit", "", "systemd 服务单元文件路径（远程 uninstall 清理，可空）")
 	configInterval := flag.Duration("config-interval", 5*time.Minute, "本机配置项（PRD 3.2.1）采集上报间隔，0 表示关闭")
@@ -96,11 +98,16 @@ func main() {
 		log.Fatal("--collector is required")
 	}
 
-	reportHost := *hostIP
+	hostName, _ := os.Hostname()
+	reportHost := strings.TrimSpace(*hostIP)
 	if reportHost == "" {
-		if h, err := os.Hostname(); err == nil {
-			reportHost = h
+		reportHost = detectHostIP()
+		if reportHost == "" {
+			log.Printf("agent: no non-loopback IP detected, falling back to hostname %q; pass --host-ip explicitly", hostName)
+			reportHost = hostName
 		}
+	} else if net.ParseIP(reportHost) == nil {
+		log.Printf("agent: --host-ip %q is not an IP literal; metrics and host matching require an IP", reportHost)
 	}
 
 	installToken := ""
@@ -167,6 +174,7 @@ func main() {
 
 	ctrl := &agent.ControlHandler{
 		WorkDir:     *workDir,
+		ConfigDir:   *configDir,
 		ServiceUnit: *serviceUnit,
 		OnStop:      func() { cancel() },
 	}
@@ -227,7 +235,7 @@ func main() {
 			CertFile: *tlsCert,
 			KeyFile:  *tlsKey,
 			HostIP:   reportHost,
-			Hostname: reportHost,
+			Hostname: hostName,
 			Token:    installToken,
 			Now:      time.Now,
 		}
@@ -396,11 +404,41 @@ func main() {
 	} else {
 		fmt.Println(string(b))
 	}
-	if runErr != nil {
+	if runErr != nil && ctx.Err() == nil {
 		log.Fatalf("collector run: %v", runErr)
 	}
 	log.Printf("agent collector stopped mode=%s events=%d stats.new=%d captured_records=%d reports_sent=%d",
 		sum.Capabilities.Mode, eventsWritten, sum.Stats.NewConnections, sum.RecordsRetained, sum.ReportsSent)
+}
+
+// detectHostIP 探测本机非回环地址（优先 IPv4，其次全局 IPv6）；探测不到返回空串。
+func detectHostIP() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	var ipv6 string
+	for _, addr := range addrs {
+		var ip net.IP
+		switch v := addr.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		default:
+			continue
+		}
+		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+			continue
+		}
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String()
+		}
+		if ipv6 == "" && ip.IsGlobalUnicast() {
+			ipv6 = ip.String()
+		}
+	}
+	return ipv6
 }
 
 // waitForAgentCertificate 用安装令牌向采集节点换取客户端证书（T3-03），失败按指数退避重试直到成功或上下文取消。

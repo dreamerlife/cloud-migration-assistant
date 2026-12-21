@@ -20,6 +20,11 @@ public interface AgentHostSupportRepository {
     /** 按目标（IP 或主机名，忽略大小写）解析项目内主机标识 */
     Optional<UUID> findHostIdByTarget(UUID tenantId, UUID projectId, String target);
 
+    /** 查询项目内主机当前 IP（用于 Agent 远程控制寻址） */
+    default Optional<String> findHostIp(UUID tenantId, UUID projectId, UUID hostId) {
+        return Optional.empty();
+    }
+
     void recordCapabilities(UUID tenantId, UUID projectId, UUID hostId,
                             String mode, boolean fallback, String fallbackReason);
 

@@ -145,6 +145,7 @@ func runSession(args []string) {
 	// 发送失败（连接断开）立即返回，等待下次 OnReady 唤醒，避免并发续传与重复发送。
 	var sessionReady atomic.Bool
 	enroller := newAgentEnroller()
+	var agentSrv *agent.AgentServer
 	var s *session.Session
 	s = session.NewWithOptions(cfg, *mode, session.Options{
 		SeqSource: queue,
@@ -154,6 +155,10 @@ func runSession(args []string) {
 				if err := s.SendControl(resp); err != nil {
 					log.Printf("credentials: send response: %v", err)
 				}
+			}
+			if control := msg.GetAgentControlRequest(); control != nil && agentSrv != nil {
+				agentSrv.QueueControl(control.GetHostIp(), control.GetAction())
+				log.Printf("agent server: queued control %q for %s", control.GetAction(), control.GetHostIp())
 			}
 			if body, ok := msg.GetBody().(*nodev1.ConsoleMessage_CollectTask); ok {
 				task := executor.FromProto(body.CollectTask)
@@ -218,7 +223,7 @@ func runSession(args []string) {
 					Enqueuer: queue,
 					Logf:     log.Printf,
 				})
-				gs, _, lis, err := agent.StartAgentGRPCServer(cfg.AgentListen, agentTLS, agent.AgentServerOptions{
+				gs, srv, lis, err := agent.StartAgentGRPCServer(cfg.AgentListen, agentTLS, agent.AgentServerOptions{
 					Reporter:              queue,
 					MetricSink:            metricAgg,
 					MetricSinkOwnsEnqueue: true,
@@ -228,6 +233,7 @@ func runSession(args []string) {
 				if err != nil {
 					log.Printf("agent server: listen %s failed: %v", cfg.AgentListen, err)
 				} else {
+					agentSrv = srv
 					aggDone = make(chan struct{})
 					go func() {
 						defer close(aggDone)

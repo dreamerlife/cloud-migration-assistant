@@ -2,6 +2,7 @@ package com.cma.discovery.app;
 
 import com.cma.common.BizException;
 import com.cma.common.CollectTaskStatus;
+import com.cma.common.CustomerScope;
 import com.cma.common.ErrorCode;
 import com.cma.common.FieldViolation;
 import com.cma.common.Ids;
@@ -142,10 +143,12 @@ public class CloudSyncService {
     }
 
     public List<CloudResource> listResources(UUID tenantId, UUID projectId, String provider, String resourceKind) {
+        CustomerScope.requireFrozen();
         return cloudResources.findResources(tenantId, projectId, provider, resourceKind);
     }
 
     public List<CloudSupplement> listSupplements(UUID tenantId, UUID projectId, String provider) {
+        CustomerScope.requireFrozen();
         return cloudResources.findSupplements(tenantId, projectId, provider);
     }
 

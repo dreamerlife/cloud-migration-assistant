@@ -41,7 +41,8 @@ public class NodeTaskReportSinkConfig {
             public void connectionBatch(NodeRecord node, List<ConnectionReport> connections) {
                 List<com.cma.discovery.domain.ConnectionReport> items = connections.stream()
                         .map(item -> new com.cma.discovery.domain.ConnectionReport(item.srcIp(), item.dstIp(),
-                                item.dstPort(), item.process(), item.firstSeen(), item.lastSeen(), item.count()))
+                                item.dstPort(), item.process(), item.firstSeen(), item.lastSeen(), item.count(),
+                                item.protocol(), item.processArgs()))
                         .toList();
                 reports.applyConnectionBatch(node.tenantId(), node.projectId(), node.id(), items);
             }

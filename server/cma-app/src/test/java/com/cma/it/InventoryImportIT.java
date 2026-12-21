@@ -242,6 +242,15 @@ class InventoryImportIT extends IntegrationTestBase {
                 () -> countRows("inventory_import", "project_id = ? and status = 'pending'", project)));
         assertEquals(1, countRows("audit_log", "project_id = ? and action = 'INVENTORY_IMPORT'", project));
 
+        // 冲突选择非法值返回 40001（字段定位 decisions），且不改变批次状态
+        ResponseEntity<JsonNode> invalidChoice = call(HttpMethod.POST,
+                "/api/v1/projects/" + projectId + "/inventory-imports/" + importId + "/apply",
+                engineer.token(), Map.of("decisions",
+                        List.of(Map.of("key", "row-6", "field", "hostname", "choice", "other"))));
+        assertEquals(HttpStatus.BAD_REQUEST, invalidChoice.getStatusCode());
+        assertEquals(40001, invalidChoice.getBody().path("code").asInt());
+        assertEquals("decisions", invalidChoice.getBody().path("data").get(0).path("field").asText());
+
         // 逐条冲突选择：row-6（172.30.0.15）hostname 与 app_name 选 import，其余默认 collected
         List<Map<String, String>> decisions = new ArrayList<>();
         decisions.add(Map.of("key", "row-6", "field", "hostname", "choice", "import"));

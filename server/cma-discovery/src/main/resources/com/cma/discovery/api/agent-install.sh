@@ -4,7 +4,7 @@
 set -euo pipefail
 
 usage() {
-  echo "用法：install.sh --token <安装令牌> --server <采集节点地址 host:8443> --console <控制台地址> [--work-dir <目录>] [--config-dir <目录>] [--proxy <代理>] [--insecure]" >&2
+  echo "用法：install.sh --token <安装令牌> --server <采集节点地址 host:8443> --console <控制台地址> [--host-ip <主机 IP>] [--work-dir <目录>] [--config-dir <目录>] [--proxy <代理>] [--insecure]" >&2
 }
 
 require_value() {
@@ -18,6 +18,7 @@ require_value() {
 TOKEN=""
 SERVER=""
 CONSOLE=""
+HOST_IP=""
 WORK_DIR="/var/lib/cma-agent"
 CONFIG_DIR="/etc/cma-agent"
 PROXY=""
@@ -38,6 +39,11 @@ while [ "$#" -gt 0 ]; do
     --console)
       require_value "$@"
       CONSOLE="$2"
+      shift 2
+      ;;
+    --host-ip)
+      require_value "$@"
+      HOST_IP="$2"
       shift 2
       ;;
     --work-dir)
@@ -94,6 +100,20 @@ case "$(uname -m)" in
   x86_64|amd64) ARCH="amd64" ;;
   aarch64|arm64) ARCH="arm64" ;;
   *) echo "不支持的处理器架构：$(uname -m)" >&2; exit 1 ;;
+esac
+
+if [ -z "$HOST_IP" ]; then
+  HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')" || HOST_IP=""
+fi
+if [ -z "$HOST_IP" ] && command -v ip >/dev/null 2>&1; then
+  HOST_IP="$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)"
+fi
+if [ -z "$HOST_IP" ]; then
+  echo "无法自动探测本机 IP，请使用 --host-ip 指定主机的可达 IP" >&2
+  exit 2
+fi
+case "$HOST_IP" in
+  *[!0-9A-Fa-f:.]*) echo "--host-ip 格式无效" >&2; exit 2 ;;
 esac
 
 command -v curl >/dev/null 2>&1 || { echo "需要 curl" >&2; exit 1; }
@@ -190,8 +210,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=$AGENT_BIN --collector $SERVER $AGENT_TLS_ARGS --token-file $TOKEN_FILE --work-dir $WORK_DIR --service-unit /etc/systemd/system/cma-agent.service
-Restart=always
+ExecStart=$AGENT_BIN --collector $SERVER $AGENT_TLS_ARGS --host-ip $HOST_IP --token-file $TOKEN_FILE --work-dir $WORK_DIR --config-dir $CONFIG_DIR --service-unit /etc/systemd/system/cma-agent.service
+Restart=on-failure
 RestartSec=5
 LimitNOFILE=65536
 
@@ -204,5 +224,5 @@ EOF
   as_root systemctl restart cma-agent.service
   echo "已安装并启动 systemd 服务 cma-agent.service（日志：journalctl -u cma-agent -f）"
 else
-  echo "未检测到 systemd，请手动启动 Agent：$AGENT_BIN --collector $SERVER $AGENT_TLS_ARGS --token-file $TOKEN_FILE --work-dir $WORK_DIR"
+  echo "未检测到 systemd，请手动启动 Agent：$AGENT_BIN --collector $SERVER $AGENT_TLS_ARGS --host-ip $HOST_IP --token-file $TOKEN_FILE --work-dir $WORK_DIR --config-dir $CONFIG_DIR"
 fi

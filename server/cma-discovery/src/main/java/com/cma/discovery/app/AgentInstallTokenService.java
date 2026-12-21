@@ -19,10 +19,13 @@ import java.util.UUID;
 public class AgentInstallTokenService {
 
     private final AgentInstallTokenRepository tokenRepository;
+    private final ActiveProjectGuard projectGuard;
     private final Clock clock;
 
-    public AgentInstallTokenService(AgentInstallTokenRepository tokenRepository, Clock clock) {
+    public AgentInstallTokenService(AgentInstallTokenRepository tokenRepository, ActiveProjectGuard projectGuard,
+                                    Clock clock) {
         this.tokenRepository = tokenRepository;
+        this.projectGuard = projectGuard;
         this.clock = clock;
     }
 
@@ -47,6 +50,10 @@ public class AgentInstallTokenService {
             return Optional.empty();
         }
         if (record.nodeId() != null && !record.nodeId().equals(nodeId)) {
+            return Optional.empty();
+        }
+        // 归档项目拒绝换证（节点上报路径无 HTTP 归档拦截器，在此显式校验）
+        if (!projectGuard.isWritable(record.projectId())) {
             return Optional.empty();
         }
         if (!tokenRepository.consumeOne(tenantId, record.id(), now)) {

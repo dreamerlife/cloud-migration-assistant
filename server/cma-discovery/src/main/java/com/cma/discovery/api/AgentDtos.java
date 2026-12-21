@@ -1,10 +1,12 @@
 package com.cma.discovery.api;
 
+import com.cma.discovery.app.AgentInstallService;
 import com.cma.discovery.app.AgentInstallService.CreatedInstallToken;
 import com.cma.discovery.domain.AgentDeployResult;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 
 import java.time.Instant;
 import java.util.List;
@@ -25,6 +27,17 @@ public final class AgentDtos {
         public static InstallTokenResponse of(CreatedInstallToken created) {
             return new InstallTokenResponse(created.id(), created.token(), created.expiresAt(),
                     created.maxUses(), created.serverAddr(), created.installCommand());
+        }
+    }
+
+    public record ControlRequest(
+            @NotNull UUID hostId,
+            @NotBlank @Pattern(regexp = "stop|uninstall", message = "取值为 stop 或 uninstall") String action) {
+    }
+
+    public record ControlResponse(UUID hostId, String hostIp, String action) {
+        public static ControlResponse of(AgentInstallService.AgentControlResult result) {
+            return new ControlResponse(result.hostId(), result.hostIp(), result.action());
         }
     }
 

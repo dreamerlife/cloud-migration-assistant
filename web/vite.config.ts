@@ -60,12 +60,12 @@ export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: { port: 5173, proxy: { '/api': 'http://localhost:8080' } },
   build: {
-    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined
-          if (id.includes('/echarts/') || id.includes('/zrender/')) return 'echarts'
+          if (id.includes('/zrender/')) return 'zrender'
+          if (id.includes('/echarts/')) return 'echarts'
           if (id.includes('/element-plus/') || id.includes('/@element-plus/')) return 'element-plus'
           if (
             id.includes('/@vue/') ||

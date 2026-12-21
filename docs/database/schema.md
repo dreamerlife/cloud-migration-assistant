@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V11 |
+| 当前版本 | V18 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -36,6 +36,7 @@
 | [`inventory_adjustment`](#inventory_adjustment) | 资产清单导入字段冲突解决与调整记录（D-09，T3-09） | — |
 | [`metric_1m`](#metric_1m) | 1 分钟粒度性能指标，按天分区（P-01） | range (ts) |
 | [`metric_stat`](#metric_stat) | 统计值：平均值、P95、峰值（P-02） | — |
+| [`metric_gap`](#metric_gap) | 性能指标缺失时段（连续无数据 > 1 小时，P-03，T3-14） | — |
 | [`connection`](#connection) | 去重后的网络连接（A-01） | — |
 | [`assessment_auto`](#assessment_auto) | 自动评估结果，可重算（E-01、E-02） | — |
 | [`assessment_override`](#assessment_override) | 人工调整记录，只追加（E-11） | — |
@@ -475,10 +476,12 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | dst_ip | `inet` | not null | — |
 | dst_port | `int` | not null | — |
 | process | `varchar(128)` | — | — |
+| protocol | `varchar(16)` | not null default `'tcp'` | 连接协议：`tcp` / `udp`（V18，T3-01） |
+| process_args | `jsonb` | not null default `'[]'` | 进程启动参数 JSON 数组（V18，T3-01） |
 | first_seen | `timestamptz` | not null | — |
 | last_seen | `timestamptz` | not null | — |
 | count | `bigint` | not null | — |
-| （约束） | `unique (project_id, src_host, dst_ip, dst_port)` | — | — |
+| （约束） | `unique (project_id, src_host, dst_ip, dst_port, protocol)` | — | V18 唯一索引 `ux_connection_project_src_dst_port_protocol`，区分同端口的 TCP/UDP |
 
 ### assessment_auto
 

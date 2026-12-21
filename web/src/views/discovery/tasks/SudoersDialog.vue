@@ -72,8 +72,12 @@
 
   async function copy() {
     if (!content.value) return
+    if (!navigator.clipboard) {
+      ElMessage.error('复制失败')
+      return
+    }
     try {
-      await navigator.clipboard?.writeText(content.value)
+      await navigator.clipboard.writeText(content.value)
       ElMessage.success('已复制')
     } catch {
       ElMessage.error('复制失败')

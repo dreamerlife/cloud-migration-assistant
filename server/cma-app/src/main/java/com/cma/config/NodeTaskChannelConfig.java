@@ -43,6 +43,11 @@ public class NodeTaskChannelConfig {
             public void cancel(UUID tenantId, UUID projectId, UUID nodeId, String taskId) {
                 tasks.cancel(tenantId, projectId, nodeId, taskId);
             }
+
+            @Override
+            public void broadcastAgentControl(UUID tenantId, UUID projectId, String hostIp, String action) {
+                tasks.agentControl(tenantId, projectId, hostIp, action);
+            }
         };
     }
 

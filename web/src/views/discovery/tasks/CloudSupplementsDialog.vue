@@ -90,6 +90,7 @@
   const props = defineProps<{
     modelValue: boolean
     projectId: string
+    refreshKey?: number
   }>()
 
   const emit = defineEmits<{
@@ -137,6 +138,13 @@
   watch(provider, () => {
     if (props.modelValue) void load()
   })
+
+  watch(
+    () => props.refreshKey,
+    () => {
+      if (props.modelValue) void load()
+    }
+  )
 
   function providerLabel(value?: string): string {
     return CLOUD_PROVIDER_LABEL[value ?? ''] ?? value ?? '—'

@@ -53,6 +53,7 @@ message ConsoleMessage {
     CredentialStoreRequest credential_store_request = 7;
     CredentialDeleteRequest credential_delete_request = 8;
     AgentEnrollResponse agent_enroll_response = 9;
+    AgentControlRequest agent_control_request = 10;
   }
 }
 
@@ -187,4 +188,10 @@ message AgentEnrollResponse {
   string certificate_pem = 4;
   string ca_certificate_pem = 5;
   int64 expires_at = 6;
+}
+
+// Agent 远程控制（T3-01/T3-03）：控制台经采集节点 mTLS 长连接下发，节点在 Agent 下次上报 Ack 时返回。
+message AgentControlRequest {
+  string host_ip = 1;         // 目标 Agent 主机的上报 IP（证书 CN agent:<host_ip>）
+  string action = 2;          // stop | uninstall
 }

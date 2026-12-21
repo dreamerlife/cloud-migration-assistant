@@ -8,7 +8,7 @@
       <el-form-item :label="usernameLabel" :error="fieldErrors.username">
         <el-input v-model="form.username" maxlength="128" :placeholder="usernamePlaceholder" autocomplete="off" />
       </el-form-item>
-      <el-form-item label="类型" :error="fieldErrors.type">
+      <el-form-item v-if="method === 'ssh'" label="类型" :error="fieldErrors.type">
         <el-radio-group v-model="form.type" :disabled="method !== 'ssh'">
           <el-radio-button v-for="option in typeOptions" :key="option.value" :value="option.value">
             {{ option.label }}

@@ -741,6 +741,43 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/agents/control" : {
+      "post" : {
+        "tags" : [ "agent-controller" ],
+        "operationId" : "control",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ControlRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseControlResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nodes/register" : {
       "post" : {
         "tags" : [ "node-registration-controller" ],
@@ -2582,6 +2619,51 @@
             "type" : "string"
           },
           "reason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ControlRequest" : {
+        "type" : "object",
+        "properties" : {
+          "hostId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "action" : {
+            "type" : "string",
+            "minLength" : 1,
+            "pattern" : "stop|uninstall"
+          }
+        },
+        "required" : [ "action", "hostId" ]
+      },
+      "ApiResponseControlResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ControlResponse"
+          }
+        }
+      },
+      "ControlResponse" : {
+        "type" : "object",
+        "properties" : {
+          "hostId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "hostIp" : {
+            "type" : "string"
+          },
+          "action" : {
             "type" : "string"
           }
         }

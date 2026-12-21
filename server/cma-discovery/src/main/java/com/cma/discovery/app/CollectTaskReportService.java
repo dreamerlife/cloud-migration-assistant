@@ -194,7 +194,7 @@ public class CollectTaskReportService {
             Instant first = report.firstSeen() == null ? now : report.firstSeen();
             Instant last = report.lastSeen() == null ? first : report.lastSeen();
             hosts.saveConnection(tenantId, projectId, srcIp, dstIp, report.dstPort(), report.process(), first, last,
-                    report.count());
+                    report.count(), report.protocol(), report.processArgs());
         }
     }
 

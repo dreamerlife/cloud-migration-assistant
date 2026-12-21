@@ -111,8 +111,8 @@ describe('资源清单页', () => {
     expect(header).toContain('主机名')
     expect(header).toContain('IP')
     expect(header).toContain('操作系统')
+    expect(header).toContain('标签')
     expect(header).not.toContain('应用')
-    expect(header).not.toContain('标签')
     expect(header).not.toContain('更新时间')
   })
 
@@ -125,7 +125,7 @@ describe('资源清单页', () => {
 
     const group = wrapper.findAllComponents({ name: 'ElCheckboxGroup' })[0]
     expect(group).toBeTruthy()
-    group.vm.$emit('update:modelValue', ['hostname', 'ip', 'os', 'spec', 'roles', 'sources', 'app'])
+    group.vm.$emit('update:modelValue', ['hostname', 'ip', 'os', 'spec', 'roles', 'sources', 'tags', 'app'])
     await flushPromises()
 
     expect(wrapper.find('.el-table__header').text()).toContain('应用')

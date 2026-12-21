@@ -29,12 +29,15 @@ class AgentInstallTokenServiceTest {
     private final UUID nodeId = UUID.randomUUID();
 
     private AgentInstallTokenRepository repo;
+    private ActiveProjectGuard guard;
     private AgentInstallTokenService service;
 
     @BeforeEach
     void setUp() {
         repo = mock(AgentInstallTokenRepository.class);
-        service = new AgentInstallTokenService(repo, Clock.fixed(NOW, ZoneOffset.UTC));
+        guard = mock(ActiveProjectGuard.class);
+        when(guard.isWritable(any())).thenReturn(true);
+        service = new AgentInstallTokenService(repo, guard, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private AgentInstallToken token(UUID tokenId, UUID tokenProject, UUID tokenNode, int maxUses, int used,
@@ -94,5 +97,15 @@ class AgentInstallTokenServiceTest {
         assertTrue(service.validateAndConsume(tenantId, projectId, nodeId, " ").isEmpty());
         // 过期/已用完/跨项目/跨节点均在消耗前被拒绝
         verify(repo, never()).consumeOne(eq(tenantId), eq(tokenId), any());
+    }
+
+    @Test
+    void rejectsTokenWhenProjectArchived() {
+        UUID tokenId = UUID.randomUUID();
+        when(repo.findByTokenHash(tenantId, TokenDigests.sha256Hex("archived-token")))
+                .thenReturn(Optional.of(token(tokenId, projectId, nodeId, 1, 0, NOW.plusSeconds(3600))));
+        when(guard.isWritable(projectId)).thenReturn(false);
+        assertTrue(service.validateAndConsume(tenantId, projectId, nodeId, "archived-token").isEmpty());
+        verify(repo, never()).consumeOne(any(), any(), any());
     }
 }

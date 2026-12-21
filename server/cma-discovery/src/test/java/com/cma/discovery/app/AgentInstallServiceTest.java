@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -175,6 +176,7 @@ class AgentInstallServiceTest {
                         "Ubuntu", "22.04", "x86_64", "poll", true, "kernel < 4.18", ""),
                 new AgentInstallService.InstallReport(sourceTaskId.toString(), "10.0.1.5", "skipped_agentless",
                         "PRD 3.2.2 不支持 CentOS 6.10", "CentOS", "6.10", "x86_64", "", false, null, "")));
+        verify(guard).requireWritable(projectId);
 
         verify(hostRepo).recordCapabilities(tenantId, projectId, hostId, "poll", true, "kernel < 4.18");
 
@@ -201,5 +203,51 @@ class AgentInstallServiceTest {
                         "skipped_agentless", "不支持", "CentOS", "6.10", "x86_64", "", false, null, "")));
         verify(taskRepo, times(0)).insert(any(CollectTask.class));
         verify(channel, times(0)).dispatch(any(), any(), any(), any());
+    }
+
+    @Test
+    void createInstallTokenRejectsUnsafeServerOrConsoleUrl() {
+        BizException badServer = assertThrows(BizException.class, () ->
+                service.createInstallToken(tenantId, projectId, actor,
+                        new AgentInstallService.CreateTokenCommand(nodeId, 1, "10.0.0.1; rm -rf /", null)));
+        assertEquals(ErrorCode.BAD_REQUEST, badServer.errorCode());
+        BizException badConsole = assertThrows(BizException.class, () ->
+                service.createInstallToken(tenantId, projectId, actor,
+                        new AgentInstallService.CreateTokenCommand(nodeId, 1, null, "ftp://cma.example.com")));
+        assertEquals(ErrorCode.BAD_REQUEST, badConsole.errorCode());
+        verify(tokenRepo, times(0)).insert(any(), any());
+    }
+
+    @Test
+    void deployRejectsNonSshCredentialForSshChannel() {
+        when(credRepo.find(tenantId, projectId, "cloud-ro")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "cloud-ro", CredentialType.CLOUD_AK_SK,
+                        nodeId, false, NOW, NOW)));
+        BizException ex = assertThrows(BizException.class, () ->
+                service.deploy(tenantId, projectId, actor,
+                        new AgentInstallService.DeployCommand(
+                                nodeId, "ssh", List.of("10.0.1.4"), "cloud-ro", List.of(), 20, true)));
+        assertEquals(ErrorCode.BAD_REQUEST, ex.errorCode());
+    }
+
+    @Test
+    void controlAgentBroadcastsToProjectAndAudits() {
+        UUID hostId = UUID.randomUUID();
+        when(hostRepo.findHostIp(tenantId, projectId, hostId)).thenReturn(Optional.of("10.0.1.4"));
+        AgentInstallService.AgentControlResult result = service.controlAgent(
+                tenantId, projectId, actor, hostId, "uninstall");
+        assertEquals(new AgentInstallService.AgentControlResult(hostId, "10.0.1.4", "uninstall"), result);
+        verify(guard).requireWritable(projectId);
+        verify(channel).broadcastAgentControl(tenantId, projectId, "10.0.1.4", "uninstall");
+        verify(audit).record(eq(tenantId), eq(actor), eq(projectId), eq(AuditActions.AGENT_CONTROL),
+                eq(hostId.toString()), any());
+
+        BizException badAction = assertThrows(BizException.class, () ->
+                service.controlAgent(tenantId, projectId, actor, hostId, "reboot"));
+        assertEquals(ErrorCode.BAD_REQUEST, badAction.errorCode());
+        when(hostRepo.findHostIp(tenantId, projectId, hostId)).thenReturn(Optional.empty());
+        BizException missing = assertThrows(BizException.class, () ->
+                service.controlAgent(tenantId, projectId, actor, hostId, "stop"));
+        assertEquals(ErrorCode.NOT_FOUND, missing.errorCode());
     }
 }

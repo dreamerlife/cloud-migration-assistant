@@ -34,7 +34,12 @@ public interface NodeTaskReportSink {
 
     /** 网络连接（Connection） */
     record ConnectionReport(String srcIp, String dstIp, int dstPort, String process, Instant firstSeen,
-                            Instant lastSeen, long count) {}
+                            Instant lastSeen, long count, String protocol, List<String> processArgs) {
+
+        public ConnectionReport {
+            processArgs = processArgs == null ? List.of() : List.copyOf(processArgs);
+        }
+    }
 
     /** Agent 安装结果（AgentInstallReport，T3-02） */
     record AgentInstallReport(String taskId, String target, String action, String reason,

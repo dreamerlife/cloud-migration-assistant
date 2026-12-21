@@ -26,12 +26,18 @@ class HostFlagEvaluatorTest {
         assertTrue(catalog.isEndOfLife("Debian", "10", TODAY));
         assertTrue(catalog.isEndOfLife("Microsoft Windows Server", "2012 R2 Datacenter", TODAY));
         assertTrue(catalog.isEndOfLife("Microsoft Windows Server", "2008 R2", TODAY));
+        // 真实 Windows 采集字段形态：os_name=Caption（含产品年份）、os_version=Version（6.3.9600）
+        assertTrue(catalog.isEndOfLife("Microsoft Windows Server 2012 R2 Standard", "6.3.9600", TODAY));
+        assertTrue(catalog.isEndOfLife("Microsoft Windows Server 2008 R2 Datacenter", "6.1.7601", TODAY));
         assertTrue(catalog.isEndOfLife("openEuler", "20.03 LTS", TODAY));
         // 仍在维护
         assertFalse(catalog.isEndOfLife("RHEL", "9.4", TODAY));
         assertFalse(catalog.isEndOfLife("Ubuntu", "24.04", TODAY));
         assertFalse(catalog.isEndOfLife("Debian", "12", TODAY));
         assertFalse(catalog.isEndOfLife("Windows Server", "2022", TODAY));
+        assertFalse(catalog.isEndOfLife("Microsoft Windows Server 2022 Standard", "10.0.20348", TODAY));
+        assertFalse(catalog.isEndOfLife("Rocky Linux", "9.4", TODAY));
+        assertFalse(catalog.isEndOfLife("AlmaLinux", "8.10", TODAY));
         assertFalse(catalog.isEndOfLife("银河麒麟", "V10 SP3", TODAY));
         assertFalse(catalog.isEndOfLife("统信 UOS", "V20", TODAY));
     }

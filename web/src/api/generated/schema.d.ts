@@ -260,6 +260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/agents/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["control"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nodes/register": {
         parameters: {
             query?: never;
@@ -1055,6 +1071,23 @@ export interface components {
             osName?: string;
             osVersion?: string;
             reason?: string;
+        };
+        ControlRequest: {
+            /** Format: uuid */
+            hostId: string;
+            action: string;
+        };
+        ApiResponseControlResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ControlResponse"];
+        };
+        ControlResponse: {
+            /** Format: uuid */
+            hostId?: string;
+            hostIp?: string;
+            action?: string;
         };
         NodeRegistrationRequest: {
             token: string;
@@ -1971,6 +2004,32 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseDeployResponse"];
+                };
+            };
+        };
+    };
+    control: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControlRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseControlResponse"];
                 };
             };
         };
