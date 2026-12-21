@@ -15,7 +15,7 @@
             <el-tag v-for="source in detail?.host.sources ?? []" :key="source" size="small" type="info">
               {{ sourceLabel(source) }}
             </el-tag>
-            <el-tag v-for="tag in detail?.host.flags ?? []" :key="tag" size="small" type="warning">
+            <el-tag v-for="tag in detail?.host.flags ?? []" :key="tag" size="small" :type="hostFlagTagType(tag)">
               {{ tag }}
             </el-tag>
           </div>
@@ -67,7 +67,7 @@
             </el-descriptions-item>
             <el-descriptions-item label="标签">
               <div class="tag-list">
-                <el-tag v-for="tag in detail.host.flags" :key="tag" size="small" type="warning">{{ tag }}</el-tag>
+                <el-tag v-for="tag in detail.host.flags" :key="tag" size="small" :type="hostFlagTagType(tag)">{{ tag }}</el-tag>
                 <span v-if="!detail.host.flags.length">—</span>
               </div>
             </el-descriptions-item>
@@ -83,6 +83,10 @@
             </el-table-column>
           </el-table>
           <el-empty v-else description="暂无数据" :image-size="64" />
+        </el-tab-pane>
+
+        <el-tab-pane label="性能曲线" name="performance" lazy>
+          <HostMetricsPanel :project-id="session.projectId" :host-id="hostId" />
         </el-tab-pane>
 
         <el-tab-pane :label="`中间件与数据库 (${detail.middleware.length})`" name="middleware">
@@ -220,11 +224,13 @@
     HOST_ROLE_LABEL,
     HOST_SOURCE_LABEL,
     hostApi,
+    hostFlagTagType,
     type HostDetail,
     type HostMiddleware,
     type HostSummary
   } from '@/api/hosts'
   import { useSession } from '@/stores/session'
+  import HostMetricsPanel from './HostMetricsPanel.vue'
 
   const route = useRoute()
   const router = useRouter()

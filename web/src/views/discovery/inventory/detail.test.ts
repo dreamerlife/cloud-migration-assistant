@@ -6,9 +6,13 @@ import { makeProject } from '@/test/factories'
 import { vPerm } from '@/directives/perm'
 import type { HostDetail } from '@/api/hosts'
 
-const hostApi = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), filters: vi.fn() }))
+const hostApi = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), filters: vi.fn(), metrics: vi.fn() }))
 const routerPush = vi.hoisted(() => vi.fn())
 const route = vi.hoisted(() => ({ params: { id: 'h1' } as Record<string, string> }))
+const setOption = vi.hoisted(() => vi.fn())
+const init = vi.hoisted(() => vi.fn(() => ({ setOption, resize: vi.fn(), dispose: vi.fn() })))
+
+vi.mock('echarts/core', () => ({ init, use: vi.fn() }))
 
 vi.mock('vue-router', () => ({
   useRoute: () => route,
@@ -111,6 +115,18 @@ describe('资源详情页', () => {
     vi.clearAllMocks()
     route.params.id = 'h1'
     hostApi.detail.mockResolvedValue(makeDetail())
+    hostApi.metrics.mockResolvedValue({
+      hostId: 'h1',
+      days: 14,
+      from: '2026-12-07T00:00:00Z',
+      to: '2026-12-21T00:00:00Z',
+      series: [
+        { metric: 'cpu', points: [{ ts: '2026-12-20T10:00:00Z', avg: 10, max: 12 }] },
+        { metric: 'mem', points: [] }
+      ],
+      stats: [{ metric: 'cpu', windowDays: 14, avg: 10, p95: 10, peak: 12 }],
+      gaps: [{ startTs: '2026-12-20T10:05:00Z', endTs: '2026-12-20T12:05:00Z' }]
+    })
   })
 
   it('按路由参数加载主机详情并展示概览、字段来源与页签', async () => {
@@ -135,6 +151,18 @@ describe('资源详情页', () => {
     expect(text).toContain('进程列表 (2)')
     expect(text).toContain('监听端口 (2)')
     expect(text).toContain('磁盘与分区 (3)')
+  })
+
+  it('性能曲线页签加载 14 天数据并展示统计值', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    await openTab(wrapper, '性能曲线')
+    expect(hostApi.metrics).toHaveBeenCalledWith('p1', 'h1', { days: 14 })
+    const text = wrapper.text()
+    expect(text).toContain('CPU (%)')
+    expect(text).toContain('CPU 均值 10% · P95 10% · 峰值 12%')
+    expect(setOption).toHaveBeenCalled()
   })
 
   it('中间件页签展示类型、版本与端口', async () => {

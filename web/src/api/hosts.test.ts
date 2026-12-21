@@ -11,7 +11,7 @@ const http = vi.hoisted(() => ({
 
 vi.mock('./http', () => ({ http }))
 
-import { hostApi } from './hosts'
+import { hostApi, hostFlagTagType } from './hosts'
 
 describe('资源清单接口', () => {
   beforeEach(() => {
@@ -37,5 +37,16 @@ describe('资源清单接口', () => {
   it('下载 sudoers 片段返回纯文本', async () => {
     await hostApi.sudoers('p1')
     expect(http.get).toHaveBeenLastCalledWith('/projects/p1/hosts/sudoers', { responseType: 'text' })
+  })
+
+  it('查询主机性能曲线与标签颜色映射', async () => {
+    await hostApi.metrics('p1', 'h1', { days: 7, metrics: 'cpu,mem' })
+    expect(http.get).toHaveBeenLastCalledWith('/projects/p1/hosts/h1/metrics', {
+      params: { days: 7, metrics: 'cpu,mem' }
+    })
+    expect(hostFlagTagType('高负载')).toBe('danger')
+    expect(hostFlagTagType('磁盘瓶颈')).toBe('warning')
+    expect(hostFlagTagType('闲置')).toBe('info')
+    expect(hostFlagTagType('未知标签')).toBe('info')
   })
 })

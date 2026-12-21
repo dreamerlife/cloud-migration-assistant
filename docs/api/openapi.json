@@ -1222,6 +1222,56 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/hosts/{hostId}/metrics" : {
+      "get" : {
+        "tags" : [ "host-metrics-controller" ],
+        "operationId" : "getHostMetrics",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "hostId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "days",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }, {
+          "name" : "metrics",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseHostMetricsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/hosts/sudoers" : {
       "get" : {
         "tags" : [ "host-controller" ],
@@ -3120,6 +3170,128 @@
           },
           "args" : {
             "type" : "string"
+          }
+        }
+      },
+      "ApiResponseHostMetricsResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/HostMetricsResponse"
+          }
+        }
+      },
+      "HostMetricPointResponse" : {
+        "type" : "object",
+        "properties" : {
+          "ts" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "avg" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "max" : {
+            "type" : "number",
+            "format" : "double"
+          }
+        }
+      },
+      "HostMetricSeriesResponse" : {
+        "type" : "object",
+        "properties" : {
+          "metric" : {
+            "type" : "string"
+          },
+          "points" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HostMetricPointResponse"
+            }
+          }
+        }
+      },
+      "HostMetricStatResponse" : {
+        "type" : "object",
+        "properties" : {
+          "metric" : {
+            "type" : "string"
+          },
+          "windowDays" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "avg" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "p95" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "peak" : {
+            "type" : "number",
+            "format" : "double"
+          }
+        }
+      },
+      "HostMetricsResponse" : {
+        "type" : "object",
+        "properties" : {
+          "hostId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "days" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "from" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "to" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "series" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HostMetricSeriesResponse"
+            }
+          },
+          "stats" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HostMetricStatResponse"
+            }
+          },
+          "gaps" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MetricGapResponse"
+            }
+          }
+        }
+      },
+      "MetricGapResponse" : {
+        "type" : "object",
+        "properties" : {
+          "startTs" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "endTs" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },

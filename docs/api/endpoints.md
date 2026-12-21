@@ -146,7 +146,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | GET | `/projects/{projectId}/hosts/{hostId}` | 主机详情 | VIEW | 已实现（T2-11） |
 | GET | `/projects/{projectId}/hosts/sudoers` | 下载 PRD 3.2.3 只读 sudoers 配置片段（`VIEW`，仅含 4 条只读命令；客户角色 40303，非成员 40301，归档只读可访问） | — | 已实现（T3-08） |
 | GET | `/projects/{projectId}/hosts/filters` | 主机筛选项（应用、来源、标签） | VIEW | 已实现（T2-11） |
-| GET | `/projects/{projectId}/hosts/{hostId}/metrics` | 性能曲线 | VIEW | 计划 |
+| GET | `/projects/{projectId}/hosts/{hostId}/metrics` | 主机性能曲线、统计值与缺失时段（`days=7/14/30`，默认 14；`metrics` 可选筛选；客户 40303、非成员 40301、跨项目 40401、归档只读） | VIEW | 已实现（T3-16） |
 | GET | `/projects/{projectId}/hosts/export` | 导出清单 | VIEW | 计划 |
 | GET | `/templates/inventory` | 清单模板下载（PRD 3.2.4 + ADR-13 对象存储桶 sheet，`poi-ooxml`） | — | 已实现（T3-09） |
 | POST | `/projects/{projectId}/inventory-imports` | 上传清单并比对（xlsx/csv，≤2000 行，超限/非法 `40003`，归档 `40302`） | TASK | 已实现（T3-09） |
@@ -158,6 +158,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 - 列表查询参数：通用分页 `page` / `size`（按 `updatedAt` 倒序，`size` ≤ 100）、`keyword`（主机名 / IP / 操作系统模糊匹配，忽略 `%`、`_` 通配）、`source`（`agent` / `ssh` / `winrm` / `cloud_api` / `import`，非法返回 `40001`）、`appId`、`tag`（主机 `flags` 标签）。列表项为 `{ id, projectId, ip, hostname, osName, osVersion, vcpu, memGb, appId, appName, sources, flags, roles, fieldSources, updatedAt }`。
 - 主机详情为 `{ host: 列表项, middleware: [{ type, version, instanceKey, evidence }], processes: [{ pid, user, comm, args }], ports: [{ protocol, address, port, process, pid }], disks: [{ name, type, model, sizeBytes, rotational, mountpoint }], partitions: [{ device, mountpoint, fstype, sizeBytes, usedBytes, availableBytes }] }`；`middleware` 来自 T2-09 识别结果（`host_middleware`），`processes`、`ports`、`disks`、`partitions` 取来源优先级最高的有效快照（`host_snapshot`，规则同 T2-09 识别）；`disks`/`partitions` 解析快照 `resources.disks`、`resources.partitions`（Linux `lsblk`/`df`，Windows `Win32_DiskDrive`/`Win32_LogicalDisk`）。
+- 性能曲线 `GET /api/v1/projects/{projectId}/hosts/{hostId}/metrics`：查询参数 `days` 支持 `7`/`14`/`30`（默认 14，非法 `40001` 且字段定位 `days`），`metrics` 可选逗号分隔 9 类指标（`cpu,mem,disk_used,disk_iops_r,disk_iops_w,disk_bps_r,disk_bps_w,net_rx,net_tx`，非法 `40001` 且字段定位 `metrics`）；返回 `{ hostId, days, from, to, series: [{ metric, points: [{ ts, avg, max }] }], stats: [{ metric, windowDays, avg, p95, peak }], gaps: [{ startTs, endTs }] }`。`series` 按指标稳定顺序返回请求指标（无数据为空数组），`stats` 与返回曲线同窗口同口径计算（`avg` 为窗口内分钟 `avg` 均值、`p95` 为 `percentile_cont(0.95)`、`peak` 为 `max(max)`，空窗口不返回该指标统计值），`gaps` 先触发 T3-14 断点检测/持久化（补采闭合后自动清除）再返回 `[from, to]` 内缺失区间；客户角色未定版 `40303`，非项目成员 `40301`，跨项目/跨租户主机 `40401`，归档项目只读可查。
 - 筛选项返回 `{ applications: [{ id, name }], sources: [...], tags: [...] }`，用于列表筛选下拉。
 - 权限 `VIEW`；客户角色仅可查看已定版结果，未定版返回 `40303`（`CustomerScope.requireFrozen`）；归档项目只读仍可访问；非项目成员 `40301`，主机不存在或跨项目 `40401`，未登录 `40101`。
 - 性能：V11 为 `host` 增加分页与筛选索引；`HostQueryIT` 集成测试写入 2000 台主机后连续 3 次请求第 1 页（`size=20`）最大耗时 ≤ 2 秒，并校验关键字/来源/应用/标签筛选结果。

@@ -14,6 +14,7 @@ import com.cma.platform.audit.AuditQueryService;
 import com.cma.platform.audit.AuditService;
 import com.cma.nodegateway.api.NodeStatusStream;
 import com.cma.nodegateway.domain.NodeCertificateAuthority;
+import com.cma.perf.app.HostMetricsQueryService;
 import com.cma.nodegateway.app.NodeManagementService;
 import com.cma.nodegateway.app.NodeRegistrationService;
 import com.cma.project.app.MemberService;
@@ -171,6 +172,11 @@ class OpenApiExportTest {
         @Bean
         InventoryImportService inventoryImportService() {
             return Mockito.mock(InventoryImportService.class);
+        }
+
+        @Bean
+        HostMetricsQueryService hostMetricsQueryService() {
+            return Mockito.mock(HostMetricsQueryService.class);
         }
     }
 

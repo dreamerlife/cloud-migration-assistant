@@ -97,7 +97,7 @@
             <template v-else-if="column.key === 'app'">{{ row.appName || '—' }}</template>
             <template v-else-if="column.key === 'tags'">
               <div class="tag-list">
-                <el-tag v-for="tag in row.flags" :key="tag" size="small" type="warning">{{ tag }}</el-tag>
+                <el-tag v-for="tag in row.flags" :key="tag" size="small" :type="hostFlagTagType(tag)">{{ tag }}</el-tag>
                 <span v-if="!row.flags.length">—</span>
               </div>
             </template>
@@ -147,6 +147,7 @@
     HOST_ROLE_LABEL,
     HOST_SOURCE_LABEL,
     hostApi,
+    hostFlagTagType,
     type HostFilterOptions,
     type HostQueryParams,
     type HostSummary

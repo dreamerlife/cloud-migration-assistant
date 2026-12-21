@@ -532,6 +532,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/hosts/{hostId}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getHostMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/hosts/sudoers": {
         parameters: {
             query?: never;
@@ -1257,6 +1273,54 @@ export interface components {
             user?: string;
             comm?: string;
             args?: string;
+        };
+        ApiResponseHostMetricsResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["HostMetricsResponse"];
+        };
+        HostMetricPointResponse: {
+            /** Format: date-time */
+            ts?: string;
+            /** Format: double */
+            avg?: number;
+            /** Format: double */
+            max?: number;
+        };
+        HostMetricSeriesResponse: {
+            metric?: string;
+            points?: components["schemas"]["HostMetricPointResponse"][];
+        };
+        HostMetricStatResponse: {
+            metric?: string;
+            /** Format: int32 */
+            windowDays?: number;
+            /** Format: double */
+            avg?: number;
+            /** Format: double */
+            p95?: number;
+            /** Format: double */
+            peak?: number;
+        };
+        HostMetricsResponse: {
+            /** Format: uuid */
+            hostId?: string;
+            /** Format: int32 */
+            days?: number;
+            /** Format: date-time */
+            from?: string;
+            /** Format: date-time */
+            to?: string;
+            series?: components["schemas"]["HostMetricSeriesResponse"][];
+            stats?: components["schemas"]["HostMetricStatResponse"][];
+            gaps?: components["schemas"]["MetricGapResponse"][];
+        };
+        MetricGapResponse: {
+            /** Format: date-time */
+            startTs?: string;
+            /** Format: date-time */
+            endTs?: string;
         };
         ApiResponseFiltersResponse: {
             /** Format: int32 */
@@ -2292,6 +2356,32 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseDetailResponse"];
+                };
+            };
+        };
+    };
+    getHostMetrics: {
+        parameters: {
+            query?: {
+                days?: number;
+                metrics?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+                hostId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseHostMetricsResponse"];
                 };
             };
         };
