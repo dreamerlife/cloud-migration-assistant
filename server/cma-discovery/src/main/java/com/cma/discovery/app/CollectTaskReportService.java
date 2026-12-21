@@ -145,17 +145,30 @@ public class CollectTaskReportService {
                 log.warn("skip host report with invalid payload json from node {} task {}", nodeId, taskId);
                 continue;
             }
-            UUID hostId = hosts.saveHost(tenantId, projectId, ip, hostname, source, payload,
-                    report.collectedAt() == null ? now : report.collectedAt());
+            Instant collectedAt = report.collectedAt() == null ? now : report.collectedAt();
+            if (source == HostSource.CLOUD_API && cloudSyncService != null) {
+                cloudSyncService.ingestFromHostPayload(tenantId, projectId, payload, collectedAt);
+                if (isCloudSummaryPayload(payload)) {
+                    // 无实例地域的摘要记录仅承载云资源与缺失项，不创建主机
+                    continue;
+                }
+            }
+            UUID hostId = hosts.saveHost(tenantId, projectId, ip, hostname, source, payload, collectedAt);
             if (hostId != null) {
                 detection.recompute(tenantId, projectId, hostId);
                 if (source == HostSource.AGENT) {
                     applyAgentCapabilities(tenantId, projectId, hostId, payload);
-                } else if (source == HostSource.CLOUD_API && cloudSyncService != null) {
-                    cloudSyncService.ingestFromHostPayload(tenantId, projectId, payload,
-                            report.collectedAt() == null ? now : report.collectedAt());
                 }
             }
+        }
+    }
+
+    private boolean isCloudSummaryPayload(String payload) {
+        try {
+            JsonNode cloud = mapper.readTree(payload).path("cloud");
+            return cloud.path("summary").asBoolean(false);
+        } catch (JsonProcessingException e) {
+            return false;
         }
     }
 

@@ -129,7 +129,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | POST | `/projects/{projectId}/credentials` | 录入/更新凭据（经选中在线采集节点 vault 保存，控制台只存别名与元数据） | TASK | 已实现（T2-01） |
 | DELETE | `/projects/{projectId}/credentials/{alias}` | 删除（先删除节点 vault 中的凭据） | TASK | 已实现（T2-01） |
 
-录入请求体 `{ "alias", "nodeId", "type": "ssh_password" | "ssh_key" | "winrm_password", "username", "secret", "passphrase"?, "autoDelete": true|false }`：`secret` 为密码或私钥（私钥口令为可选 `passphrase`），只在请求内存中经节点 mTLS 长连接下发到选中的在线采集节点（`mode=collect`），由节点 vault 以 AES-256-GCM 加密保存（主密钥 0600），节点确认后控制台才写入元数据。控制台不保存 `username`、`secret`、`passphrase`，不写日志，响应不回显明文；列表项为 `{ alias, type, nodeId, autoDelete, createdAt, updatedAt }`。
+录入请求体 `{ "alias", "nodeId", "type": "ssh_password" | "ssh_key" | "winrm_password" | "cloud_ak_sk", "username", "secret", "passphrase"?, "autoDelete": true|false }`（`cloud_ak_sk` 时 `username` 为只读 AccessKey、`secret` 为 SecretKey，T3-04）：`secret` 为密码或私钥（私钥口令为可选 `passphrase`），只在请求内存中经节点 mTLS 长连接下发到选中的在线采集节点（`mode=collect`），由节点 vault 以 AES-256-GCM 加密保存（主密钥 0600），节点确认后控制台才写入元数据。控制台不保存 `username`、`secret`、`passphrase`，不写日志，响应不回显明文；列表项为 `{ alias, type, nodeId, autoDelete, createdAt, updatedAt }`。
 
 - 同一别名更新同一节点时覆盖节点 vault 中的凭据并保留 `createdAt`；已绑定到其他节点时返回 `40901`，需先删除旧凭据，避免旧节点残留加密副本。
 - 节点离线返回 `50301`，节点未确认/确认失败/超时返回 `50303`，均不写入元数据、不写审计；删除时节点未确认则保留元数据以便重试。
@@ -282,3 +282,8 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | POST | `/projects/{projectId}/cloud-sync` | 触发云 API 同步（AK/SK 仅经内存 + 节点 mTLS 流传递） | TASK | 已实现（T3-04） |
 | GET | `/projects/{projectId}/cloud-resources` | 查询已同步云资源（支持 provider/resourceKind 筛选） | VIEW | 已实现（T3-04） |
 | GET | `/projects/{projectId}/cloud-supplements` | 查询 ADR-13 缺失项与补齐来源 | VIEW | 已实现（T3-04） |
+
+- 触发同步请求体 `{ "nodeId", "provider": "aliyun"|"huawei"|"tencent"|"ctyun", "regions": ["cn-hangzhou", ...], "credentialAlias", "perfDays"?: 7|14|30 }`（`perfDays` 默认 14）：`credentialAlias` 必须是绑定在该 `nodeId` 上的 `cloud_ak_sk` 凭据（AK/SK 只经内存与节点 mTLS 流进入节点 vault，控制台只存别名与元数据，不落库、不写日志/审计）；创建 `CollectTask(method=cloud_api, targets=[provider:region], items=[cloud_resources, metrics], perfDays)` 并下发到节点，返回任务；节点离线返回 `50301` 且回滚任务；写审计 `CLOUD_SYNC`（只记 provider/nodeId/regions/perfDays）。
+- 权限与归档：触发 `TASK`、查询 `VIEW`；非项目成员 `40301`，归档项目触发同步 `40302`；参数非法返回 `40001`。
+- 查询返回：`cloud-resources` 为 `{id, provider, region, resourceKind, resourceId, name, payloadJson, syncedAt}`（`resourceKind` 取 `disk`/`vpc`/`subnet`/`security_group`/`load_balancer`/`eip`/`bucket`）；`cloud-supplements` 为 `{id, provider, region, item, reason, fallback, updatedAt}`（`fallback` 取 `host_collect`/`customer_import`/`monitor_api`/`none`）。
+- 入库路径：节点执行 `cloud_api` 任务，实例经 `HostBatch(source=cloud_api)` 走多来源合并（优先级 `agent > ssh/winrm > cloud_api > import`，同步触发中间件识别）；首条实例记录或无实例时 `cloud.summary=true` 的地域摘要记录携带 `cloud_resources` 与 `supplements`，控制台入库 `cloud_resource`/`cloud_sync_supplement`（摘要记录不创建主机）；近 14 天监控经 `MetricBatch` 上报（控制台指标入库由 T3-12 接线）。

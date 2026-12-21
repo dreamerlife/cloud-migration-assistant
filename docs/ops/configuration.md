@@ -94,6 +94,8 @@ chmod 600 "$CA_DIR/ca.key"
 
 跳板机（T2-04）：按 `CollectTask.jump_hosts` 顺序经 SSH `direct-tcpip` 建立多级 ProxyJump 隧道（支持一级或多级），每级按各自 `credential_alias` 从节点 vault 读取独立凭据（`ssh_password` / `ssh_key`，支持私钥口令）；任一跳或目标主机失败按原因码分类并关闭已建立的全部连接；会话关闭时按建立顺序逆序关闭全部连接。主机密钥校验对跳板机与目标主机统一生效（`ssh_known_hosts` / `ssh_insecure_ignore_host_key`），默认拒绝未知主机密钥。
 
+云 API 同步（T3-04~T3-07）：`CollectTask(method=cloud_api)` 的 `targets` 为 `provider:region`（如 `aliyun:cn-hangzhou`），使用节点 vault 中的 `cloud_ak_sk` 凭据（`username`=AccessKey、`secret`=SecretKey，仅节点内存使用，控制台不落库/不写日志）；节点复用 T0-10 各云 `Provider`/`CollectAll` 与 ADR-13 限流表控制请求频率，日志与错误经 `Redact` 脱敏；实例经 `HostBatch(source=cloud_api)` 合并，非主机云资源与缺失项随首条实例记录或无实例时 `cloud.summary=true` 的摘要记录入库，14 天监控经 `MetricBatch` 上报（控制台指标入库由 T3-12 接线）。
+
 Windows WinRM 采集器（T2-05）：使用节点 vault 中的 `winrm_password` 凭据，经 NTLM 认证连接 WinRM；目标未指定端口时先尝试 `5985 HTTP`，连接被拒绝/非 WinRM 响应再尝试 `5986 HTTPS`（HTTPS 使用系统根证书校验，可由 `windows.Options.TLSConfig` 注入自定义信任根），目标写成 `host:port` 时只尝试该端口（5986 自动 HTTPS）；连接失败归类 `winrm_disabled`（WinRM 未开启）、认证失败 `credential_invalid`、超时 `connect_timeout`、其他网络错误 `network_unreachable`。开启脚本与组策略步骤见 `deploy/scripts/enable-winrm.ps1` 与 `docs/ops/winrm-gpo.md`；只读 PowerShell 白名单见 `docs/delivery/whitelist.md`。
 
 ### 本地上报队列（T1-10）

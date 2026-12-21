@@ -202,7 +202,8 @@ public class CloudSyncService {
                 }
             }
         } catch (JsonProcessingException e) {
-            log.debug("failed to parse cloud_api payload: {}", e.getMessage());
+            // 不输出 payload 片段，避免把资源详情写入日志
+            log.debug("failed to parse cloud_api payload");
         }
     }
 

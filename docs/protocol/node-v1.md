@@ -179,7 +179,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 |---|---|---|---|---|
 | CredentialStoreRequest | request_id | `string` | 1 | 请求标识，响应原样返回 |
 | CredentialStoreRequest | alias | `string` | 2 | 凭据别名（项目内唯一） |
-| CredentialStoreRequest | type | `string` | 3 | `ssh_password` / `ssh_key` / `winrm_password` |
+| CredentialStoreRequest | type | `string` | 3 | `ssh_password` / `ssh_key` / `winrm_password` / `cloud_ak_sk`（T3-04，`username`=AccessKey、`secret`=SecretKey） |
 | CredentialStoreRequest | username | `string` | 4 | 登录用户名 |
 | CredentialStoreRequest | secret | `bytes` | 5 | 明文密码或私钥（UTF-8），不落控制台 |
 | CredentialStoreRequest | passphrase | `string` | 6 | 私钥口令（可选） |

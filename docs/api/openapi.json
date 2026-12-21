@@ -517,6 +517,43 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/cloud-sync" : {
+      "post" : {
+        "tags" : [ "cloud-sync-controller" ],
+        "operationId" : "triggerSync",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TriggerRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseTaskResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/archive" : {
       "post" : {
         "tags" : [ "project-controller" ],
@@ -1141,6 +1178,81 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/cloud-supplements" : {
+      "get" : {
+        "tags" : [ "cloud-sync-controller" ],
+        "operationId" : "listSupplements",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "provider",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseListCloudSupplementResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/cloud-resources" : {
+      "get" : {
+        "tags" : [ "cloud-sync-controller" ],
+        "operationId" : "listResources",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "provider",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "resourceKind",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseListCloudResourceResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/audit-logs" : {
       "get" : {
         "tags" : [ "audit-controller" ],
@@ -1583,7 +1695,7 @@
           "type" : {
             "type" : "string",
             "minLength" : 1,
-            "pattern" : "ssh_password|ssh_key|winrm_password"
+            "pattern" : "ssh_password|ssh_key|winrm_password|cloud_ak_sk"
           },
           "username" : {
             "type" : "string",
@@ -1862,6 +1974,35 @@
             "format" : "date-time"
           }
         }
+      },
+      "TriggerRequest" : {
+        "type" : "object",
+        "properties" : {
+          "nodeId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "provider" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "regions" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "minItems" : 1
+          },
+          "credentialAlias" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "perfDays" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "credentialAlias", "nodeId", "provider", "regions" ]
       },
       "InstallTokenRequest" : {
         "type" : "object",
@@ -2727,6 +2868,101 @@
           "size" : {
             "type" : "integer",
             "format" : "int32"
+          }
+        }
+      },
+      "ApiResponseListCloudSupplementResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CloudSupplementResponse"
+            }
+          }
+        }
+      },
+      "CloudSupplementResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "provider" : {
+            "type" : "string"
+          },
+          "region" : {
+            "type" : "string"
+          },
+          "item" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "fallback" : {
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResponseListCloudResourceResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CloudResourceResponse"
+            }
+          }
+        }
+      },
+      "CloudResourceResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "provider" : {
+            "type" : "string"
+          },
+          "region" : {
+            "type" : "string"
+          },
+          "resourceKind" : {
+            "type" : "string"
+          },
+          "resourceId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "payloadJson" : {
+            "type" : "string"
+          },
+          "syncedAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },

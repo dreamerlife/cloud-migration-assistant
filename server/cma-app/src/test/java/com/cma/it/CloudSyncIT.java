@@ -1,0 +1,468 @@
+package com.cma.it;
+
+import com.cma.auth.infra.BcryptPasswordVerifier;
+import com.cma.common.TenantContext;
+import com.cma.node.v1.CollectTask;
+import com.cma.node.v1.ConsoleMessage;
+import com.cma.node.v1.CredentialDeleteRequest;
+import com.cma.node.v1.CredentialResponse;
+import com.cma.node.v1.CredentialStoreRequest;
+import com.cma.node.v1.HostBatch;
+import com.cma.node.v1.HostRecord;
+import com.cma.node.v1.NodeMessage;
+import com.cma.nodegateway.app.NodeRegistryService;
+import com.cma.nodegateway.app.NodeSessionRegistry;
+import com.cma.nodegateway.domain.NodeRecord;
+import com.cma.nodegateway.domain.NodeSession;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.google.protobuf.ByteString;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.pkcs.PKCS10CertificationRequest;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.io.StringWriter;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Security;
+import java.security.spec.ECGenParameterSpec;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * T3-04 云 API 同步：阿里云（D-02、ADR-13）：
+ * 触发权限/校验/归档/审计/节点离线回滚；云资源与缺失项入库与查询；多来源合并优先级（agent > cloud_api）；
+ * 无实例地域摘要不创建主机；凭据明文（AK/SK）不落控制台库与审计。
+ */
+class CloudSyncIT extends IntegrationTestBase {
+
+    private static final String PASSWORD = "correct-horse-battery";
+    private static final String AK_MARKER = "LTAI-ak-marker-value";
+    private static final String SK_MARKER = "sk-marker-secret-value";
+
+    static {
+        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+            Security.addProvider(new BouncyCastleProvider());
+        }
+    }
+
+    @Autowired
+    private TestRestTemplate rest;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private BcryptPasswordVerifier passwordVerifier;
+    @Autowired
+    private NodeSessionRegistry sessions;
+    @Autowired
+    private NodeRegistryService nodeRegistry;
+
+    private record Account(UUID tenantId, UUID userId, String email, String token) {}
+
+    private Account account(String label) {
+        UUID tenantId = UUID.randomUUID();
+        jdbc.update("insert into tenant (id, name) values (?, ?)", tenantId, "租户-" + label);
+        return user(tenantId, label);
+    }
+
+    private Account user(UUID tenantId, String label) {
+        UUID userId = UUID.randomUUID();
+        String email = label + "-" + UUID.randomUUID() + "@example.com";
+        jdbc.update("insert into app_user (id, tenant_id, email, name, password_hash) values (?, ?, ?, ?, ?)",
+                userId, tenantId, email, "用户-" + label, passwordVerifier.encode(PASSWORD));
+        return new Account(tenantId, userId, email, login(email, PASSWORD));
+    }
+
+    private String login(String email, String password) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("email", email);
+        body.put("password", password);
+        ResponseEntity<JsonNode> res = rest.exchange("/api/v1/auth/login", HttpMethod.POST,
+                new HttpEntity<>(body, jsonHeaders()), JsonNode.class);
+        assertEquals(0, res.getBody().path("code").asInt(), String.valueOf(res.getBody()));
+        return res.getBody().path("data").path("accessToken").asText();
+    }
+
+    private static HttpHeaders jsonHeaders() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        return headers;
+    }
+
+    private ResponseEntity<JsonNode> call(HttpMethod method, String path, String token, Object body) {
+        HttpHeaders headers = jsonHeaders();
+        if (token != null) {
+            headers.setBearerAuth(token);
+        }
+        return rest.exchange(path, method, new HttpEntity<>(body, headers), JsonNode.class);
+    }
+
+    private String createProject(Account manager, String name) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("name", name);
+        body.put("customer", "客户");
+        body.put("clouds", List.of("aliyun"));
+        body.put("startDate", "2026-01-01");
+        body.put("endDate", "2026-06-30");
+        ResponseEntity<JsonNode> res = call(HttpMethod.POST, "/api/v1/projects", manager.token(), body);
+        assertEquals(HttpStatus.OK, res.getStatusCode(), String.valueOf(res.getBody()));
+        return res.getBody().path("data").path("id").asText();
+    }
+
+    private Account member(Account manager, String projectId, String role, String label) {
+        Account account = user(manager.tenantId(), label);
+        ResponseEntity<JsonNode> res = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members",
+                manager.token(), Map.of("email", account.email(), "role", role));
+        assertEquals(HttpStatus.OK, res.getStatusCode(), String.valueOf(res.getBody()));
+        return account;
+    }
+
+    private static String csr() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", BouncyCastleProvider.PROVIDER_NAME);
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair keyPair = generator.generateKeyPair();
+        PKCS10CertificationRequest request = new JcaPKCS10CertificationRequestBuilder(
+                new X500Name("CN=pending-node"), keyPair.getPublic())
+                .build(new JcaContentSignerBuilder("SHA256withECDSA")
+                        .setProvider(BouncyCastleProvider.PROVIDER_NAME).build(keyPair.getPrivate()));
+        StringWriter buffer = new StringWriter();
+        try (JcaPEMWriter writer = new JcaPEMWriter(buffer)) {
+            writer.writeObject(request);
+        }
+        return buffer.toString();
+    }
+
+    private String registerNode(String projectId, Account engineer) throws Exception {
+        ResponseEntity<JsonNode> tokenRes = call(HttpMethod.POST,
+                "/api/v1/projects/" + projectId + "/nodes/registration-tokens", engineer.token(),
+                Map.of("mode", "collect"));
+        assertEquals(HttpStatus.OK, tokenRes.getStatusCode(), String.valueOf(tokenRes.getBody()));
+        String token = tokenRes.getBody().path("data").path("token").asText();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("token", token);
+        body.put("name", "采集节点");
+        body.put("csrPem", csr());
+        ResponseEntity<JsonNode> res = call(HttpMethod.POST, "/api/v1/nodes/register", null, body);
+        assertEquals(HttpStatus.OK, res.getStatusCode(), String.valueOf(res.getBody()));
+        return res.getBody().path("data").path("nodeId").asText();
+    }
+
+    private final class FakeNode {
+        final UUID nodeId;
+        final UUID tenantId;
+        final UUID projectId;
+        final List<CollectTask> receivedTasks = new CopyOnWriteArrayList<>();
+
+        FakeNode(UUID tenantId, UUID projectId, String nodeId) {
+            this.nodeId = UUID.fromString(nodeId);
+            this.tenantId = tenantId;
+            this.projectId = projectId;
+        }
+
+        NodeRecord record() {
+            return new NodeRecord(nodeId, tenantId, projectId, "collect", "采集节点", "1.0.0", null, null,
+                    Instant.now(), null, 0, null);
+        }
+
+        void connect() {
+            sessions.register(new NodeSession(nodeId.toString(), "collect", "1.0.0", "cma.node.v1", Instant.now()),
+                    () -> { }, message -> {
+                        if (message.hasCollectTask()) {
+                            receivedTasks.add(message.getCollectTask());
+                            return true;
+                        }
+                        CredentialResponse response = credentialResponse(message);
+                        if (response == null) {
+                            return true;
+                        }
+                        NodeMessage reply = NodeMessage.newBuilder().setCredentialResponse(response).build();
+                        TenantContext.runAs(tenantId.toString(), nodeId.toString(),
+                                () -> nodeRegistry.accept(record(), reply));
+                        return true;
+                    });
+        }
+
+        private CredentialResponse credentialResponse(ConsoleMessage message) {
+            if (message.hasCredentialStoreRequest()) {
+                CredentialStoreRequest request = message.getCredentialStoreRequest();
+                return CredentialResponse.newBuilder().setRequestId(request.getRequestId())
+                        .setAlias(request.getAlias()).setAction("store").setOk(true).build();
+            }
+            if (message.hasCredentialDeleteRequest()) {
+                CredentialDeleteRequest request = message.getCredentialDeleteRequest();
+                return CredentialResponse.newBuilder().setRequestId(request.getRequestId())
+                        .setAlias(request.getAlias()).setAction("delete").setOk(true).build();
+            }
+            return null;
+        }
+    }
+
+    private void saveCredential(String projectId, Account engineer, String nodeId, String alias, String type,
+                                String username, String secret) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("alias", alias);
+        body.put("nodeId", nodeId);
+        body.put("type", type);
+        body.put("username", username);
+        body.put("secret", secret);
+        body.put("autoDelete", false);
+        ResponseEntity<JsonNode> res = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/credentials",
+                engineer.token(), body);
+        assertEquals(HttpStatus.OK, res.getStatusCode(), String.valueOf(res.getBody()));
+    }
+
+    private Map<String, Object> triggerBody(String nodeId, String provider, List<String> regions,
+                                            String alias, Integer perfDays) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("nodeId", nodeId);
+        body.put("provider", provider);
+        body.put("regions", regions);
+        body.put("credentialAlias", alias);
+        if (perfDays != null) {
+            body.put("perfDays", perfDays);
+        }
+        return body;
+    }
+
+    private void sendHostBatch(FakeNode node, long seq, HostRecord record) {
+        NodeMessage msg = NodeMessage.newBuilder().setSeq(seq)
+                .setHostBatch(HostBatch.newBuilder().setTaskId("").addHosts(record)).build();
+        assertTrue(TenantContext.callAs(node.tenantId.toString(), node.nodeId.toString(),
+                () -> nodeRegistry.accept(node.record(), msg)));
+    }
+
+    private HostRecord cloudRecord(String ip, String hostname, String payloadJson) {
+        return HostRecord.newBuilder().setIp(ip).setHostname(hostname).setSource("cloud_api")
+                .setPayloadJson(ByteString.copyFromUtf8(payloadJson)).setCollectedAt(Instant.now().getEpochSecond())
+                .build();
+    }
+
+    @Test
+    void triggerPermissionsValidationAuditAndCredentialSecrecy() throws Exception {
+        Account manager = account("cloud-sync");
+        String projectId = createProject(manager, "云同步触发项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "cloud-sync-engineer");
+        Account architect = member(manager, projectId, "ARCHITECT", "cloud-sync-architect");
+        Account customer = member(manager, projectId, "CUSTOMER", "cloud-sync-customer");
+        Account outsider = account("cloud-sync-outsider");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+
+        saveCredential(projectId, engineer, nodeId, "ali-ro", "cloud_ak_sk", AK_MARKER, SK_MARKER);
+        saveCredential(projectId, engineer, nodeId, "ssh-main", "ssh_key", "root", "ssh-secret-marker");
+
+        // 控制台库与审计不落 AK/SK 明文
+        Map<String, Object> credRow = TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> jdbc.queryForMap("select credential_type from credential where project_id = ? and alias = 'ali-ro'",
+                        UUID.fromString(projectId)));
+        assertEquals("cloud_ak_sk", credRow.get("credential_type"));
+        String auditText = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select coalesce(string_agg(detail::text, ' '), '') from audit_log where project_id = ?",
+                String.class, UUID.fromString(projectId)));
+        assertFalse(auditText.contains(AK_MARKER), "AK 不应出现在审计日志");
+        assertFalse(auditText.contains(SK_MARKER), "SK 不应出现在审计日志");
+        String hostText = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select coalesce(string_agg(hs.payload::text, ' '), '') from host_snapshot hs"
+                        + " join host h on h.id = hs.host_id where h.project_id = ?",
+                String.class, UUID.fromString(projectId)));
+        assertFalse(hostText.contains(AK_MARKER));
+        assertFalse(hostText.contains(SK_MARKER));
+
+        String path = "/api/v1/projects/" + projectId + "/cloud-sync";
+        ResponseEntity<JsonNode> ok = call(HttpMethod.POST, path, engineer.token(),
+                triggerBody(nodeId, "aliyun", List.of("cn-hangzhou", "cn-beijing"), "ali-ro", 14));
+        assertEquals(HttpStatus.OK, ok.getStatusCode(), String.valueOf(ok.getBody()));
+        JsonNode taskData = ok.getBody().path("data");
+        assertEquals("cloud_api", taskData.path("method").asText());
+        assertEquals(List.of("aliyun:cn-hangzhou", "aliyun:cn-beijing"), textList(taskData.path("targets")));
+        assertEquals("pending", taskData.path("status").asText());
+        assertEquals(1, node.receivedTasks.size());
+        CollectTask dispatched = node.receivedTasks.get(0);
+        assertEquals("cloud_api", dispatched.getMethod());
+        assertEquals(List.of("aliyun:cn-hangzhou", "aliyun:cn-beijing"), dispatched.getTargetsList());
+        assertEquals(List.of("cloud_resources", "metrics"), dispatched.getItemsList());
+        assertEquals(14, dispatched.getPerfDays());
+        assertEquals("ali-ro", dispatched.getCredentialAlias());
+        assertEquals(1, countRows("collect_task", "project_id = ?", UUID.fromString(projectId)));
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC'",
+                UUID.fromString(projectId)));
+
+        // 权限：仅交付工程师（TASK）
+        for (Account denied : List.of(manager, architect, customer, outsider)) {
+            assertEquals(40301, call(HttpMethod.POST, path, denied.token(),
+                    triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14))
+                    .getBody().path("code").asInt());
+        }
+        assertEquals(40101, call(HttpMethod.POST, path, null,
+                triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14)).getBody().path("code").asInt());
+
+        // 参数校验
+        assertEquals(40001, call(HttpMethod.POST, path, engineer.token(),
+                triggerBody(nodeId, "aws", List.of("cn-hangzhou"), "ali-ro", 14)).getBody().path("code").asInt());
+        assertEquals(40001, call(HttpMethod.POST, path, engineer.token(),
+                triggerBody(nodeId, "aliyun", List.of(), "ali-ro", 14)).getBody().path("code").asInt());
+        assertEquals(40001, call(HttpMethod.POST, path, engineer.token(),
+                triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 5)).getBody().path("code").asInt());
+        assertEquals(40001, call(HttpMethod.POST, path, engineer.token(),
+                triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ssh-main", 14)).getBody().path("code").asInt());
+        assertEquals(40001, call(HttpMethod.POST, path, engineer.token(),
+                triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "missing", 14)).getBody().path("code").asInt());
+
+        // 跨项目凭据不可用
+        String otherProjectId = createProject(manager, "另一个项目");
+        Account otherEngineer = member(manager, otherProjectId, "ENGINEER", "cloud-sync-other");
+        assertEquals(40001, call(HttpMethod.POST, "/api/v1/projects/" + otherProjectId + "/cloud-sync",
+                otherEngineer.token(), triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14))
+                .getBody().path("code").asInt());
+
+        // 节点离线：关闭节点会话后任务回滚且不写审计
+        assertTrue(sessions.close(nodeId));
+        assertEquals(50301, call(HttpMethod.POST, path, engineer.token(),
+                triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14))
+                .getBody().path("code").asInt());
+        assertEquals(1, countRows("collect_task", "project_id = ?", UUID.fromString(projectId)));
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC'",
+                UUID.fromString(projectId)));
+
+        // 归档项目写操作 40302
+        assertEquals(HttpStatus.OK, call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/archive",
+                manager.token(), null).getStatusCode());
+        assertEquals(40302, call(HttpMethod.POST, path, engineer.token(),
+                triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14)).getBody().path("code").asInt());
+    }
+
+    @Test
+    void cloudHostBatchIngestsResourcesSupplementsAndRespectsSourcePriority() throws Exception {
+        Account manager = account("cloud-ingest");
+        String projectId = createProject(manager, "云资源入库项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "cloud-ingest-engineer");
+        Account architect = member(manager, projectId, "ARCHITECT", "cloud-ingest-architect");
+        Account outsider = account("cloud-ingest-outsider");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        UUID projectUuid = UUID.fromString(projectId);
+
+        String instancePayload = "{"
+                + "\"system\":{\"hostname\":\"ecs-web-1\",\"os_name\":\"CentOS 7.9\"},"
+                + "\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-abc\"},"
+                + "\"cloud_resources\":{"
+                + "  \"disks\":[{\"id\":\"d-1\",\"name\":\"sys\"}],"
+                + "  \"vpcs\":[{\"id\":\"vpc-1\",\"name\":\"main\"}],"
+                + "  \"buckets\":[{\"name\":\"oss-b1\"}]"
+                + "},"
+                + "\"supplements\":["
+                + "  {\"item\":\"memory_usage\",\"reason\":\"未装云监控组件\",\"fallback\":\"host_collect\"},"
+                + "  {\"item\":\"alb_nlb\",\"reason\":\"仅覆盖经典 SLB\",\"fallback\":\"customer_import\"}"
+                + "]}";
+        sendHostBatch(node, 1, cloudRecord("10.0.2.5", "ecs-web-1", instancePayload));
+
+        Map<String, Object> host = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForMap(
+                "select hostname, os_name, vcpu, sources from host where project_id = ? and ip = '10.0.2.5'::inet",
+                projectUuid));
+        assertEquals("ecs-web-1", host.get("hostname"));
+        assertEquals("CentOS 7.9", host.get("os_name"));
+        assertEquals(4, host.get("vcpu"));
+        assertTrue(String.valueOf(host.get("sources")).contains("cloud_api"));
+        Integer snapshots = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select count(*) from host_snapshot hs join host h on h.id = hs.host_id"
+                        + " where h.project_id = ? and hs.source = 'cloud_api'", Integer.class, projectUuid));
+        assertEquals(1, snapshots);
+
+        // 云资源与 ADR-13 缺失项入库
+        assertEquals(3, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_resource", "project_id = ? and provider = 'aliyun'", projectUuid)));
+        assertEquals(2, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_sync_supplement", "project_id = ? and provider = 'aliyun'", projectUuid)));
+
+        // 查询接口（VIEW）与筛选
+        ResponseEntity<JsonNode> resources = call(HttpMethod.GET,
+                "/api/v1/projects/" + projectId + "/cloud-resources?provider=aliyun&resourceKind=disk",
+                architect.token(), null);
+        assertEquals(HttpStatus.OK, resources.getStatusCode(), String.valueOf(resources.getBody()));
+        JsonNode resourceList = resources.getBody().path("data");
+        assertEquals(1, resourceList.size());
+        assertEquals("d-1", resourceList.get(0).path("resourceId").asText());
+        assertEquals("disk", resourceList.get(0).path("resourceKind").asText());
+
+        ResponseEntity<JsonNode> supplements = call(HttpMethod.GET,
+                "/api/v1/projects/" + projectId + "/cloud-supplements?provider=aliyun", architect.token(), null);
+        assertEquals(HttpStatus.OK, supplements.getStatusCode(), String.valueOf(supplements.getBody()));
+        JsonNode supList = supplements.getBody().path("data");
+        assertEquals(2, supList.size());
+        List<String> fallbacks = new java.util.ArrayList<>();
+        supList.forEach(n -> fallbacks.add(n.path("fallback").asText()));
+        assertTrue(fallbacks.contains("host_collect"));
+        assertTrue(fallbacks.contains("customer_import"));
+        assertEquals(40301, call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/cloud-resources",
+                outsider.token(), null).getBody().path("code").asInt());
+
+        // 多来源合并优先级：agent 覆盖 cloud_api 字段；随后 cloud_api 再报不能覆盖 agent 字段
+        String agentPayload = "{\"system\":{\"hostname\":\"agent-host\",\"os_name\":\"Ubuntu 22.04\"},"
+                + "\"resources\":{\"vcpu\":8}}";
+        HostRecord agentRecord = HostRecord.newBuilder().setIp("10.0.2.5").setHostname("agent-host")
+                .setSource("agent").setPayloadJson(ByteString.copyFromUtf8(agentPayload))
+                .setCollectedAt(Instant.now().getEpochSecond()).build();
+        NodeMessage agentMsg = NodeMessage.newBuilder().setSeq(2)
+                .setHostBatch(HostBatch.newBuilder().setTaskId("").addHosts(agentRecord)).build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), agentMsg)));
+        sendHostBatch(node, 3, cloudRecord("10.0.2.5", "ecs-renamed",
+                "{\"system\":{\"hostname\":\"ecs-renamed\",\"os_name\":\"CentOS 7.9\"},"
+                        + "\"resources\":{\"vcpu\":2},\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\"}}"));
+
+        Map<String, Object> merged = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForMap(
+                "select hostname, os_name, vcpu from host where project_id = ? and ip = '10.0.2.5'::inet",
+                projectUuid));
+        assertEquals("agent-host", merged.get("hostname"));
+        assertEquals("Ubuntu 22.04", merged.get("os_name"));
+        assertEquals(8, merged.get("vcpu"));
+
+        // 无实例地域摘要记录：入库云资源与缺失项但不创建主机
+        String summaryPayload = "{"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-shanghai\",\"summary\":true},"
+                + "\"cloud_resources\":{\"eips\":[{\"id\":\"eip-1\",\"name\":\"nat-eip\"}]},"
+                + "\"supplements\":[{\"item\":\"alb_nlb\",\"reason\":\"仅覆盖经典 SLB\",\"fallback\":\"customer_import\"}]"
+                + "}";
+        sendHostBatch(node, 4, cloudRecord("", "aliyun-cn-shanghai-summary", summaryPayload));
+        assertEquals(0, TenantContext.callAs(manager.tenantId().toString(), null, () -> countRows("host",
+                "project_id = ? and hostname = 'aliyun-cn-shanghai-summary'", projectUuid)));
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), null, () -> countRows("cloud_resource",
+                "project_id = ? and region = 'cn-shanghai' and resource_kind = 'eip'", projectUuid)));
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), null, () -> countRows(
+                "cloud_sync_supplement", "project_id = ? and region = 'cn-shanghai'", projectUuid)));
+    }
+
+    private int countRows(String table, String where, Object... args) {
+        Integer count = jdbc.queryForObject("select count(*) from " + table + " where " + where, Integer.class, args);
+        return count == null ? 0 : count;
+    }
+
+    private static List<String> textList(JsonNode array) {
+        return java.util.stream.StreamSupport.stream(array.spliterator(), false)
+                .map(JsonNode::asText)
+                .toList();
+    }
+}

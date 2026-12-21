@@ -97,6 +97,10 @@ func TestSyncCollector_CollectAndRedactLogs(t *testing.T) {
 	if len(res.Hosts) != 1 {
 		t.Fatalf("expected 1 host, got %d", len(res.Hosts))
 	}
+	if len(res.Metrics) != 1 || res.Metrics[0].GetHostIp() != "10.0.1.5" ||
+		res.Metrics[0].GetMetric() != "cpu" || res.Metrics[0].GetAvg() != 15.5 {
+		t.Fatalf("expected 1 cloud metric point, got %+v", res.Metrics)
+	}
 	h := res.Hosts[0]
 	if h.Source != "cloud_api" || h.IP != "10.0.1.5" || h.Hostname != "ecs-web-1" {
 		t.Fatalf("unexpected host record: %+v", h)
@@ -113,6 +117,57 @@ func TestSyncCollector_CollectAndRedactLogs(t *testing.T) {
 		if strings.Contains(l, "SUPER-SECRET-SK") {
 			t.Fatalf("secret leaked in log: %s", l)
 		}
+	}
+}
+
+func TestSnapshotToHostRecords_SummaryRecordForEmptyRegion(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	snap := &Snapshot{
+		Provider: ProviderAliyun,
+		Region:   "cn-hangzhou",
+		Disks:    []Disk{{ID: "d-1", Name: "sys"}},
+		Capabilities: Capabilities{Supplements: []Supplement{
+			{Item: "memory_usage", Reason: "未装云监控组件", Fallback: FallbackHostCollect},
+		}},
+	}
+	records, err := SnapshotToHostRecords(snap, now)
+	if err != nil {
+		t.Fatalf("SnapshotToHostRecords: %v", err)
+	}
+	if len(records) != 1 || records[0].Source != "cloud_api" || records[0].IP != "" ||
+		records[0].Hostname != "aliyun-cn-hangzhou-summary" {
+		t.Fatalf("unexpected summary record: %+v", records)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(records[0].PayloadJSON, &doc); err != nil {
+		t.Fatal(err)
+	}
+	cloudMeta, _ := doc["cloud"].(map[string]any)
+	if cloudMeta["summary"] != true {
+		t.Fatalf("expected cloud.summary=true, got %+v", cloudMeta)
+	}
+	resources, _ := doc["cloud_resources"].(map[string]any)
+	if disks, _ := resources["disks"].([]any); len(disks) != 1 {
+		t.Fatalf("expected disk in summary payload: %+v", resources)
+	}
+	if supps, _ := doc["supplements"].([]any); len(supps) != 1 {
+		t.Fatalf("expected supplement in summary payload: %+v", doc["supplements"])
+	}
+}
+
+func TestParseCloudTargetAndProviderErrors(t *testing.T) {
+	provider, region, err := ParseCloudTarget(" Aliyun:cn-hangzhou ")
+	if err != nil || provider != ProviderAliyun || region != "cn-hangzhou" {
+		t.Fatalf("ParseCloudTarget = %q %q %v", provider, region, err)
+	}
+	if _, _, err := ParseCloudTarget("aliyun"); err == nil {
+		t.Fatal("expected error for target without region")
+	}
+	collector := NewSyncCollector(SyncOptions{Credentials: fakeCredLookup{
+		cred: Credential{Type: "cloud_ak_sk", AccessKey: "ak", SecretKey: "sk"},
+	}})
+	if _, err := collector.Open(context.Background(), executor.Request{Target: "aliyun:cn-hangzhou"}); err == nil {
+		t.Fatal("expected unsupported provider error")
 	}
 }
 

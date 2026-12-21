@@ -140,14 +140,16 @@ func (c *SyncCollector) Collect(ctx context.Context, req executor.Request, _ exe
 	if err != nil {
 		return executor.CollectResult{}, err
 	}
-	c.logf("cloud sync completed: provider=%s region=%s instances=%d disks=%d vpcs=%d buckets=%d supplements=%d errors=%d",
+	metrics := SnapshotToMetricPoints(snap)
+	c.logf("cloud sync completed: provider=%s region=%s instances=%d disks=%d vpcs=%d buckets=%d supplements=%d metrics=%d errors=%d",
 		providerKind, region, len(snap.Instances), len(snap.Disks), len(snap.VPCs),
-		len(snap.Buckets), len(snap.Capabilities.Supplements), len(snap.Errors))
-	return executor.CollectResult{Hosts: hosts}, nil
+		len(snap.Buckets), len(snap.Capabilities.Supplements), len(metrics), len(snap.Errors))
+	return executor.CollectResult{Hosts: hosts, Metrics: metrics}, nil
 }
 
 // SnapshotToHostRecords 将云快照转换为控制台 HostRecord（source=cloud_api）。
-// 首个记录（或无实例时的地域摘要记录）携带 cloud_resources 与 ADR-13 supplements 供控制台入库。
+// 首个记录（或无实例时 cloud.summary=true 的地域摘要记录）携带 cloud_resources 与 ADR-13 supplements 供控制台入库；
+// 摘要记录仅用于携带云资源与缺失项，控制台不会为其创建主机。
 func SnapshotToHostRecords(snap *Snapshot, collectedAt time.Time) ([]executor.HostRecord, error) {
 	if snap == nil {
 		return nil, nil
@@ -168,6 +170,7 @@ func SnapshotToHostRecords(snap *Snapshot, collectedAt time.Time) ([]executor.Ho
 			"cloud": map[string]any{
 				"provider": string(snap.Provider),
 				"region":   snap.Region,
+				"summary":  true, // 无实例地域的资源/缺失项摘要，控制台据此入库云资源但不创建主机
 				"errors":   snap.Errors,
 			},
 			"cloud_resources": resources,

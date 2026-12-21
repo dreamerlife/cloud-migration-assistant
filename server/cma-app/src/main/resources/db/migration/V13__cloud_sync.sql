@@ -21,9 +21,9 @@ create index cloud_resource_project_idx
 
 alter table cloud_resource enable row level security;
 alter table cloud_resource force row level security;
-create policy tenant_isolation on cloud_resource
-    using (tenant_id = current_setting('app.tenant_id')::uuid)
-    with check (tenant_id = current_setting('app.tenant_id')::uuid);
+create policy tenant_isolation on cloud_resource using
+    (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+    with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 create table cloud_sync_supplement (
     id uuid primary key,
@@ -43,9 +43,9 @@ create index cloud_sync_supplement_project_idx
 
 alter table cloud_sync_supplement enable row level security;
 alter table cloud_sync_supplement force row level security;
-create policy tenant_isolation on cloud_sync_supplement
-    using (tenant_id = current_setting('app.tenant_id')::uuid)
-    with check (tenant_id = current_setting('app.tenant_id')::uuid);
+create policy tenant_isolation on cloud_sync_supplement using
+    (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+    with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 
 comment on table cloud_resource is '云 API 同步资源记录（T3-04~T3-07）';
 comment on table cloud_sync_supplement is '云 API 同步缺失项与补齐来源（ADR-13）';

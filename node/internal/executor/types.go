@@ -96,6 +96,8 @@ type CollectResult struct {
 	Hosts         []HostRecord
 	Connections   []Connection
 	AgentInstalls []AgentInstallReport
+	// Metrics 云 API 同步等产生的监控指标点（经 MetricBatch 上报，T3-04）。
+	Metrics []*nodev1.MetricPoint
 	// Audits 采集器自行执行受控安装动作时生成的审计记录（经白名单 runner 的命令已由 executor 记录）。
 	Audits []*nodev1.AuditEntry
 }

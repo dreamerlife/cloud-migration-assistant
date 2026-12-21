@@ -30,6 +30,8 @@
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
 | [`host_snapshot`](#host_snapshot) | 每个来源的原始采集结果 | — |
 | [`host_middleware`](#host_middleware) | 主机识别出的中间件与数据库实例（T2-09） | — |
+| [`cloud_resource`](#cloud_resource) | 云 API 同步的非主机云资源（云盘、VPC、子网、安全组、SLB、EIP、对象存储桶，T3-04） | — |
+| [`cloud_sync_supplement`](#cloud_sync_supplement) | 云 API 同步缺失项与补齐来源（ADR-13，T3-04） | — |
 | [`metric_1m`](#metric_1m) | 1 分钟粒度性能指标，按天分区（P-01） | range (ts) |
 | [`metric_stat`](#metric_stat) | 统计值：平均值、P95、峰值（P-02） | — |
 | [`connection`](#connection) | 去重后的网络连接（A-01） | — |
@@ -197,7 +199,7 @@
 | tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
 | project_id | `uuid` | not null references project(id) | 与 alias 组成主键 |
 | alias | `varchar(64)` | not null | 凭据别名（项目内唯一） |
-| credential_type | `varchar(32)` | not null | `ssh_password` / `ssh_key` / `winrm_password` |
+| credential_type | `varchar(32)` | not null | `ssh_password` / `ssh_key` / `winrm_password` / `cloud_ak_sk`（T3-04） |
 | node_id | `uuid` | not null references node(id) | 保存凭据的采集节点 |
 | auto_delete | `boolean` | not null default false | 任务完成后自动删除 |
 | created_at | `timestamptz` | not null default now() | — |
@@ -328,6 +330,43 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | （约束） | `unique (host_id, type, instance_key)` | — | 同主机同类型同实例唯一 |
 | （索引） | `host_middleware_host_idx` | `(tenant_id, project_id, host_id)` | 按主机查询识别结果（V10，T2-09） |
 | （索引） | `host_middleware_type_idx` | `(tenant_id, project_id, type)` | 按类型统计（V10，T2-09） |
+
+### cloud_resource
+
+云 API 同步的非主机云资源（T3-04~T3-07）：云盘、VPC、子网、安全组、SLB、EIP、对象存储桶；启用并强制行级安全。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| provider | `varchar(16)` | not null | `aliyun` / `huawei` / `tencent` / `ctyun` |
+| region | `varchar(64)` | not null | 地域 |
+| resource_kind | `varchar(32)` | not null | `disk` / `vpc` / `subnet` / `security_group` / `load_balancer` / `eip` / `bucket` |
+| resource_id | `varchar(255)` | not null | 云厂商资源标识（对象存储桶用桶名） |
+| name | `varchar(255)` | — | 资源名称 |
+| payload | `jsonb` | not null default '{}' | 同步原始属性（脱敏后，不含 AK/SK） |
+| synced_at | `timestamptz` | not null default now() | 最近同步时间 |
+| （约束） | `unique (project_id, provider, region, resource_kind, resource_id)` | — | 同步 upsert 键 |
+| （索引） | `cloud_resource_project_idx` | `(tenant_id, project_id, provider, resource_kind)` | 按项目/厂商/类型查询（V13，T3-04） |
+
+### cloud_sync_supplement
+
+云 API 同步缺失项与补齐来源（ADR-13，T3-04~T3-07）；启用并强制行级安全。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| provider | `varchar(16)` | not null | 云厂商编码 |
+| region | `varchar(64)` | not null | 地域 |
+| item | `varchar(128)` | not null | 缺失项标识（如 `memory_usage`、`alb_nlb`） |
+| reason | `varchar(512)` | — | 缺失原因（来自 Capabilities/Supplements） |
+| fallback | `varchar(32)` | not null | 补齐方式：`host_collect` / `customer_import` / `monitor_api` / `none` |
+| updated_at | `timestamptz` | not null default now() | 最近同步时间 |
+| （约束） | `unique (project_id, provider, region, item)` | — | 同步 upsert 键 |
+| （索引） | `cloud_sync_supplement_project_idx` | `(tenant_id, project_id, provider)` | 按项目/厂商查询（V13，T3-04） |
 
 ### metric_1m
 

@@ -453,6 +453,11 @@ func (e *Executor) emitHostResults(taskID string, out outcome) {
 			AuditBatch: &nodev1.AuditBatch{Items: out.audits},
 		}})
 	}
+	if len(out.result.Metrics) > 0 {
+		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_MetricBatch{
+			MetricBatch: &nodev1.MetricBatch{Points: out.result.Metrics},
+		}})
+	}
 	if len(out.result.AgentInstalls) > 0 {
 		batch := &nodev1.AgentInstallBatch{}
 		for _, report := range out.result.AgentInstalls {

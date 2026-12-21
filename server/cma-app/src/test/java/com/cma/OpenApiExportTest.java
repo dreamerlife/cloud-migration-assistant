@@ -5,6 +5,7 @@ import com.cma.auth.app.InvitationAcceptService;
 import com.cma.config.OpenApiConfig;
 import com.cma.discovery.api.CollectTaskStream;
 import com.cma.discovery.app.AgentInstallService;
+import com.cma.discovery.app.CloudSyncService;
 import com.cma.discovery.app.CollectTaskService;
 import com.cma.discovery.app.CredentialService;
 import com.cma.discovery.app.HostQueryService;
@@ -159,6 +160,11 @@ class OpenApiExportTest {
         @Bean
         NodeCertificateAuthority nodeCertificateAuthority() {
             return Mockito.mock(NodeCertificateAuthority.class);
+        }
+
+        @Bean
+        CloudSyncService cloudSyncService() {
+            return Mockito.mock(CloudSyncService.class);
         }
     }
 
