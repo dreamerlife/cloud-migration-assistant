@@ -5,6 +5,10 @@
       <el-tag :type="stateTagType" size="small">{{ stateLabel }}</el-tag>
       <div class="flex-c gap-2">
         <el-button :loading="loading" @click="reload">刷新</el-button>
+        <el-button @click="sudoersVisible = true">sudoers 片段</el-button>
+        <el-button @click="cloudSupplementsVisible = true">
+          云 API 缺失项 ({{ supplements.length }})
+        </el-button>
         <el-button v-perm="'TASK'" type="primary" @click="taskDialogVisible = true">新建采集任务</el-button>
       </div>
     </div>
@@ -88,7 +92,22 @@
       />
     </div>
 
-    <TaskFormDialog v-model="taskDialogVisible" :project-id="session.projectId" :nodes="nodes" @created="onCreated" />
+    <TaskFormDialog
+      v-model="taskDialogVisible"
+      :project-id="session.projectId"
+      :nodes="nodes"
+      @created="onCreated"
+      @cloud-synced="onCloudSynced"
+    />
+
+    <CloudSupplementsDialog
+      v-model="cloudSupplementsVisible"
+      :project-id="session.projectId"
+      @host-collect="onHostCollect"
+      @customer-import="onCustomerImport"
+    />
+
+    <SudoersDialog v-model="sudoersVisible" :project-id="session.projectId" />
 
     <TaskDetailDrawer
       v-model="detailVisible"
@@ -107,6 +126,7 @@
   import dayjs from 'dayjs'
   import { ElMessage } from 'element-plus/es/components/message/index'
   import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+  import { cloudSyncApi, type CloudSupplement } from '@/api/cloudSync'
   import { nodeApi, type NodeInfo } from '@/api/nodes'
   import {
     METHOD_LABEL,
@@ -119,8 +139,14 @@
   import { subscribeCollectTaskStream, type StreamState } from '@/api/stream'
   import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
+  import CloudSupplementsDialog from './CloudSupplementsDialog.vue'
+  import SudoersDialog from './SudoersDialog.vue'
   import TaskDetailDrawer from './TaskDetailDrawer.vue'
   import TaskFormDialog from './TaskFormDialog.vue'
+
+  const emit = defineEmits<{
+    (e: 'open-import'): void
+  }>()
 
   const session = useSession()
 
@@ -130,6 +156,7 @@
   const size = ref(20)
   const loading = ref(false)
   const nodes = ref<NodeInfo[]>([])
+  const supplements = ref<CloudSupplement[]>([])
   const streamState = ref<StreamState>('connecting')
 
   const STATE_LABEL: Record<StreamState, string> = {
@@ -171,8 +198,20 @@
     }
   }
 
+  async function loadSupplements() {
+    if (!session.projectId) {
+      supplements.value = []
+      return
+    }
+    try {
+      supplements.value = (await cloudSyncApi.listSupplements(session.projectId)) ?? []
+    } catch {
+      supplements.value = []
+    }
+  }
+
   async function reload() {
-    await Promise.all([loadTasks(), loadNodes()])
+    await Promise.all([loadTasks(), loadNodes(), loadSupplements()])
   }
 
   // ---------- 实时推送 ----------
@@ -213,6 +252,7 @@
         tasks.value = []
         total.value = 0
         nodes.value = []
+        supplements.value = []
         return
       }
       page.value = 1
@@ -236,13 +276,32 @@
     void loadTasks()
   }
 
-  // ---------- 新建任务 ----------
+  // ---------- 新建任务与扩展方式 ----------
   const taskDialogVisible = ref(false)
+  const cloudSupplementsVisible = ref(false)
+  const sudoersVisible = ref(false)
 
   function onCreated() {
-    taskDialogVisible.value = false
     page.value = 1
     void loadTasks()
+    void loadSupplements()
+  }
+
+  function onCloudSynced() {
+    page.value = 1
+    void loadTasks()
+    void loadSupplements()
+    cloudSupplementsVisible.value = true
+  }
+
+  function onHostCollect() {
+    cloudSupplementsVisible.value = false
+    taskDialogVisible.value = true
+  }
+
+  function onCustomerImport() {
+    cloudSupplementsVisible.value = false
+    emit('open-import')
   }
 
   // ---------- 详情与操作 ----------

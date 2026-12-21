@@ -12,7 +12,7 @@ vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message 
 
 import CredentialDialog from './CredentialDialog.vue'
 
-function mountDialog(method: 'ssh' | 'winrm' = 'ssh', nodeId = 'n1') {
+function mountDialog(method: 'ssh' | 'winrm' | 'cloud_api' = 'ssh', nodeId = 'n1') {
   const wrapper = mount(CredentialDialog, {
     props: { modelValue: true, projectId: 'p1', nodeId, method }
   })
@@ -114,5 +114,46 @@ describe('录入凭据弹窗', () => {
     await flushPromises()
 
     expect(credentialApi.save).toHaveBeenCalledWith('p1', expect.objectContaining({ type: 'winrm_password' }))
+  })
+
+  it('云 API 凭据提交 AccessKey/SecretKey，明文只进请求并立即清空', async () => {
+    credentialApi.save.mockResolvedValue({
+      alias: 'ro-ak',
+      type: 'cloud_ak_sk',
+      nodeId: 'n1',
+      autoDelete: false,
+      createdAt: '2026-12-17T00:00:00Z',
+      updatedAt: '2026-12-17T00:00:00Z'
+    })
+    const wrapper = mountDialog('cloud_api')
+    await flushPromises()
+
+    await wrapper.find('input[placeholder="prod-ssh"]').setValue('ro-ak')
+    await wrapper.find('input[placeholder="AccessKey"]').setValue('LTAI-readonly')
+    await wrapper.find<HTMLInputElement>('input[type="password"]').setValue('secret-key-value')
+    await button(wrapper, '保存').trigger('click')
+    await flushPromises()
+
+    expect(credentialApi.save).toHaveBeenCalledWith('p1', {
+      alias: 'ro-ak',
+      nodeId: 'n1',
+      type: 'cloud_ak_sk',
+      username: 'LTAI-readonly',
+      secret: 'secret-key-value',
+      autoDelete: false
+    })
+    expect(wrapper.find<HTMLInputElement>('input[type="password"]').element.value).toBe('')
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('云 API 凭据必填校验提示 AccessKey 与 SecretKey', async () => {
+    const wrapper = mountDialog('cloud_api')
+    await flushPromises()
+    await button(wrapper, '保存').trigger('click')
+    await flushPromises()
+
+    expect(credentialApi.save).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(wrapper.text()).toContain('请填写 AccessKey'))
+    expect(wrapper.text()).toContain('请填写 SecretKey')
   })
 })

@@ -4,23 +4,33 @@
     <el-card shadow="never" class="art-table-card">
       <div class="flex-cb mb-3">
         <h3 class="m-0 text-base font-600">资源清单</h3>
-        <el-popover placement="bottom-end" :width="200" trigger="click">
-          <template #reference>
-            <el-button circle title="列设置" aria-label="列设置">
-              <el-icon><IconSettings /></el-icon>
-            </el-button>
-          </template>
-          <el-checkbox-group v-model="visibleColumnKeys" class="column-settings">
-            <el-checkbox
-              v-for="column in COLUMNS"
-              :key="column.key"
-              :value="column.key"
-              :disabled="column.key === 'hostname'"
-            >
-              {{ column.label }}
-            </el-checkbox>
-          </el-checkbox-group>
-        </el-popover>
+        <div class="flex-c gap-2">
+          <el-button
+            v-perm="'TASK'"
+            :disabled="!session.can('TASK')"
+            :title="session.can('TASK') ? '' : DENIED_TITLE"
+            @click="importVisible = true"
+          >
+            导入清单
+          </el-button>
+          <el-popover placement="bottom-end" :width="200" trigger="click">
+            <template #reference>
+              <el-button circle title="列设置" aria-label="列设置">
+                <el-icon><IconSettings /></el-icon>
+              </el-button>
+            </template>
+            <el-checkbox-group v-model="visibleColumnKeys" class="column-settings">
+              <el-checkbox
+                v-for="column in COLUMNS"
+                :key="column.key"
+                :value="column.key"
+                :disabled="column.key === 'hostname'"
+              >
+                {{ column.label }}
+              </el-checkbox>
+            </el-checkbox-group>
+          </el-popover>
+        </div>
       </div>
 
       <div class="filter-row">
@@ -120,12 +130,17 @@
       </div>
     </el-card>
 
+    <ImportInventoryDialog
+      v-model="importVisible"
+      :project-id="session.projectId"
+      @applied="onImported"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
   import { computed, reactive, ref, watch } from 'vue'
-  import { useRouter } from 'vue-router'
+  import { useRoute, useRouter } from 'vue-router'
   import dayjs from 'dayjs'
   import IconSettings from '~icons/ri/settings-3-line'
   import {
@@ -136,7 +151,9 @@
     type HostQueryParams,
     type HostSummary
   } from '@/api/hosts'
+  import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
+  import ImportInventoryDialog from './ImportInventoryDialog.vue'
 
   interface ColumnDef {
     key: string
@@ -159,6 +176,7 @@
   const DEFAULT_VISIBLE = ['hostname', 'ip', 'os', 'spec', 'roles', 'sources']
 
   const router = useRouter()
+  const route = useRoute()
   const session = useSession()
 
   const hosts = ref<HostSummary[]>([])
@@ -268,6 +286,25 @@
   function openDetail(row: HostSummary) {
     void router.push({ name: 'discovery-inventory-detail', params: { id: row.id } })
   }
+
+  // ---------- 导入清单 ----------
+  const importVisible = ref(false)
+
+  function onImported() {
+    void reload()
+  }
+
+  watch(
+    () => route.query.import,
+    (flag) => {
+      if (flag !== '1') return
+      if (session.projectId && session.can('TASK')) importVisible.value = true
+      const query = { ...route.query }
+      delete query.import
+      void router.replace({ query })
+    },
+    { immediate: true }
+  )
 
   function sourceLabel(source: string): string {
     return HOST_SOURCE_LABEL[source] ?? source

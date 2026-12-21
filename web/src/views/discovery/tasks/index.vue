@@ -8,7 +8,7 @@
 
       <el-tabs v-model="tab">
         <el-tab-pane label="采集任务" name="tasks">
-          <TasksPanel />
+          <TasksPanel @open-import="openImport" />
         </el-tab-pane>
         <!-- 采集节点（T1-12）：切到该页签才建立实时推送连接 -->
         <el-tab-pane label="采集节点" name="nodes">
@@ -21,8 +21,14 @@
 
 <script setup lang="ts">
   import { ref } from 'vue'
+  import { useRouter } from 'vue-router'
   import NodesPanel from '../nodes/NodesPanel.vue'
   import TasksPanel from './TasksPanel.vue'
 
+  const router = useRouter()
   const tab = ref('tasks')
+
+  function openImport() {
+    void router.push({ name: 'discovery-inventory', query: { import: '1' } })
+  }
 </script>

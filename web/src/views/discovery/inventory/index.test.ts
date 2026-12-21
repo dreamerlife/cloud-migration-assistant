@@ -3,13 +3,19 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ElLoadingDirective } from 'element-plus/es/components/loading/index'
 import { makeProject } from '@/test/factories'
-import { vPerm } from '@/directives/perm'
+import { DENIED_TITLE, vPerm } from '@/directives/perm'
+import type { Role } from '@/types/role'
 import type { HostDetail, HostSummary } from '@/api/hosts'
 
-const hostApi = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), filters: vi.fn() }))
+const hostApi = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), filters: vi.fn(), sudoers: vi.fn() }))
 const routerPush = vi.hoisted(() => vi.fn())
+const routerReplace = vi.hoisted(() => vi.fn())
+const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: routerPush }) }))
+vi.mock('vue-router', () => ({
+  useRoute: () => route,
+  useRouter: () => ({ push: routerPush, replace: routerReplace })
+}))
 
 vi.mock('@/api/hosts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/hosts')>()
@@ -17,6 +23,7 @@ vi.mock('@/api/hosts', async (importOriginal) => {
 })
 
 import InventoryView from './index.vue'
+import ImportInventoryDialog from './ImportInventoryDialog.vue'
 import { useSession } from '@/stores/session'
 
 function makeHost(overrides: Partial<HostSummary> = {}): HostSummary {
@@ -58,10 +65,10 @@ function makeDetail(): HostDetail {
   }
 }
 
-function mountView() {
+function mountView(role: Role = 'ENGINEER') {
   setActivePinia(createPinia())
   const session = useSession()
-  session.setProjects([makeProject({ id: 'p1', role: 'ENGINEER' })])
+  session.setProjects([makeProject({ id: 'p1', role })])
   const wrapper = mount(InventoryView, {
     global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
   })
@@ -77,6 +84,7 @@ function button(wrapper: VueWrapper, text: string) {
 describe('资源清单页', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    route.query = {}
     hostApi.list.mockResolvedValue({ items: [makeHost()], total: 1, page: 1, size: 20 })
     hostApi.filters.mockResolvedValue({
       applications: [{ id: 'a1', name: '核心系统' }],
@@ -201,5 +209,29 @@ describe('资源清单页', () => {
     expect(hostApi.list).toHaveBeenCalledWith('p2', { page: 1, size: 20 })
     expect(hostApi.filters).toHaveBeenCalledWith('p2')
     expect(wrapper.exists()).toBe(true)
+  })
+
+  it('导入清单按钮按 TASK 权限置灰并打开导入弹窗', async () => {
+    const { wrapper } = mountView('ENGINEER')
+    await flushPromises()
+
+    await button(wrapper, '导入清单').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(ImportInventoryDialog).props('modelValue')).toBe(true)
+
+    const denied = mountView('PM')
+    await flushPromises()
+    const deniedButton = button(denied.wrapper, '导入清单')
+    expect(deniedButton.attributes('disabled')).toBeDefined()
+    expect(deniedButton.attributes('title')).toBe(DENIED_TITLE)
+  })
+
+  it('通过导入查询参数直接打开导入弹窗并清理参数', async () => {
+    route.query = { import: '1' }
+    const { wrapper } = mountView('ENGINEER')
+    await flushPromises()
+
+    expect(wrapper.findComponent(ImportInventoryDialog).props('modelValue')).toBe(true)
+    expect(routerReplace).toHaveBeenCalledWith({ query: {} })
   })
 })

@@ -33,4 +33,9 @@ describe('资源清单接口', () => {
     await hostApi.filters('p1')
     expect(http.get).toHaveBeenLastCalledWith('/projects/p1/hosts/filters')
   })
+
+  it('下载 sudoers 片段返回纯文本', async () => {
+    await hostApi.sudoers('p1')
+    expect(http.get).toHaveBeenLastCalledWith('/projects/p1/hosts/sudoers', { responseType: 'text' })
+  })
 })

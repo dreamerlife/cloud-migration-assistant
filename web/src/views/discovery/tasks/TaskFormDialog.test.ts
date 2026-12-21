@@ -11,6 +11,12 @@ const taskApi = vi.hoisted(() => ({
   cancel: vi.fn()
 }))
 const credentialApi = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn() }))
+const agentApi = vi.hoisted(() => ({ createInstallToken: vi.fn(), deploy: vi.fn() }))
+const cloudSyncApi = vi.hoisted(() => ({
+  trigger: vi.fn(),
+  listResources: vi.fn(),
+  listSupplements: vi.fn()
+}))
 const message = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 
 vi.mock('@/api/collectTasks', async (importOriginal) => {
@@ -20,6 +26,14 @@ vi.mock('@/api/collectTasks', async (importOriginal) => {
 vi.mock('@/api/credentials', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/credentials')>()
   return { ...actual, credentialApi }
+})
+vi.mock('@/api/agents', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/agents')>()
+  return { ...actual, agentApi }
+})
+vi.mock('@/api/cloudSync', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/cloudSync')>()
+  return { ...actual, cloudSyncApi }
 })
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
 
@@ -100,7 +114,7 @@ function button(wrapper: VueWrapper, text: string) {
   return found
 }
 
-async function selectByIndex(wrapper: VueWrapper, index: number, value: string) {
+async function selectByIndex(wrapper: VueWrapper, index: number, value: string | string[]) {
   const selects = wrapper.findAllComponents({ name: 'ElSelect' })
   if (!selects[index]) throw new Error(`未找到第 ${index + 1} 个下拉框`)
   selects[index].vm.$emit('update:modelValue', value)
@@ -246,5 +260,131 @@ describe('新建采集任务弹窗', () => {
     await button(wrapper, '创建').trigger('click')
     await flushPromises()
     expect(taskApi.create).toHaveBeenCalledWith('p1', expect.objectContaining({ credentialAlias: 'new-cred' }))
+  })
+
+  it('Agent 一键安装命令生成后展示 7 天命令并可复制', async () => {
+    agentApi.createInstallToken.mockResolvedValue({
+      id: 'tok-1',
+      token: 'plain-token',
+      expiresAt: '2026-12-28T00:00:00Z',
+      maxUses: 100,
+      serverAddr: '127.0.0.1:8443',
+      installCommand: 'curl -fsSL http://console/api/v1/public/agents/install.sh | sudo bash -s -- --token plain-token'
+    })
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    const methodGroup = wrapper.findAllComponents({ name: 'ElRadioGroup' })[0]
+    methodGroup.vm.$emit('update:modelValue', 'agent')
+    await flushPromises()
+
+    await button(wrapper, '生成命令').trigger('click')
+    await flushPromises()
+
+    expect(agentApi.createInstallToken).toHaveBeenCalledWith('p1', { maxUses: 100 })
+    expect(message.success).toHaveBeenCalledWith('安装命令已生成')
+    const commandArea = wrapper.find<HTMLTextAreaElement>('textarea[readonly]')
+    expect(commandArea.element.value).toContain('--token plain-token')
+    expect(wrapper.text()).toContain('2026-12-28')
+    expect(button(wrapper, '完成')).toBeTruthy()
+  })
+
+  it('Agent 批量下发展示不支持系统跳过与能力回退统计', async () => {
+    agentApi.deploy.mockResolvedValue({
+      deployTaskId: 't-agent',
+      agentlessTaskId: 't-fallback',
+      tokenId: 'tok-2',
+      tokenExpiresAt: '2026-12-28T00:00:00Z',
+      supportedTargets: ['10.0.0.1'],
+      unsupportedSkipped: [
+        { target: '10.0.0.2', osName: 'centos', osVersion: '6.9', reason: 'PRD 3.2.2 不支持 centos 6.9' }
+      ],
+      unsupportedSkippedCount: 1,
+      agentlessFallbackCount: 1,
+      ebpfFallbackCount: 1
+    })
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    wrapper.findAllComponents({ name: 'ElRadioGroup' })[0].vm.$emit('update:modelValue', 'agent')
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElRadioGroup' })[1].vm.$emit('update:modelValue', 'deploy')
+    await flushPromises()
+
+    await selectByIndex(wrapper, 0, 'n1')
+    await selectByIndex(wrapper, 1, 'ssh-a')
+    await wrapper.find('textarea[placeholder="10.0.0.1, 10.0.0.0/24, web-01"]').setValue('10.0.0.1 10.0.0.2')
+    await button(wrapper, '开始下发').trigger('click')
+    await flushPromises()
+
+    expect(agentApi.deploy).toHaveBeenCalledWith('p1', {
+      nodeId: 'n1',
+      method: 'ssh',
+      targets: ['10.0.0.1', '10.0.0.2'],
+      credentialAlias: 'ssh-a',
+      jumpHosts: [],
+      concurrency: 50,
+      fallbackToAgentless: true
+    })
+    expect(wrapper.emitted('created')).toBeTruthy()
+    expect(wrapper.text()).toContain('支持目标')
+    expect(wrapper.text()).toContain('不支持跳过')
+    expect(wrapper.text()).toContain('无代理回退')
+    expect(wrapper.text()).toContain('能力回退')
+    expect(wrapper.text()).toContain('centos 6.9')
+    expect(wrapper.text()).toContain('PRD 3.2.2 不支持 centos 6.9')
+    expect(wrapper.emitted('update:modelValue')).toBeFalsy()
+  })
+
+  it('云 API 同步选择云厂商、地域与只读 AK 凭据', async () => {
+    credentialApi.list.mockResolvedValue([
+      {
+        alias: 'ro-ak',
+        type: 'cloud_ak_sk',
+        nodeId: 'n1',
+        autoDelete: false,
+        createdAt: '2026-12-17T00:00:00Z',
+        updatedAt: '2026-12-17T00:00:00Z'
+      }
+    ])
+    cloudSyncApi.trigger.mockResolvedValue(CREATED)
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    wrapper.findAllComponents({ name: 'ElRadioGroup' })[0].vm.$emit('update:modelValue', 'cloud_api')
+    await flushPromises()
+
+    await selectByIndex(wrapper, 0, 'tencent')
+    await selectByIndex(wrapper, 1, ['ap-guangzhou'])
+    await selectByIndex(wrapper, 2, 'n1')
+    await selectByIndex(wrapper, 3, 'ro-ak')
+    await button(wrapper, '开始同步').trigger('click')
+    await flushPromises()
+
+    expect(cloudSyncApi.trigger).toHaveBeenCalledWith('p1', {
+      nodeId: 'n1',
+      provider: 'tencent',
+      regions: ['ap-guangzhou'],
+      credentialAlias: 'ro-ak',
+      perfDays: 14
+    })
+    expect(wrapper.emitted('cloud-synced')).toBeTruthy()
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+  })
+
+  it('云 API 录入只读 AK 时凭据弹窗切换为 AccessKey 模式', async () => {
+    credentialApi.list.mockResolvedValue([])
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    wrapper.findAllComponents({ name: 'ElRadioGroup' })[0].vm.$emit('update:modelValue', 'cloud_api')
+    await flushPromises()
+    await selectByIndex(wrapper, 2, 'n1')
+    await button(wrapper, '录入凭据').trigger('click')
+    await flushPromises()
+
+    const credentialDialog = wrapper.findComponent(CredentialDialog)
+    expect(credentialDialog.props('modelValue')).toBe(true)
+    expect(credentialDialog.props('method')).toBe('cloud_api')
   })
 })

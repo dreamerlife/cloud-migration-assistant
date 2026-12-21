@@ -137,5 +137,7 @@ export const hostApi = {
   list: (projectId: string, params: HostQueryParams = {}) =>
     http.get<HostPage>(`/projects/${projectId}/hosts`, { params }),
   detail: (projectId: string, hostId: string) => http.get<HostDetail>(`/projects/${projectId}/hosts/${hostId}`),
-  filters: (projectId: string) => http.get<HostFilterOptions>(`/projects/${projectId}/hosts/filters`)
+  filters: (projectId: string) => http.get<HostFilterOptions>(`/projects/${projectId}/hosts/filters`),
+  sudoers: (projectId: string) =>
+    http.get<string>(`/projects/${projectId}/hosts/sudoers`, { responseType: 'text' })
 }
