@@ -3,6 +3,7 @@ package com.cma.discovery.app;
 import com.cma.common.BizException;
 import com.cma.common.CollectTaskStatus;
 import com.cma.common.ErrorCode;
+import com.cma.discovery.domain.AgentHostSupportRepository;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskFailure;
 import com.cma.discovery.domain.CollectTaskRepository;
@@ -13,9 +14,11 @@ import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.IpAddresses;
 import com.cma.discovery.domain.TaskEventReport;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -43,6 +46,8 @@ public class CollectTaskReportService {
     private final ActiveProjectGuard projectGuard;
     private final CredentialService credentials;
     private final ObjectMapper mapper;
+    private AgentHostSupportRepository agentHostSupport;
+    private CloudSyncService cloudSyncService;
     private final Clock clock;
 
     public CollectTaskReportService(CollectTaskRepository tasks, HostReportRepository hosts,
@@ -102,6 +107,16 @@ public class CollectTaskReportService {
         }
     }
 
+    @Autowired(required = false)
+    public void setAgentHostSupport(AgentHostSupportRepository agentHostSupport) {
+        this.agentHostSupport = agentHostSupport;
+    }
+
+    @Autowired(required = false)
+    public void setCloudSyncService(CloudSyncService cloudSyncService) {
+        this.cloudSyncService = cloudSyncService;
+    }
+
     /** 应用节点上报的主机采集结果（HostBatch）：校验来源枚举与 payload 后合并落库 */
     public void applyHostBatch(UUID tenantId, UUID projectId, UUID nodeId, String taskId, List<HostReport> reports) {
         projectGuard.requireWritable(projectId);
@@ -130,11 +145,32 @@ public class CollectTaskReportService {
                 log.warn("skip host report with invalid payload json from node {} task {}", nodeId, taskId);
                 continue;
             }
-            UUID hostId = hosts.saveHost(tenantId, projectId, ip, hostname, source, payload,
-                    report.collectedAt() == null ? now : report.collectedAt());
+            Instant collectedAt = report.collectedAt() == null ? now : report.collectedAt();
+            if (source == HostSource.CLOUD_API && cloudSyncService != null) {
+                cloudSyncService.ingestFromHostPayload(tenantId, projectId, payload, collectedAt);
+                if (isCloudSummaryPayload(payload)) {
+                    // 无实例地域的摘要记录仅承载云资源与缺失项，不创建主机
+                    continue;
+                }
+            }
+            UUID hostId = hosts.saveHost(tenantId, projectId, ip, hostname, source, payload, collectedAt);
             if (hostId != null) {
                 detection.recompute(tenantId, projectId, hostId);
+                if (source == HostSource.AGENT) {
+                    applyAgentCapabilities(tenantId, projectId, hostId, payload);
+                } else if (source == HostSource.SSH) {
+                    applyPermissionGaps(tenantId, projectId, hostId, payload);
+                }
             }
+        }
+    }
+
+    private boolean isCloudSummaryPayload(String payload) {
+        try {
+            JsonNode cloud = mapper.readTree(payload).path("cloud");
+            return cloud.path("summary").asBoolean(false);
+        } catch (JsonProcessingException e) {
+            return false;
         }
     }
 
@@ -158,7 +194,7 @@ public class CollectTaskReportService {
             Instant first = report.firstSeen() == null ? now : report.firstSeen();
             Instant last = report.lastSeen() == null ? first : report.lastSeen();
             hosts.saveConnection(tenantId, projectId, srcIp, dstIp, report.dstPort(), report.process(), first, last,
-                    report.count());
+                    report.count(), report.protocol(), report.processArgs());
         }
     }
 
@@ -172,6 +208,55 @@ public class CollectTaskReportService {
         } catch (RuntimeException e) {
             // 任务终态已落库；凭据自动删除失败不阻断状态回报，记录告警供后续重试
             log.warn("failed to auto-delete credential {} after task {}: {}", alias, task.id(), e.getMessage());
+        }
+    }
+
+    private void applyAgentCapabilities(UUID tenantId, UUID projectId, UUID hostId, String payload) {
+        if (agentHostSupport == null) {
+            return;
+        }
+        try {
+            JsonNode root = mapper.readTree(payload);
+            JsonNode caps = root.path("agent_capabilities");
+            if (caps.isMissingNode() || !caps.isObject()) {
+                return;
+            }
+            String mode = caps.path("mode").asText("ebpf+poll");
+            boolean fallback = caps.path("fallback").asBoolean(false) || "poll".equalsIgnoreCase(mode);
+            String reason = caps.hasNonNull("fallback_reason") ? caps.path("fallback_reason").asText() : null;
+            agentHostSupport.recordCapabilities(tenantId, projectId, hostId, mode, fallback, reason);
+        } catch (JsonProcessingException e) {
+            log.debug("failed to parse agent_capabilities for host {}: {}", hostId, e.getMessage());
+        }
+    }
+
+
+    private void applyPermissionGaps(UUID tenantId, UUID projectId, UUID hostId, String payload) {
+        if (agentHostSupport == null) {
+            return;
+        }
+        try {
+            JsonNode gaps = mapper.readTree(payload).path("gaps");
+            if (!gaps.isArray()) {
+                // 本次 SSH 采集没有权限相关 gap（含旧版/精简 payload）视为已补全
+                agentHostSupport.recordPermissionGap(tenantId, projectId, hostId, false, null);
+                return;
+            }
+            var reasons = new java.util.ArrayList<String>();
+            for (JsonNode gap : gaps) {
+                String item = gap.path("item").asText("");
+                if ("network_process".equals(item) || "process_cmdline".equals(item)) {
+                    String reason = gap.path("reason").asText("permission denied");
+                    reasons.add(item + ": " + reason);
+                }
+            }
+            if (!reasons.isEmpty()) {
+                agentHostSupport.recordPermissionGap(tenantId, projectId, hostId, true, String.join("; ", reasons));
+            } else {
+                agentHostSupport.recordPermissionGap(tenantId, projectId, hostId, false, null);
+            }
+        } catch (JsonProcessingException e) {
+            log.debug("failed to parse permission gaps for host {}", hostId);
         }
     }
 

@@ -2,7 +2,8 @@ import { http } from './http'
 import type { components } from './generated/schema'
 
 /** 采集任务接口（T2-07、T2-10）；字段与 docs/api/openapi.json 生成的 TaskResponse 一致 */
-export type CollectMethod = 'ssh' | 'winrm'
+export type CollectMethod = 'ssh' | 'winrm' | 'agent' | 'cloud_api'
+export type CollectTaskCreateMethod = 'ssh' | 'winrm'
 export type CollectTaskStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'stopped'
 
 export interface CollectTaskJumpHost {
@@ -52,7 +53,7 @@ export interface CollectTaskPage {
 
 /** 创建采集任务请求体（复用生成的 CreateRequest，收窄 method 与跳板机结构） */
 export type CollectTaskPayload = Omit<components['schemas']['CreateRequest'], 'method' | 'jumpHosts'> & {
-  method: CollectMethod
+  method: CollectTaskCreateMethod
   jumpHosts?: CollectTaskJumpHost[]
 }
 
@@ -94,11 +95,20 @@ export const COLLECT_ITEM_OPTIONS: { value: string; label: string }[] = [
   { value: 'certificates', label: '证书' }
 ]
 
-export const METHOD_LABEL: Record<string, string> = { ssh: 'SSH', winrm: 'WinRM' }
+export const METHOD_LABEL: Record<string, string> = {
+  ssh: 'SSH',
+  winrm: 'WinRM',
+  agent: 'Agent',
+  cloud_api: '云 API'
+}
 
-export const COLLECT_ITEM_LABEL: Record<string, string> = Object.fromEntries(
-  COLLECT_ITEM_OPTIONS.map((item) => [item.value, item.label])
-)
+export const COLLECT_ITEM_LABEL: Record<string, string> = {
+  ...Object.fromEntries(COLLECT_ITEM_OPTIONS.map((item) => [item.value, item.label])),
+  cloud_resources: '云资源',
+  metrics: '监控指标',
+  agent_install: 'Agent 安装',
+  capabilities_probe: '能力探测'
+}
 
 export const TERMINAL_STATUSES: CollectTaskStatus[] = ['completed', 'failed', 'cancelled', 'stopped']
 

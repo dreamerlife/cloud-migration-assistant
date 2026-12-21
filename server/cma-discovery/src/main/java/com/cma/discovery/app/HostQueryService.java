@@ -60,7 +60,15 @@ public class HostQueryService {
                 .map(port -> new HostDetail.PortEntry(port.protocol(), port.address(), port.port(),
                         port.process(), port.pid()))
                 .toList();
-        return new HostDetail(detail.host(), detail.middleware(), processes, ports);
+        List<HostDetail.DiskEntry> disks = inventory.disks().stream()
+                .map(disk -> new HostDetail.DiskEntry(disk.name(), disk.type(), disk.model(), disk.sizeBytes(),
+                        disk.rotational(), disk.mountpoint()))
+                .toList();
+        List<HostDetail.PartitionEntry> partitions = inventory.partitions().stream()
+                .map(partition -> new HostDetail.PartitionEntry(partition.device(), partition.mountpoint(),
+                        partition.fstype(), partition.sizeBytes(), partition.usedBytes(), partition.availableBytes()))
+                .toList();
+        return new HostDetail(detail.host(), detail.middleware(), processes, ports, disks, partitions);
     }
 
     public HostFilterOptions filters(UUID tenantId, UUID projectId) {

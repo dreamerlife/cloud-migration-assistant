@@ -9,7 +9,8 @@ import java.util.List;
 public record CollectTaskOptions(String credentialAlias, List<CollectTaskJumpHost> jumpHosts, List<String> items,
                                  int perfDays, int concurrency) {
 
-    public static final int DEFAULT_PERF_DAYS = 7;
+    /** PRD P-01：采集周期 7/14/30 天，默认 14 天 */
+    public static final int DEFAULT_PERF_DAYS = 14;
     public static final int DEFAULT_CONCURRENCY = 50;
 
     public CollectTaskOptions {

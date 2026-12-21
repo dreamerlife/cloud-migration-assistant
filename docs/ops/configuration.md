@@ -42,6 +42,9 @@
 | `CMA_NODE_CA_KEY` | （空） | 内置节点 CA 私钥（PEM 文件路径）；**生产环境必须显式配置并备份**，丢失后已签发的节点证书无法续签 |
 | `CMA_NODE_CA_DIR` | `./data/ca` | 未显式配置 CA 时自动生成的存放目录（`ca.crt` / `ca.key`） |
 | `CMA_NODE_CA_AUTO_GENERATE` | `true`（`prod` 环境为 `false`） | 未显式配置 CA 时是否自动生成自签 CA（EC P-256，有效期 10 年）。`application-prod.yml` 已设为 `false`：生产环境缺失 CA 即启动失败，把「备份 CA 私钥」变成部署前置条件；环境变量优先级高于该文件，可显式覆盖 |
+| `CMA_AGENT_DEFAULT_SERVER_ADDR` | `127.0.0.1:8443` | Agent 一键安装命令中的默认采集节点地址 `host:8443`（T3-02，compose/Helm 已同步） |
+| `CMA_AGENT_DEFAULT_CONSOLE_URL` | `http://127.0.0.1:8080` | Agent 一键安装命令中的默认控制台地址（目标主机可达，T3-02，compose/Helm 已同步） |
+| `CMA_AGENT_DIST_DIR` | 沿用 `node-dist` | Agent 二进制目录（默认随控制台镜像 `/app/node-dist`，一般无需覆盖，T3-02） |
 
 ### 节点 CA 与信任根（T1-08，架构 7.3）
 
@@ -83,12 +86,18 @@ chmod 600 "$CA_DIR/ca.key"
 | `agent_listen` | `:8443` | Agent 接入监听地址 |
 | `ssh_known_hosts` | （空） | 目标主机与跳板机的主机密钥校验文件（OpenSSH `known_hosts` 格式，T2-04）；**未配置且未显式跳过时默认拒绝未知主机密钥**。可用 `ssh-keyscan -p <端口> <主机> >> /etc/cma/known_hosts` 收集（非 22 端口条目形如 `[host]:port`） |
 | `ssh_insecure_ignore_host_key` | `false` | 显式跳过 SSH 主机密钥校验，**仅用于测试/临时环境**；启用时节点日志输出告警，生产环境不得开启 |
+| `agent_server_addr` | 由 `console` 推导 | Agent 批量安装时写入目标主机 `--server` 的采集节点地址 `host:8443`；留空时取 `console` 主机 + `:8443`（T3-02） |
+| `agent_install_console` | 由 `console` 推导 | 目标主机可达的控制台地址（Agent 安装脚本与二进制下载）；留空时取 `https://<console>`（T3-02） |
+| `agent_install_insecure` | `false` | 目标主机下载 Agent 时跳过控制台证书校验，**仅限自签证书的私有化部署**（T3-02） |
+| `agent_tls_cert` / `agent_tls_key` / `agent_tls_ca` | 沿用 `cert` / `key` / `ca` | AgentService（8443）服务端证书、私钥与校验 Agent 客户端证书的 CA；`agent_listen` 设为 `off` 可关闭监听（T3-03） |
 
 节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。节点 gRPC keepalive 固定为 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`（ADR-09 第 5 节），用于发现半开连接；控制台侧对应放行配置见下文「节点网关 keepalive」。
 
 执行器固定参数（T2-02）：并发默认 50、上限 200（`CollectTask.concurrency` 超过上限按 200 执行，缺省取 50）；单主机执行超时 30 秒（`context.WithTimeout`，超时后该主机记为失败并继续其他主机）；任务取消（`TaskControl.action=cancel`）会取消未完成主机并关闭已建立连接；命令白名单按操作系统精确比对，sudo 仅 PRD 3.2.3 四条，详见 `docs/delivery/whitelist.md`。
 
 跳板机（T2-04）：按 `CollectTask.jump_hosts` 顺序经 SSH `direct-tcpip` 建立多级 ProxyJump 隧道（支持一级或多级），每级按各自 `credential_alias` 从节点 vault 读取独立凭据（`ssh_password` / `ssh_key`，支持私钥口令）；任一跳或目标主机失败按原因码分类并关闭已建立的全部连接；会话关闭时按建立顺序逆序关闭全部连接。主机密钥校验对跳板机与目标主机统一生效（`ssh_known_hosts` / `ssh_insecure_ignore_host_key`），默认拒绝未知主机密钥。
+
+云 API 同步（T3-04~T3-07）：`CollectTask(method=cloud_api)` 的 `targets` 为 `provider:region`（如 `aliyun:cn-hangzhou`、`huawei:cn-north-4`），使用节点 vault 中的 `cloud_ak_sk` 凭据（`username`=AccessKey、`secret`=SecretKey，仅节点内存使用，控制台不落库/不写日志）；节点复用 T0-10 各云 `Provider`/`CollectAll` 与 ADR-13 限流表控制请求频率，日志与错误经 `Redact` 脱敏（含 AK/SK、`X-Auth-Token` 请求头与查询参数）；实例经 `HostBatch(source=cloud_api)` 合并，非主机云资源与缺失项随首条实例记录或无实例时 `cloud.summary=true` 的摘要记录入库，14 天监控经 `MetricBatch` 上报，由节点侧聚合器（T3-11）按分钟桶聚合、控制台 `MetricBatchHandler` 入库 `metric_1m`（T3-12）。华为云补充：`project_id` 不设节点全局环境变量（避免多租户节点串用），由 Provider 按凭据 AK 经 IAM 自动解析；EIP 使用 VPC 终端节点 `vpc.<region>.myhuaweicloud.com`；OBS 桶统计依赖 `obs:bucket:GetBucketStorage`（缺失时桶记录带 Notes 并计入缺失项）；Telescope 未安装时内存/磁盘指标缺失项以 `host_collect` 上报。腾讯云补充：CPU 使用免组件的 `BaseCpuUsage`，内存/磁盘 `MemUsage`/`CvmDiskUsage` 依赖 CVM 监控组件（未安装时以 `host_collect` 上报）；COS 无直接获取桶对象数/容量/存储类型的 API（官方 FAQ 436/50743），桶记录带 Notes 并以 `customer_import` 上报缺失项（T3-09 清单导入补齐）。天翼云补充：`region` 为资源池 `RegionID`（如长沙42 `200000002401`）；EOP HMAC-SHA256 签名客户端自实现并与官方 SDK 对照校验；EBS 磁盘列表因官方 ctebs SDK 将 `provisionedIops` 声明为 string 而实测 XSSD 盘返回数字，改为 EOP 自实现（忽略该字段）；禁用官方 SDK 默认含 AK 的日志 hook（改用仅输出 User-Agent 的 hook），日志与错误经 `Redact` 脱敏；监控查询维度键为 `uuid`；资源池未开通 ZOS（`RegionNotOrdered`）或桶统计缺失时记入 `cloud_errors` 与 `customer_import` 缺失项，不中断其余资源入库；UVP VMTools/监控 Agent 未安装时内存/磁盘指标以 `host_collect` 上报。
 
 Windows WinRM 采集器（T2-05）：使用节点 vault 中的 `winrm_password` 凭据，经 NTLM 认证连接 WinRM；目标未指定端口时先尝试 `5985 HTTP`，连接被拒绝/非 WinRM 响应再尝试 `5986 HTTPS`（HTTPS 使用系统根证书校验，可由 `windows.Options.TLSConfig` 注入自定义信任根），目标写成 `host:port` 时只尝试该端口（5986 自动 HTTPS）；连接失败归类 `winrm_disabled`（WinRM 未开启）、认证失败 `credential_invalid`、超时 `connect_timeout`、其他网络错误 `network_unreachable`。开启脚本与组策略步骤见 `deploy/scripts/enable-winrm.ps1` 与 `docs/ops/winrm-gpo.md`；只读 PowerShell 白名单见 `docs/delivery/whitelist.md`。
 
@@ -139,7 +148,7 @@ f=$(mktemp) && curl -fsSL 'https://<控制台>/api/v1/public/nodes/install.sh' -
 rm -f "$f"
 ```
 
-- 分发包只放在控制台镜像的 `node-dist` 目录（`cma.node-gateway.node-dist-dir`，默认相对工作目录 `node-dist`，镜像内为 `/app/node-dist`），SaaS 与私有化都从控制台获取，不依赖外网。
+- 分发包只放在控制台镜像的 `node-dist` 目录（`cma.node-gateway.node-dist-dir`，默认相对工作目录 `node-dist`，镜像内为 `/app/node-dist`），SaaS 与私有化都从控制台获取，不依赖外网；`make node-dist` 同时构建 `cma-node-linux-{amd64,arm64}` 与 `cma-agent-linux-{amd64,arm64}`（T3-02）。
 - 控制器节点需为 Linux amd64 / arm64，且具备 `curl`、`sha256sum`（或 `shasum`）与 `sudo`（或 root）。
 - 控制台使用自签证书时勾选「跳过校验」：命令中的 `curl` 增加 `-k`，安装脚本向 `cma-node register` 传入 `--insecure`，并跳过安装包下载的证书校验。
 - 注册成功后脚本写入 `/etc/systemd/system/cma-node.service`（`ExecStart=/usr/local/bin/cma-node --mode <collect|migrate> --config <config>`，`Restart=always`），执行 `daemon-reload`、`enable` 并重启服务；无 systemd 时打印手动启动命令。`--mode` 由页面按所选节点模式传入，服务日志用 `journalctl -u cma-node -f` 查看。
@@ -204,6 +213,10 @@ cma-node register \
 
 推送内容与 `GET /api/v1/projects/{projectId}/collect-tasks` 条目同构（最近 200 个任务快照）；单条连接最长 5 分钟，无变化每 15 秒发 `: ping` 注释帧，到期由前端自动重连。
 
+## 资产清单导入（T3-09）
+
+控制台 `application.yml` 配置 `spring.servlet.multipart.max-file-size=10MB`、`max-request-size=12MB`（与 `InventoryFileParser.MAX_FILE_BYTES=10MB` 一致；超出由解析器返回 `40003`）；数据行上限 2000（`MAX_ROWS`，主机与对象存储桶合计），CSV/XLSX 单元格对 `=`/`+`/`-`/`@` 开头内容加前导单引号防公式注入；对象存储桶导入按 `provider + region + bucketName` upsert `cloud_resource`（`resource_kind=bucket`），与云 API 同步写入同一行。
+
 ## 节点网关 keepalive（T1-09）
 
 节点每 30 秒发送 HTTP/2 PING。net.devh 默认 `permit-keep-alive-time` 为 5 分钟，节点的 PING 会被判为 `too_many_pings` 并被 GOAWAY 断开，因此控制台必须显式放行：
@@ -239,15 +252,25 @@ grpc:
 | `CTYUN_REGION` | 天翼云资源池 RegionID，如长沙42 `200000002401`；兼容别名 `CTYUN_REGION_ID` |
 
 限流、失败重试（3 次指数退避）与 API 版本锁定已内置，无需额外配置；实测冒烟测试通过 `CMA_CLOUD_REAL_TEST=1` 启用，另可用 `CMA_CLOUD_REAL_PROVIDER=aliyun|huawei|tencent|ctyun` 只测单家云。
-## Agent 配置（`cma-agent` 启动参数，T0-07，ADR-10）
+## Agent 配置（`cma-agent` 启动参数，T0-07 / T3-01，ADR-10）
 
-Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443（mTLS 与上报协议在 T3-01/T3-03 接入）。T0-07 新增短连接采集相关启动参数如下（布尔参数用 `--flag=false` 关闭）：
+Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443：首次使用安装令牌调用 `AgentService.Enroll` 换取客户端证书（私钥不离开 Agent 主机），随后以 mTLS 调用 `AgentService.Report`（T3-01 上报、T3-03 采集节点 8443 mTLS 接入与令牌换证）。当前实现面向 Linux（procfs / sock_diag / eBPF，x86_64 与 ARM64）；Windows 主机由无代理 WinRM 采集覆盖。
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `--collector` | （空，必填） | 采集节点地址 `host:8443`；仅验证/自测模式（提供 `--events-out`/`--summary-out`/`--capabilities`）可省略 |
-| `--interval` | `10s` | 性能采样间隔（T3-01 使用） |
-| `--poll-interval` | `1s` | `/proc/net/tcp{,6}` + netlink `sock_diag` 连接轮询间隔；CPU 自限触发时自动放大（最大 4 倍） |
+| `--host-ip` | （空） | 上报主机标识 IP（写入证书 CN 并作为指标/主机匹配键）；为空时自动探测本机非回环 IPv4（其次全局 IPv6），探测失败才退回 `hostname`；一键安装脚本自动探测并写入 `--host-ip`，批量下发对 IP 目标显式传入 |
+| `--tls` | `false` | 启用 mTLS 连接采集节点（TLS 1.2+，校验服务端证书与客户端证书） |
+| `--tls-cert` / `--tls-key` / `--tls-ca` / `--tls-server-name` | （空） | mTLS 客户端证书、私钥、CA 证书路径与服务端名称校验（`--tls=true` 时必填前三个） |
+| `--max-queue` | `512` | 上报有界内存队列最大批次数；满时丢弃最旧批次并计入 `reports_dropped`，保证内存 ≤ 100 MB |
+| `--work-dir` | （空） | Agent 工作目录（证书与数据）；远程 `uninstall` 时清理 |
+| `--config-dir` | （空） | Agent 配置目录（CA、证书、私钥、安装令牌，安装脚本默认 `/etc/cma-agent`）；远程 `uninstall` 时清理 |
+| `--token-file` | （空） | 安装令牌文件路径（T3-02 安装脚本写入 `/etc/cma-agent/token`，权限 600）；仅读入内存，不写日志，T3-03 用于换取 Agent 证书 |
+| `--service-unit` | （空） | systemd 服务单元文件路径；远程 `uninstall` 时删除并执行 `systemctl daemon-reload` |
+| `--config-interval` | `5m` | 本机 PRD 3.2.1 配置项采集上报间隔；`0` 关闭 |
+| `--disk-path` | `/` | 磁盘使用率（`disk_used`）采样挂载点 |
+| `--interval` | `10s` | 性能采样间隔（CPU / 内存 / 磁盘 IOPS 与吞吐 / 磁盘使用率 / 网络收发 9 类指标） |
+| `--poll-interval` | `1s` | `/proc/net/tcp{,6}`、`/proc/net/udp{,6}` + netlink `sock_diag` 连接轮询间隔；CPU 自限触发时自动放大（最大 4 倍） |
 | `--enable-ebpf` | `true` | 内核 ≥ 4.18 且具备 BTF/权限时启用 eBPF（`raw_tracepoint/inet_sock_set_state`）补充捕获短连接；加载或运行失败自动回退轮询并在能力结构上报原因 |
 | `--disable-sock-diag` | `false` | 禁用 netlink `sock_diag`，仅使用 `/proc/net` |
 | `--cpu-limit` | `2` | CPU 自限百分比（100 = 1 核）；基于进程 CPU 时间自适应放大轮询间隔 |
@@ -259,3 +282,33 @@ Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端�
 | `--duration` / `--events-out` / `--summary-out` / `--proc-net-dir` / `--cpuprofile` | — | 验证与自测参数：最长运行时长、事件 JSONL、汇总 JSON、`/proc/net` 目录、CPU profile |
 
 Agent 运行条件（能力上报字段）：内核 ≥ 4.18 且内核提供 BTF（`/sys/kernel/btf/vmlinux`）并具备 `CAP_BPF`/`CAP_SYS_ADMIN`（或 root）时 `ebpf.active=true`、`mode="ebpf+poll"`；否则 `mode="poll"`、`fallback=true` 并给出 `fallback_reason`。eBPF 挂载点为 `raw_tracepoint/inet_sock_set_state`，加载器自动兼容 3 参数（sk, oldstate, newstate）与 4 参数（sk, other, oldstate, newstate）两种 tracepoint 签名。最小内核（4.18 但无 BTF）与 < 4.18 内核（如 CentOS 7 3.10）自动仅用轮询，短连接捕获率会低于 eBPF 模式（见 ADR-10）。
+
+上报与远程控制（T3-01）：
+
+- 首次成功上报随 `AgentReport.capabilities` 发送能力字段；之后每 10 秒上报指标与有变化的连接（TCP 与已连接 UDP，含进程名与 `/proc/<pid>/cmdline` 启动参数），每 5 分钟上报一次本机配置项 payload（`source = agent`，与无代理采集同合同，命令经同一只读白名单）。
+- 上报失败按指数退避重试（1 秒 → 30 秒），未确认批次放回有界队列；`AgentAck.control_action` 为 `stop` 时停止采集并退出（systemd 单元 `Restart=on-failure`，正常退出不再拉起），为 `uninstall` 时先清理 `--work-dir`、`--config-dir` 与 `--service-unit` 并 `systemctl daemon-reload`，再停止进程退出。
+- 标准系统服务运行形态（T3-02 安装脚本会写入同等单元，可参考）：
+
+```ini
+[Unit]
+Description=CMA Agent
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/cma-agent --collector cma-node.internal:8443 --tls \
+  --tls-cert /etc/cma-agent/agent.crt --tls-key /etc/cma-agent/agent.key --tls-ca /etc/cma-agent/ca.crt \
+  --host-ip 10.0.0.10 --work-dir /var/lib/cma-agent --config-dir /etc/cma-agent \
+  --service-unit /etc/systemd/system/cma-agent.service
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Agent 安装与分发（T3-02）：
+
+- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认 `127.0.0.1:8443`）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认 `http://127.0.0.1:8080`）用于生成一键安装命令，compose 与 Helm 已同步这两项；`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`，镜像内为 `/app/node-dist`）为 Agent 二进制目录，所述默认值即可工作。
+- 一键安装脚本 `GET /api/v1/public/agents/install.sh` 参数：`--token <安装令牌>`（必填，7 天有效）、`--server <采集节点 host:8443>`（必填）、`--console <控制台地址>`（必填）、`--host-ip <主机 IP>`（可选，缺省自动探测 `hostname -I` / `ip -4 addr` 首个全局 IP，探测失败要求显式指定）、`--work-dir`（默认 `/var/lib/cma-agent`）、`--config-dir`（默认 `/etc/cma-agent`）、`--proxy`、`--insecure`。脚本下载 `cma-agent-linux-<arch>` 并校验 SHA-256，安装到 `/usr/local/bin/cma-agent`，写入 `/etc/cma-agent/token`（0600）、`/etc/cma-agent/ca.crt`（控制台 CA，0644）与 `cma-agent.service`（`--collector`、`--tls --tls-ca /etc/cma-agent/ca.crt --tls-cert /etc/cma-agent/agent.crt --tls-key /etc/cma-agent/agent.key`、`--host-ip`、`--token-file`、`--work-dir`、`--config-dir`、`--service-unit`，`Restart=on-failure`）。
+- Agent 启动时若 `--tls` 且证书缺失或 7 天内过期，自动用 `--token-file` 中的安装令牌生成密钥与 CSR（CN=`agent:<host_ip>`），经采集节点 8443 `AgentService.Enroll` 转发控制台校验令牌并由**控制台内置 CA** 签发客户端证书（有效期 1 年；节点不持有 CA 私钥），校验证书链与密钥配对后写入 `--tls-cert`/`--tls-key`；失败按 5s→30s 退避重试。节点 `agent_listen`（默认 `:8443`）使用 `cert`/`key`/`ca`（或 `agent_tls_*` 覆盖）提供 TLS，`VerifyClientCertIfGiven`：Enroll 允许无客户端证书，Report 强制校验 `agent:<host_ip>` 客户端证书并拒绝无证/伪造/过期证书；Report 的主机配置与能力写入 `HostBatch(source=agent)`（回退时控制台写 `agent_mode/agent_fallback` 并追加「依赖不完整」标记），连接转 `ConnectionBatch`，指标交节点侧聚合器（T3-11，1 分钟桶 avg/max、≤5000 点/批）并经本地队列转发 `MetricBatch`（历史补采走 `Backfill`）。
+- 批量下发 `POST /projects/{projectId}/agents/deploy` 创建 `method=agent` 任务，节点按 vault 凭据类型经 SSH/WinRM 探测目标系统后执行同一安装脚本与 `cma-agent --capabilities`，结果经 `AgentInstallBatch` 回传：回退轮询的主机写 `host.agent_mode/agent_fallback` 并在 `flags` 追加「依赖不完整」；3.2.2 不支持或 Windows 原生 Agent 未实现的主机自动跳过并创建无代理回退任务（T3-02）。

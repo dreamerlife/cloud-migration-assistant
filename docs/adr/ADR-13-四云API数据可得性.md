@@ -115,3 +115,16 @@ PRD D-02 要求输入只读 AccessKey 与地域，同步云主机实例、云盘
 
 后续拿到含资源的只读 AK 或按最小策略创建的子账号后，可设置环境变量并运行：
 `CMA_CLOUD_REAL_TEST=1 go test -count=1 -run TestRealReadOnlySmoke -v ./internal/collectors/cloud/smoke/`（可用 `CMA_CLOUD_REAL_PROVIDER=aliyun|huawei|tencent|ctyun` 单云执行）。凭据只从环境变量读取，输出已脱敏。
+
+### 7. 2026-12-21 真实只读 AK 复核（T3-04~T3-07 收尾）
+
+使用用户提供的只读 AK（经 macOS 钥匙串 + 单条命令进程环境变量注入，未落盘/未打印），运行 `TestRealReadOnlySmoke` 与新增 `TestRealSyncCollectorSmoke`（真实 `SyncCollector` 端到端同步）：
+
+| 云 | 地域/资源池 | 接口冒烟 | 真实 SyncCollector 同步结果 | 说明 |
+|---|---|---|---|---|
+| 阿里云 | `cn-hangzhou` | 8 类资源全部可达；安全组 1、子网 1、VPC 1，实例/云盘/桶/EIP/SLB 为空；监控 5 序列 0 点 | summary 主机 1（无实例）、resources sg/subnet/vpc 各 1、supplements 3 类、无凭据泄露 | 需含实例/桶的账号地域复核监控数据点 |
+| 华为云 | `cn-north-1` | 8 类资源全部可达；安全组 1，其余为空；监控 5 序列 0 点（`HUAWEI_PROJECT_ID` 未设置，IAM 自动解析成功） | summary 主机 1、resources security_groups 1、supplements 3 类、无凭据泄露 | 同上 |
+| 腾讯云 | `ap-guangzhou` | 8 类资源接口成功（资源为空）；合成实例监控返回 `InvalidParameterValue`（无实例时的预期结果） | summary 主机 1、resources 空、supplements 3 类、无凭据泄露 | 需含实例账号复核 `BaseCpuUsage` 真实数据点 |
+| 天翼云 | 长沙42 `200000002401` | 8 类资源全部成功：实例 6、云盘 9、VPC 4、子网 70、安全组 7、EIP 7、桶 38；监控 10 序列各 30 点 | 实例主机 6 条、metrics 1870 点、resources buckets 38 / disks 9 / eips 7 / security_groups 7 / subnets 70 / vpcs 4、supplements 3 类、无凭据泄露 | 实测发现官方 ctebs SDK 将 `provisionedIops` 声明为 string 而 XSSD 盘返回数字，导致 `list-ebs` 反序列化失败；已改为 EOP 自实现忽略该字段并加回归用例，修复后全量可达 |
+
+结论：四家云均已完成一次真实只读 AK 同步（节点 `SyncCollector` 层），天翼云拿到完整资源与 14 天监控数据点；阿里云/华为云/腾讯云当前账号在所选地域资源为空（接口可达、无错误、缺失项按 ADR-13 上报），真实实例监控数据点待有资源账号/地域复核。控制台入库链路由 `CloudSyncIT` 覆盖。

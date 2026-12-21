@@ -29,7 +29,8 @@ public class NodeTaskChannelConfig {
                         .addAllItems(dispatch.items())
                         .setPerfDays(dispatch.perfDays())
                         .setConcurrency(dispatch.concurrency())
-                        .setOperator(empty(dispatch.operator()));
+                        .setOperator(empty(dispatch.operator()))
+                        .setInstallToken(empty(dispatch.installToken()));
                 for (CollectTaskJumpHost jump : dispatch.jumpHosts()) {
                     builder.addJumpHosts(JumpHost.newBuilder()
                             .setAddress(empty(jump.address()))
@@ -41,6 +42,11 @@ public class NodeTaskChannelConfig {
             @Override
             public void cancel(UUID tenantId, UUID projectId, UUID nodeId, String taskId) {
                 tasks.cancel(tenantId, projectId, nodeId, taskId);
+            }
+
+            @Override
+            public void broadcastAgentControl(UUID tenantId, UUID projectId, String hostIp, String action) {
+                tasks.agentControl(tenantId, projectId, hostIp, action);
             }
         };
     }

@@ -9,6 +9,12 @@ import type { NodeInfo } from '@/api/nodes'
 import type { CollectTask } from '@/api/collectTasks'
 
 const nodeApi = vi.hoisted(() => ({ list: vi.fn() }))
+const hostApi = vi.hoisted(() => ({
+  list: vi.fn(),
+  detail: vi.fn(),
+  filters: vi.fn(),
+  sudoers: vi.fn()
+}))
 const taskApi = vi.hoisted(() => ({
   list: vi.fn(),
   detail: vi.fn(),
@@ -16,6 +22,12 @@ const taskApi = vi.hoisted(() => ({
   retry: vi.fn(),
   cancel: vi.fn()
 }))
+const cloudSyncApi = vi.hoisted(() => ({
+  trigger: vi.fn(),
+  listResources: vi.fn(),
+  listSupplements: vi.fn()
+}))
+const credentialApi = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn() }))
 const stream = vi.hoisted(() => ({ subscribeCollectTaskStream: vi.fn() }))
 const message = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const confirm = vi.hoisted(() => vi.fn())
@@ -24,15 +36,30 @@ vi.mock('@/api/nodes', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/nodes')>()
   return { ...actual, nodeApi }
 })
+vi.mock('@/api/hosts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/hosts')>()
+  return { ...actual, hostApi }
+})
 vi.mock('@/api/collectTasks', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/collectTasks')>()
   return { ...actual, taskApi }
+})
+vi.mock('@/api/cloudSync', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/cloudSync')>()
+  return { ...actual, cloudSyncApi }
+})
+vi.mock('@/api/credentials', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/credentials')>()
+  return { ...actual, credentialApi }
 })
 vi.mock('@/api/stream', () => stream)
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message }))
 vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm } }))
 
 import TasksPanel from './TasksPanel.vue'
+import CloudSupplementsDialog from './CloudSupplementsDialog.vue'
+import SudoersDialog from './SudoersDialog.vue'
+import TaskFormDialog from './TaskFormDialog.vue'
 import { useSession } from '@/stores/session'
 
 function makeNode(overrides: Partial<NodeInfo> = {}): NodeInfo {
@@ -109,6 +136,9 @@ describe('采集任务面板', () => {
       }
     )
     nodeApi.list.mockResolvedValue([makeNode()])
+    credentialApi.list.mockResolvedValue([])
+    hostApi.sudoers.mockResolvedValue('Cmnd_Alias CMA_READONLY = /usr/sbin/ss -tunap\n')
+    cloudSyncApi.listSupplements.mockResolvedValue([])
     taskApi.list.mockResolvedValue({ items: [makeTask()], total: 1, page: 1, size: 20 })
     taskApi.detail.mockResolvedValue(makeTask())
     taskApi.create.mockResolvedValue(makeTask({ id: 't-new', name: '新任务', status: 'pending', percent: 0 }))
@@ -203,6 +233,49 @@ describe('采集任务面板', () => {
 
     expect(button(wrapper, '新建采集任务').attributes('disabled')).toBeDefined()
     expect(button(wrapper, '取消').attributes('disabled')).toBeDefined()
+  })
+
+  it('云 API 缺失项与 sudoers 片段入口可用，补齐入口触发对应操作', async () => {
+    cloudSyncApi.listSupplements.mockResolvedValue([
+      {
+        id: 's1',
+        provider: 'tencent',
+        region: 'ap-guangzhou',
+        item: '对象存储桶统计',
+        reason: 'COS 无直接 API',
+        fallback: 'customer_import',
+        updatedAt: '2026-12-21T00:00:00Z'
+      }
+    ])
+    const { wrapper } = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('云 API 缺失项 (1)')
+    await button(wrapper, '云 API 缺失项').trigger('click')
+    await flushPromises()
+    const supplementsDialog = wrapper.findComponent(CloudSupplementsDialog)
+    expect(supplementsDialog.props('modelValue')).toBe(true)
+
+    supplementsDialog.vm.$emit('host-collect', {
+      id: 's2',
+      provider: 'aliyun',
+      region: 'cn-hangzhou',
+      item: '内存使用率监控',
+      reason: '未装云监控 Agent',
+      fallback: 'host_collect',
+      updatedAt: '2026-12-21T00:00:00Z'
+    })
+    await flushPromises()
+    expect(wrapper.findComponent(TaskFormDialog).props('modelValue')).toBe(true)
+
+    supplementsDialog.vm.$emit('customer-import', {})
+    await flushPromises()
+    expect(wrapper.emitted('open-import')).toBeTruthy()
+
+    await button(wrapper, 'sudoers 片段').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(SudoersDialog).props('modelValue')).toBe(true)
+    expect(hostApi.sudoers).toHaveBeenCalledWith('p1')
   })
 
   it('切换项目时重新加载并重建订阅，卸载时取消订阅', async () => {

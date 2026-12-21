@@ -15,6 +15,9 @@ public interface NodeTaskReportSink {
 
     void connectionBatch(NodeRecord node, List<ConnectionReport> connections);
 
+    /** Agent 安装结果（AgentInstallBatch，T3-02） */
+    void agentInstallBatch(NodeRecord node, List<AgentInstallReport> reports);
+
     /** 任务状态与进度（TaskEvent） */
     record TaskEventReport(String taskId, String status, int percent, List<HostFailureReport> failures) {
 
@@ -31,5 +34,15 @@ public interface NodeTaskReportSink {
 
     /** 网络连接（Connection） */
     record ConnectionReport(String srcIp, String dstIp, int dstPort, String process, Instant firstSeen,
-                            Instant lastSeen, long count) {}
+                            Instant lastSeen, long count, String protocol, List<String> processArgs) {
+
+        public ConnectionReport {
+            processArgs = processArgs == null ? List.of() : List.copyOf(processArgs);
+        }
+    }
+
+    /** Agent 安装结果（AgentInstallReport，T3-02） */
+    record AgentInstallReport(String taskId, String target, String action, String reason,
+                              String osName, String osVersion, String arch,
+                              String mode, boolean fallback, String fallbackReason, String agentVersion) {}
 }

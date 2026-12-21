@@ -1,4 +1,11 @@
 import { http } from './http'
+import type { components } from './generated/schema'
+
+export type HostMetricsResponse = components['schemas']['HostMetricsResponse']
+export type HostMetricPoint = components['schemas']['HostMetricPointResponse']
+export type HostMetricStat = components['schemas']['HostMetricStatResponse']
+export type HostMetricGap = components['schemas']['MetricGapResponse']
+export type HostMetricsQuery = { days?: 7 | 14 | 30; metrics?: string }
 
 /** 资源清单接口（T2-11）；字段与 docs/api/openapi.json 生成的 SummaryResponse / DetailResponse 一致 */
 export interface HostSummary {
@@ -41,11 +48,31 @@ export interface HostPort {
   pid: number
 }
 
+export interface HostDisk {
+  name: string
+  type: string | null
+  model: string | null
+  sizeBytes: number
+  rotational: boolean | null
+  mountpoint: string | null
+}
+
+export interface HostPartition {
+  device: string | null
+  mountpoint: string | null
+  fstype: string | null
+  sizeBytes: number
+  usedBytes: number
+  availableBytes: number
+}
+
 export interface HostDetail {
   host: HostSummary
   middleware: HostMiddleware[]
   processes: HostProcess[]
   ports: HostPort[]
+  disks: HostDisk[]
+  partitions: HostPartition[]
 }
 
 export interface HostApplicationOption {
@@ -113,9 +140,31 @@ export const HOST_FIELD_LABEL: Record<string, string> = {
   mem_gb: '内存'
 }
 
+export type HostFlagTagType = 'primary' | 'success' | 'info' | 'warning' | 'danger'
+
+export const HOST_FLAG_TAG_TYPE: Record<string, HostFlagTagType> = {
+  闲置: 'info',
+  高负载: 'danger',
+  磁盘瓶颈: 'warning',
+  系统停止维护: 'danger',
+  未归属应用: 'info',
+  依赖不完整: 'warning',
+  未采集: 'info',
+  清单外: 'warning',
+  采集失败: 'danger'
+}
+
+export function hostFlagTagType(flag: string): HostFlagTagType {
+  return HOST_FLAG_TAG_TYPE[flag] ?? 'info'
+}
+
 export const hostApi = {
   list: (projectId: string, params: HostQueryParams = {}) =>
     http.get<HostPage>(`/projects/${projectId}/hosts`, { params }),
   detail: (projectId: string, hostId: string) => http.get<HostDetail>(`/projects/${projectId}/hosts/${hostId}`),
-  filters: (projectId: string) => http.get<HostFilterOptions>(`/projects/${projectId}/hosts/filters`)
+  metrics: (projectId: string, hostId: string, params: HostMetricsQuery = {}) =>
+    http.get<HostMetricsResponse>(`/projects/${projectId}/hosts/${hostId}/metrics`, { params }),
+  filters: (projectId: string) => http.get<HostFilterOptions>(`/projects/${projectId}/hosts/filters`),
+  sudoers: (projectId: string) =>
+    http.get<string>(`/projects/${projectId}/hosts/sudoers`, { responseType: 'text' })
 }

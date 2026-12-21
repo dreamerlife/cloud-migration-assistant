@@ -4,12 +4,17 @@ import com.cma.auth.app.AuthService;
 import com.cma.auth.app.InvitationAcceptService;
 import com.cma.config.OpenApiConfig;
 import com.cma.discovery.api.CollectTaskStream;
+import com.cma.discovery.app.AgentInstallService;
+import com.cma.discovery.app.CloudSyncService;
 import com.cma.discovery.app.CollectTaskService;
+import com.cma.discovery.app.InventoryImportService;
 import com.cma.discovery.app.CredentialService;
 import com.cma.discovery.app.HostQueryService;
 import com.cma.platform.audit.AuditQueryService;
 import com.cma.platform.audit.AuditService;
 import com.cma.nodegateway.api.NodeStatusStream;
+import com.cma.nodegateway.domain.NodeCertificateAuthority;
+import com.cma.perf.app.HostMetricsQueryService;
 import com.cma.nodegateway.app.NodeManagementService;
 import com.cma.nodegateway.app.NodeRegistrationService;
 import com.cma.project.app.MemberService;
@@ -147,6 +152,31 @@ class OpenApiExportTest {
         @Bean
         HostQueryService hostQueryService() {
             return Mockito.mock(HostQueryService.class);
+        }
+
+        @Bean
+        AgentInstallService agentInstallService() {
+            return Mockito.mock(AgentInstallService.class);
+        }
+
+        @Bean
+        NodeCertificateAuthority nodeCertificateAuthority() {
+            return Mockito.mock(NodeCertificateAuthority.class);
+        }
+
+        @Bean
+        CloudSyncService cloudSyncService() {
+            return Mockito.mock(CloudSyncService.class);
+        }
+
+        @Bean
+        InventoryImportService inventoryImportService() {
+            return Mockito.mock(InventoryImportService.class);
+        }
+
+        @Bean
+        HostMetricsQueryService hostMetricsQueryService() {
+            return Mockito.mock(HostMetricsQueryService.class);
         }
     }
 

@@ -154,23 +154,24 @@ class JdbcHostReportRepositoryTest {
                 .thenReturn(List.of(HOST));
 
         repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 3306, "java",
-                NOW.minusSeconds(30), NOW, 3);
+                NOW.minusSeconds(30), NOW, 3, "udp", List.of("-jar", "app.jar"));
 
-        verify(jdbc).update(contains("on conflict (project_id, src_host, dst_ip, dst_port) do update"),
+        verify(jdbc).update(contains("on conflict (project_id, src_host, dst_ip, dst_port, protocol) do update"),
                 any(UUID.class), eq(TENANT), eq(PROJECT), eq(HOST), eq("10.0.0.9"), eq(3306), eq("java"),
+                eq("udp"), eq("[\"-jar\",\"app.jar\"]"),
                 eq(java.sql.Timestamp.from(NOW.minusSeconds(30))), eq(java.sql.Timestamp.from(NOW)), eq(3L));
     }
 
     @Test
     void skipsConnectionWithInvalidInputOrUnknownSourceHost() {
-        repository.saveConnection(TENANT, PROJECT, "not-ip", "10.0.0.9", 3306, "java", NOW, NOW, 1);
-        repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "not-ip", 3306, "java", NOW, NOW, 1);
-        repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 0, "java", NOW, NOW, 1);
+        repository.saveConnection(TENANT, PROJECT, "not-ip", "10.0.0.9", 3306, "java", NOW, NOW, 1, "tcp", List.of());
+        repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "not-ip", 3306, "java", NOW, NOW, 1, "tcp", List.of());
+        repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 0, "java", NOW, NOW, 1, "tcp", List.of());
         verify(jdbc, never()).query(anyString(), any(RowMapper.class), any(Object[].class));
 
         when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());
-        repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 3306, "java", NOW, NOW, 1);
+        repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 3306, "java", NOW, NOW, 1, "tcp", List.of());
         verify(jdbc, never()).update(contains("insert into connection"), any(Object[].class));
     }
 }

@@ -316,6 +316,93 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/inventory-imports" : {
+      "post" : {
+        "tags" : [ "inventory-import-controller" ],
+        "operationId" : "upload",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "multipart/form-data" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "file" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  }
+                },
+                "required" : [ "file" ]
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseSummaryResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/inventory-imports/{importId}/apply" : {
+      "post" : {
+        "tags" : [ "inventory-import-controller" ],
+        "operationId" : "apply",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "importId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ApplyRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseApplyResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/credentials" : {
       "get" : {
         "tags" : [ "credential-controller" ],
@@ -517,6 +604,43 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/cloud-sync" : {
+      "post" : {
+        "tags" : [ "cloud-sync-controller" ],
+        "operationId" : "triggerSync",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TriggerRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseTaskResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/archive" : {
       "post" : {
         "tags" : [ "project-controller" ],
@@ -537,6 +661,116 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResponseProjectResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/agents/install-tokens" : {
+      "post" : {
+        "tags" : [ "agent-controller" ],
+        "operationId" : "createInstallToken",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/InstallTokenRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseInstallTokenResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/agents/deploy" : {
+      "post" : {
+        "tags" : [ "agent-controller" ],
+        "operationId" : "deploy",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/DeployRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseDeployResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/agents/control" : {
+      "post" : {
+        "tags" : [ "agent-controller" ],
+        "operationId" : "control",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ControlRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseControlResponse"
                 }
               }
             }
@@ -692,6 +926,25 @@
         }
       }
     },
+    "/api/v1/templates/inventory" : {
+      "get" : {
+        "tags" : [ "inventory-import-controller" ],
+        "operationId" : "downloadTemplate",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "byte"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/projects/{projectId}/collect-tasks" : {
       "get" : {
         "tags" : [ "collect-task-stream-controller" ],
@@ -768,6 +1021,69 @@
       "get" : {
         "tags" : [ "node-distribution-controller" ],
         "operationId" : "download",
+        "parameters" : [ {
+          "name" : "artifact",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "binary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/agents/install.sh" : {
+      "get" : {
+        "tags" : [ "agent-distribution-controller" ],
+        "operationId" : "installScript_1",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/agents/ca.crt" : {
+      "get" : {
+        "tags" : [ "agent-enrollment-controller" ],
+        "operationId" : "caCertificate",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/plain" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/agents/bin/{artifact}" : {
+      "get" : {
+        "tags" : [ "agent-distribution-controller" ],
+        "operationId" : "download_1",
         "parameters" : [ {
           "name" : "artifact",
           "in" : "path",
@@ -943,6 +1259,83 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/hosts/{hostId}/metrics" : {
+      "get" : {
+        "tags" : [ "host-metrics-controller" ],
+        "operationId" : "getHostMetrics",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "hostId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "days",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }, {
+          "name" : "metrics",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseHostMetricsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/hosts/sudoers" : {
+      "get" : {
+        "tags" : [ "host-controller" ],
+        "operationId" : "downloadSudoers",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/plain" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/hosts/filters" : {
       "get" : {
         "tags" : [ "host-controller" ],
@@ -998,6 +1391,81 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResponseTaskResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/cloud-supplements" : {
+      "get" : {
+        "tags" : [ "cloud-sync-controller" ],
+        "operationId" : "listSupplements",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "provider",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseListCloudSupplementResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/cloud-resources" : {
+      "get" : {
+        "tags" : [ "cloud-sync-controller" ],
+        "operationId" : "listResources",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "provider",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "resourceKind",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseListCloudResourceResponse"
                 }
               }
             }
@@ -1431,6 +1899,231 @@
           }
         }
       },
+      "ApiResponseSummaryResult" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/SummaryResult"
+          }
+        }
+      },
+      "DiffItem" : {
+        "type" : "object",
+        "properties" : {
+          "key" : {
+            "type" : "string"
+          },
+          "category" : {
+            "type" : "string"
+          },
+          "hostId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "ip" : {
+            "type" : "string"
+          },
+          "hostname" : {
+            "type" : "string"
+          },
+          "row" : {
+            "$ref" : "#/components/schemas/InventoryRow"
+          },
+          "conflicts" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FieldConflict"
+            }
+          }
+        }
+      },
+      "FieldConflict" : {
+        "type" : "object",
+        "properties" : {
+          "field" : {
+            "type" : "string"
+          },
+          "collectedValue" : {
+            "type" : "string"
+          },
+          "importValue" : {
+            "type" : "string"
+          }
+        }
+      },
+      "InventoryRow" : {
+        "type" : "object",
+        "properties" : {
+          "rowNumber" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "ip" : {
+            "type" : "string"
+          },
+          "hostname" : {
+            "type" : "string"
+          },
+          "appName" : {
+            "type" : "string"
+          },
+          "owner" : {
+            "type" : "string"
+          },
+          "env" : {
+            "type" : "string"
+          },
+          "remark" : {
+            "type" : "string"
+          }
+        }
+      },
+      "SummaryResult" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "projectId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "filename" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "totalRows" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "matchedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "uncollectedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "extraCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "conflictCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "bucketRowCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "matched" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiffItem"
+            }
+          },
+          "uncollected" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiffItem"
+            }
+          },
+          "extra" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiffItem"
+            }
+          },
+          "conflicts" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiffItem"
+            }
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApplyDecision" : {
+        "type" : "object",
+        "properties" : {
+          "key" : {
+            "type" : "string"
+          },
+          "field" : {
+            "type" : "string"
+          },
+          "choice" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApplyRequest" : {
+        "type" : "object",
+        "properties" : {
+          "decisions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ApplyDecision"
+            }
+          }
+        }
+      },
+      "ApiResponseApplyResult" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ApplyResult"
+          }
+        }
+      },
+      "ApplyResult" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "createdHosts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "flaggedExtra" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "resolvedConflicts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "importedBuckets" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
       "SaveRequest" : {
         "type" : "object",
         "properties" : {
@@ -1447,7 +2140,7 @@
           "type" : {
             "type" : "string",
             "minLength" : 1,
-            "pattern" : "ssh_password|ssh_key|winrm_password"
+            "pattern" : "ssh_password|ssh_key|winrm_password|cloud_ak_sk"
           },
           "username" : {
             "type" : "string",
@@ -1724,6 +2417,254 @@
           "finishedAt" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "TriggerRequest" : {
+        "type" : "object",
+        "properties" : {
+          "nodeId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "provider" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "regions" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "minItems" : 1
+          },
+          "credentialAlias" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "perfDays" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "credentialAlias", "nodeId", "provider", "regions" ]
+      },
+      "InstallTokenRequest" : {
+        "type" : "object",
+        "properties" : {
+          "nodeId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "maxUses" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "serverAddr" : {
+            "type" : "string"
+          },
+          "consoleUrl" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResponseInstallTokenResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/InstallTokenResponse"
+          }
+        }
+      },
+      "InstallTokenResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "token" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "maxUses" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "serverAddr" : {
+            "type" : "string"
+          },
+          "installCommand" : {
+            "type" : "string"
+          }
+        }
+      },
+      "DeployRequest" : {
+        "type" : "object",
+        "properties" : {
+          "nodeId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "method" : {
+            "type" : "string"
+          },
+          "targets" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "minItems" : 1
+          },
+          "credentialAlias" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "jumpHosts" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/JumpHostRequest"
+            }
+          },
+          "concurrency" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "fallbackToAgentless" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "credentialAlias", "nodeId", "targets" ]
+      },
+      "ApiResponseDeployResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/DeployResponse"
+          }
+        }
+      },
+      "DeployResponse" : {
+        "type" : "object",
+        "properties" : {
+          "deployTaskId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "agentlessTaskId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "tokenId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "tokenExpiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "supportedTargets" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "unsupportedSkipped" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SkippedHost"
+            }
+          },
+          "unsupportedSkippedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "agentlessFallbackCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "ebpfFallbackCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "SkippedHost" : {
+        "type" : "object",
+        "properties" : {
+          "target" : {
+            "type" : "string"
+          },
+          "osName" : {
+            "type" : "string"
+          },
+          "osVersion" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ControlRequest" : {
+        "type" : "object",
+        "properties" : {
+          "hostId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "action" : {
+            "type" : "string",
+            "minLength" : 1,
+            "pattern" : "stop|uninstall"
+          }
+        },
+        "required" : [ "action", "hostId" ]
+      },
+      "ApiResponseControlResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ControlResponse"
+          }
+        }
+      },
+      "ControlResponse" : {
+        "type" : "object",
+        "properties" : {
+          "hostId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "hostIp" : {
+            "type" : "string"
+          },
+          "action" : {
+            "type" : "string"
           }
         }
       },
@@ -2191,6 +3132,42 @@
             "items" : {
               "$ref" : "#/components/schemas/PortResponse"
             }
+          },
+          "disks" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiskResponse"
+            }
+          },
+          "partitions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/PartitionResponse"
+            }
+          }
+        }
+      },
+      "DiskResponse" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "model" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "rotational" : {
+            "type" : "boolean"
+          },
+          "mountpoint" : {
+            "type" : "string"
           }
         }
       },
@@ -2209,6 +3186,32 @@
           "evidence" : {
             "type" : "object",
             "additionalProperties" : { }
+          }
+        }
+      },
+      "PartitionResponse" : {
+        "type" : "object",
+        "properties" : {
+          "device" : {
+            "type" : "string"
+          },
+          "mountpoint" : {
+            "type" : "string"
+          },
+          "fstype" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "usedBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "availableBytes" : {
+            "type" : "integer",
+            "format" : "int64"
           }
         }
       },
@@ -2249,6 +3252,128 @@
           },
           "args" : {
             "type" : "string"
+          }
+        }
+      },
+      "ApiResponseHostMetricsResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/HostMetricsResponse"
+          }
+        }
+      },
+      "HostMetricPointResponse" : {
+        "type" : "object",
+        "properties" : {
+          "ts" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "avg" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "max" : {
+            "type" : "number",
+            "format" : "double"
+          }
+        }
+      },
+      "HostMetricSeriesResponse" : {
+        "type" : "object",
+        "properties" : {
+          "metric" : {
+            "type" : "string"
+          },
+          "points" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HostMetricPointResponse"
+            }
+          }
+        }
+      },
+      "HostMetricStatResponse" : {
+        "type" : "object",
+        "properties" : {
+          "metric" : {
+            "type" : "string"
+          },
+          "windowDays" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "avg" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "p95" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "peak" : {
+            "type" : "number",
+            "format" : "double"
+          }
+        }
+      },
+      "HostMetricsResponse" : {
+        "type" : "object",
+        "properties" : {
+          "hostId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "days" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "from" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "to" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "series" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HostMetricSeriesResponse"
+            }
+          },
+          "stats" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HostMetricStatResponse"
+            }
+          },
+          "gaps" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/MetricGapResponse"
+            }
+          }
+        }
+      },
+      "MetricGapResponse" : {
+        "type" : "object",
+        "properties" : {
+          "startTs" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "endTs" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },
@@ -2355,6 +3480,101 @@
           "size" : {
             "type" : "integer",
             "format" : "int32"
+          }
+        }
+      },
+      "ApiResponseListCloudSupplementResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CloudSupplementResponse"
+            }
+          }
+        }
+      },
+      "CloudSupplementResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "provider" : {
+            "type" : "string"
+          },
+          "region" : {
+            "type" : "string"
+          },
+          "item" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "fallback" : {
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResponseListCloudResourceResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CloudResourceResponse"
+            }
+          }
+        }
+      },
+      "CloudResourceResponse" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "provider" : {
+            "type" : "string"
+          },
+          "region" : {
+            "type" : "string"
+          },
+          "resourceKind" : {
+            "type" : "string"
+          },
+          "resourceId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "payloadJson" : {
+            "type" : "string"
+          },
+          "syncedAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },

@@ -1,6 +1,6 @@
 // 轻量 Agent（PRD D-03）：CPU ≤ 2%、内存 ≤ 100 MB，10 秒性能采样，
 // 短连接采集通过 /proc/net + sock_diag 1 秒轮询，内核 ≥ 4.18 启用 eBPF 补充；
-// 上报到采集节点 TCP 8443（上报协议在 T3-01 接入）。
+// 支持 mTLS 上报到采集节点 TCP 8443（AgentService.Report）、有界缓冲与远程 stop/uninstall。
 package main
 
 import (
@@ -10,14 +10,18 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/pprof"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"cma/node/internal/collectors/agent"
+	nodev1 "cma/node/internal/pb/nodev1"
 )
 
 type summary struct {
@@ -31,11 +35,26 @@ type summary struct {
 	EventsFile      string             `json:"events_file,omitempty"`
 	EventsWritten   int                `json:"events_written"`
 	RecordsRetained int                `json:"records_retained"`
+	ReportsSent     uint64             `json:"reports_sent,omitempty"`
+	ReportsDropped  uint64             `json:"reports_dropped,omitempty"`
 }
 
 func main() {
 	collectorAddr := flag.String("collector", "", "采集节点地址 host:8443")
-	interval := flag.Duration("interval", 10*time.Second, "性能采样间隔（T3-01 使用）")
+	hostIP := flag.String("host-ip", "", "本机上报标识 IP（空则自动探测本机非回环 IPv4/IPv6，无法探测时退回 hostname）")
+	tlsEnabled := flag.Bool("tls", false, "启用 mTLS 连接采集节点")
+	tlsCert := flag.String("tls-cert", "", "mTLS 客户端证书路径")
+	tlsKey := flag.String("tls-key", "", "mTLS 客户端私钥路径")
+	tlsCA := flag.String("tls-ca", "", "mTLS CA 证书路径")
+	tlsServerName := flag.String("tls-server-name", "", "mTLS 服务端名称校验")
+	maxQueue := flag.Int("max-queue", 512, "上报有界缓冲队列最大批次数（防 OOM）")
+	workDir := flag.String("work-dir", "", "Agent 工作目录（证书与数据，远程 uninstall 清理）")
+	configDir := flag.String("config-dir", "", "Agent 配置目录（证书/私钥/安装令牌，远程 uninstall 清理，可空）")
+	tokenFile := flag.String("token-file", "", "安装令牌文件路径（T3-02 安装脚本写入，T3-03 用于换取 Agent 证书）")
+	serviceUnit := flag.String("service-unit", "", "systemd 服务单元文件路径（远程 uninstall 清理，可空）")
+	configInterval := flag.Duration("config-interval", 5*time.Minute, "本机配置项（PRD 3.2.1）采集上报间隔，0 表示关闭")
+	diskPath := flag.String("disk-path", "/", "磁盘使用率采样挂载点")
+	interval := flag.Duration("interval", 10*time.Second, "性能采样间隔")
 	pollInterval := flag.Duration("poll-interval", time.Second, "连接轮询间隔")
 	enableEBPF := flag.Bool("enable-ebpf", true, "内核 >= 4.18 时尝试启用 eBPF 短连接补充（失败自动回退轮询）")
 	disableSockDiag := flag.Bool("disable-sock-diag", false, "禁用 netlink sock_diag（仅用 /proc/net）")
@@ -79,6 +98,31 @@ func main() {
 		log.Fatal("--collector is required")
 	}
 
+	hostName, _ := os.Hostname()
+	reportHost := strings.TrimSpace(*hostIP)
+	if reportHost == "" {
+		reportHost = detectHostIP()
+		if reportHost == "" {
+			log.Printf("agent: no non-loopback IP detected, falling back to hostname %q; pass --host-ip explicitly", hostName)
+			reportHost = hostName
+		}
+	} else if net.ParseIP(reportHost) == nil {
+		log.Printf("agent: --host-ip %q is not an IP literal; metrics and host matching require an IP", reportHost)
+	}
+
+	installToken := ""
+	if *tokenFile != "" {
+		data, err := os.ReadFile(*tokenFile)
+		if err != nil {
+			log.Fatalf("read token file: %v", err)
+		}
+		installToken = strings.TrimSpace(string(data))
+		if installToken == "" {
+			log.Fatalf("token file is empty: %s", *tokenFile)
+		}
+		log.Printf("agent: install token loaded from %s", *tokenFile)
+	}
+
 	var eventsFile *os.File
 	var eventsBuf *bufio.Writer
 	var eventsEnc *json.Encoder
@@ -117,17 +161,208 @@ func main() {
 			_ = f.Close()
 		}()
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+
+	baseCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	ctx, cancel := context.WithCancel(baseCtx)
+	defer cancel()
 	if *duration > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, *duration)
-		defer cancel()
+		var cancelTimeout context.CancelFunc
+		ctx, cancelTimeout = context.WithTimeout(ctx, *duration)
+		defer cancelTimeout()
+	}
+
+	ctrl := &agent.ControlHandler{
+		WorkDir:     *workDir,
+		ConfigDir:   *configDir,
+		ServiceUnit: *serviceUnit,
+		OnStop:      func() { cancel() },
+	}
+
+	var reporter *agent.Reporter
+	var reportSignal chan struct{}
+	notify := func() {}
+	if *collectorAddr != "" {
+		reportSignal = make(chan struct{}, 1)
+		notify = func() {
+			select {
+			case reportSignal <- struct{}{}:
+			default:
+			}
+		}
+		reporter = agent.NewReporter(agent.ReporterConfig{
+			Addr:         *collectorAddr,
+			HostIP:       reportHost,
+			TLSEnabled:   *tlsEnabled,
+			TLSCertFile:  *tlsCert,
+			TLSKeyFile:   *tlsKey,
+			TLSCAFile:    *tlsCA,
+			ServerName:   *tlsServerName,
+			MaxQueue:     *maxQueue,
+			InstallToken: installToken,
+		}, ctrl)
 	}
 
 	started := time.Now()
-	if err := c.Run(ctx); err != nil {
-		log.Fatalf("collector run: %v", err)
+	runErrCh := make(chan error, 1)
+	go func() { runErrCh <- c.Run(ctx) }()
+
+	// 等待采集器完成能力探测（Run 在进入循环前写入 capabilities）。
+	runReturned := false
+	var runErr error
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		if c.Capabilities().OS != "" {
+			break
+		}
+		select {
+		case runErr = <-runErrCh:
+			runReturned = true
+			deadline = time.Now()
+		case <-ctx.Done():
+			deadline = time.Now()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	caps := c.Capabilities()
+
+	if *tlsEnabled {
+		if *tlsCert == "" || *tlsKey == "" || *tlsCA == "" {
+			log.Fatal("--tls requires --tls-cert, --tls-key and --tls-ca")
+		}
+		enrollCfg := agent.EnrollConfig{
+			Addr:     *collectorAddr,
+			CAFile:   *tlsCA,
+			CertFile: *tlsCert,
+			KeyFile:  *tlsKey,
+			HostIP:   reportHost,
+			Hostname: hostName,
+			Token:    installToken,
+			Now:      time.Now,
+		}
+		if err := waitForAgentCertificate(ctx, enrollCfg); err != nil && ctx.Err() == nil {
+			log.Fatalf("agent: enroll certificate: %v", err)
+		}
+	}
+
+	procRoot := filepath.Dir(cfg.ProcNetDir)
+	sampler := &agent.MetricSampler{}
+	connFilter := agent.NewConnectionFilter()
+	sampleOnce := func() {
+		now := time.Now()
+		readOptional := func(path string) []byte {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil
+			}
+			return data
+		}
+		statData := readOptional(filepath.Join(procRoot, "stat"))
+		memData := readOptional(filepath.Join(procRoot, "meminfo"))
+		diskData := readOptional(filepath.Join(procRoot, "diskstats"))
+		netData := readOptional(filepath.Join(cfg.ProcNetDir, "dev"))
+		diskUsed := agent.DiskUsagePercent(*diskPath)
+		samples, err := sampler.SampleFromProcData(now, statData, memData, diskData, netData, diskUsed)
+		if err != nil {
+			log.Printf("agent: sample metrics: %v", err)
+		}
+		records := connFilter.Select(c.Records())
+		conns := agent.ToProtoConnections(reportHost, records, procRoot)
+		if reporter == nil || (len(samples) == 0 && len(conns) == 0) {
+			return
+		}
+		reporter.Enqueue(&nodev1.AgentReport{
+			HostIp:      reportHost,
+			Metrics:     agent.ToProtoMetrics(reportHost, samples),
+			Connections: conns,
+			CollectedAt: now.Unix(),
+		})
+		notify()
+	}
+
+	if !runReturned && runErr == nil {
+		go func() {
+			sampleOnce()
+			ticker := time.NewTicker(cfg.SampleInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					sampleOnce()
+				}
+			}
+		}()
+
+		if reporter != nil && *configInterval > 0 {
+			go func() {
+				collectConfig := func() {
+					payload, err := agent.CollectHostPayload(ctx, reportHost, time.Now().UTC(),
+						agent.LocalCommandRunner{Timeout: 15 * time.Second})
+					if err != nil {
+						if ctx.Err() == nil {
+							log.Printf("agent: collect host config: %v", err)
+						}
+						return
+					}
+					reporter.Enqueue(&nodev1.AgentReport{
+						HostIp:          reportHost,
+						HostPayloadJson: payload,
+						CollectedAt:     time.Now().Unix(),
+					})
+					notify()
+				}
+				collectConfig()
+				ticker := time.NewTicker(*configInterval)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						collectConfig()
+					}
+				}
+			}()
+		}
+
+		if reporter != nil {
+			go func() {
+				backoff := time.Second
+				for {
+					if ctx.Err() != nil {
+						return
+					}
+					if err := reporter.FlushOnce(ctx, caps); err != nil {
+						if ctx.Err() != nil {
+							return
+						}
+						log.Printf("agent: report failed: %v (retry in %s)", err, backoff)
+						select {
+						case <-ctx.Done():
+							return
+						case <-time.After(backoff):
+						}
+						backoff *= 2
+						if backoff > 30*time.Second {
+							backoff = 30 * time.Second
+						}
+						continue
+					}
+					backoff = time.Second
+					select {
+					case <-ctx.Done():
+						return
+					case <-reportSignal:
+					case <-time.After(time.Second):
+					}
+				}
+			}()
+		}
+	}
+
+	if !runReturned {
+		runErr = <-runErrCh
 	}
 	ended := time.Now()
 
@@ -154,6 +389,10 @@ func main() {
 		EventsWritten:   eventsWritten,
 		RecordsRetained: len(c.Records()),
 	}
+	if reporter != nil {
+		sum.ReportsSent = reporter.Sent()
+		sum.ReportsDropped = reporter.Dropped()
+	}
 	b, err := json.MarshalIndent(sum, "", "  ")
 	if err != nil {
 		log.Fatalf("marshal summary: %v", err)
@@ -165,6 +404,66 @@ func main() {
 	} else {
 		fmt.Println(string(b))
 	}
-	log.Printf("agent collector stopped mode=%s events=%d stats.new=%d captured_records=%d",
-		sum.Capabilities.Mode, eventsWritten, sum.Stats.NewConnections, sum.RecordsRetained)
+	if runErr != nil && ctx.Err() == nil {
+		log.Fatalf("collector run: %v", runErr)
+	}
+	log.Printf("agent collector stopped mode=%s events=%d stats.new=%d captured_records=%d reports_sent=%d",
+		sum.Capabilities.Mode, eventsWritten, sum.Stats.NewConnections, sum.RecordsRetained, sum.ReportsSent)
+}
+
+// detectHostIP 探测本机非回环地址（优先 IPv4，其次全局 IPv6）；探测不到返回空串。
+func detectHostIP() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	var ipv6 string
+	for _, addr := range addrs {
+		var ip net.IP
+		switch v := addr.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		default:
+			continue
+		}
+		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+			continue
+		}
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String()
+		}
+		if ipv6 == "" && ip.IsGlobalUnicast() {
+			ipv6 = ip.String()
+		}
+	}
+	return ipv6
+}
+
+// waitForAgentCertificate 用安装令牌向采集节点换取客户端证书（T3-03），失败按指数退避重试直到成功或上下文取消。
+func waitForAgentCertificate(ctx context.Context, cfg agent.EnrollConfig) error {
+	backoff := 5 * time.Second
+	for {
+		err := agent.EnsureCertificate(ctx, cfg)
+		if err == nil {
+			log.Printf("agent: client certificate ready (%s)", cfg.CertFile)
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		log.Printf("agent: enroll certificate failed: %v (retry in %s)", err, backoff)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+		}
+	}
 }

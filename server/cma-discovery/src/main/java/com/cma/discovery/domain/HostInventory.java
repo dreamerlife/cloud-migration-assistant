@@ -11,12 +11,12 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 从 host_snapshot.payload 中提取的主机运行时清单（T2-09）：进程、监听端口、软件包、服务与存储挂载。
+ * 从 host_snapshot.payload 中提取的主机运行时清单（T2-09）：进程、监听端口、软件包、服务、存储挂载与磁盘/分区。
  * 字段合同见 docs/protocol/node-v1.md（Linux 与 Windows payload 对齐）。
  */
 public record HostInventory(List<ProcessInfo> processes, List<PortInfo> listeningPorts,
                             List<PackageInfo> packages, List<ServiceInfo> services,
-                            List<MountInfo> mounts) {
+                            List<MountInfo> mounts, List<DiskInfo> disks, List<PartitionInfo> partitions) {
 
     public record ProcessInfo(int pid, String user, String comm, String args) {
 
@@ -37,22 +37,32 @@ public record HostInventory(List<ProcessInfo> processes, List<PortInfo> listenin
     public record MountInfo(String source, String mountpoint, String fstype) {
     }
 
+    public record DiskInfo(String name, String type, String model, long sizeBytes, Boolean rotational,
+                           String mountpoint) {
+    }
+
+    public record PartitionInfo(String device, String mountpoint, String fstype, long sizeBytes, long usedBytes,
+                                long availableBytes) {
+    }
+
     public HostInventory {
         processes = processes == null ? List.of() : List.copyOf(processes);
         listeningPorts = listeningPorts == null ? List.of() : List.copyOf(listeningPorts);
         packages = packages == null ? List.of() : List.copyOf(packages);
         services = services == null ? List.of() : List.copyOf(services);
         mounts = mounts == null ? List.of() : List.copyOf(mounts);
+        disks = disks == null ? List.of() : List.copyOf(disks);
+        partitions = partitions == null ? List.of() : List.copyOf(partitions);
     }
 
     public static HostInventory empty() {
-        return new HostInventory(List.of(), List.of(), List.of(), List.of(), List.of());
+        return new HostInventory(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     /** 是否包含可用于识别/角色推断的运行时数据（仅有主机名/规格等字段时为 false） */
     public boolean hasData() {
         return !processes.isEmpty() || !listeningPorts.isEmpty() || !packages.isEmpty() || !services.isEmpty()
-                || !mounts.isEmpty();
+                || !mounts.isEmpty() || !disks.isEmpty() || !partitions.isEmpty();
     }
 
     /** 按给定顺序取首个含运行时数据的快照清单；全部为空时返回空清单（T2-09、T2-11 共用） */
@@ -86,12 +96,15 @@ public record HostInventory(List<ProcessInfo> processes, List<PortInfo> listenin
         JsonNode software = root.path("software");
         JsonNode network = root.path("network");
         JsonNode storage = root.path("storage");
+        JsonNode resources = root.path("resources");
         return new HostInventory(
                 parseProcesses(software.path("processes")),
                 parsePorts(network.path("listening_ports")),
                 parsePackages(software.path("packages")),
                 parseServices(software.path("services")),
-                parseMounts(storage.path("mounts")));
+                parseMounts(storage.path("mounts")),
+                parseDisks(resources.path("disks")),
+                parsePartitions(resources.path("partitions")));
     }
 
     private static List<ProcessInfo> parseProcesses(JsonNode array) {
@@ -194,6 +207,78 @@ public record HostInventory(List<ProcessInfo> processes, List<PortInfo> listenin
             }
         }
         return result;
+    }
+
+    private static List<DiskInfo> parseDisks(JsonNode array) {
+        List<DiskInfo> result = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        if (!array.isArray()) {
+            return result;
+        }
+        for (JsonNode node : array) {
+            if (node == null || !node.isObject()) {
+                continue;
+            }
+            String name = text(node, "name");
+            if (name == null) {
+                continue;
+            }
+            String type = text(node, "type");
+            String model = text(node, "model");
+            long sizeBytes = nonNegativeLong(node, "size_bytes");
+            Boolean rotational = bool(node, "rotational");
+            String mountpoint = text(node, "mountpoint");
+            String key = lower(name) + "|" + lower(type) + "|" + lower(model) + "|" + sizeBytes + "|" + rotational
+                    + "|" + mountpoint;
+            if (seen.add(key)) {
+                result.add(new DiskInfo(name, type, model, sizeBytes, rotational, mountpoint));
+            }
+        }
+        return result;
+    }
+
+    private static List<PartitionInfo> parsePartitions(JsonNode array) {
+        List<PartitionInfo> result = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        if (!array.isArray()) {
+            return result;
+        }
+        for (JsonNode node : array) {
+            if (node == null || !node.isObject()) {
+                continue;
+            }
+            String device = text(node, "device");
+            String mountpoint = text(node, "mountpoint");
+            String fstype = text(node, "fstype");
+            if (device == null && mountpoint == null && fstype == null) {
+                continue;
+            }
+            long sizeBytes = nonNegativeLong(node, "size_bytes");
+            long usedBytes = nonNegativeLong(node, "used_bytes");
+            long availableBytes = nonNegativeLong(node, "available_bytes");
+            String key = lower(device) + "|" + mountpoint + "|" + lower(fstype) + "|" + sizeBytes + "|" + usedBytes
+                    + "|" + availableBytes;
+            if (seen.add(key)) {
+                result.add(new PartitionInfo(device, mountpoint, fstype, sizeBytes, usedBytes, availableBytes));
+            }
+        }
+        return result;
+    }
+
+    private static long nonNegativeLong(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull() || !value.isNumber()) {
+            return 0;
+        }
+        return Math.max(value.asLong(), 0);
+    }
+
+    private static Boolean bool(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull() || !value.isBoolean()) {
+            return null;
+        }
+        return value.asBoolean();
     }
 
     private static String text(JsonNode node, String field) {

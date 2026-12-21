@@ -2,6 +2,7 @@ package com.cma.nodegateway.app;
 
 import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
+import com.cma.node.v1.AgentControlRequest;
 import com.cma.node.v1.CollectTask;
 import com.cma.node.v1.ConsoleMessage;
 import com.cma.node.v1.TaskControl;
@@ -11,6 +12,7 @@ import com.cma.nodegateway.domain.NodeRepository;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -49,6 +51,40 @@ public class NodeTaskService {
                 .build();
         if (!sessions.send(nodeId.toString(), message)) {
             throw new BizException(ErrorCode.NODE_OFFLINE, "节点离线");
+        }
+    }
+
+    /**
+     * 下发 Agent 远程控制（stop | uninstall）：广播到项目内所有在线采集节点（节点按 host_ip 匹配连接的 Agent）。
+     * 项目内无在线采集节点时返回 50301。
+     */
+    public void agentControl(UUID tenantId, UUID projectId, String hostIp, String action) {
+        if (hostIp == null || hostIp.isBlank()) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "主机 IP 不能为空");
+        }
+        if (!"stop".equals(action) && !"uninstall".equals(action)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "控制动作取值为 stop 或 uninstall");
+        }
+        List<NodeRecord> projectNodes = nodes.findByProject(tenantId, projectId);
+        ConsoleMessage message = ConsoleMessage.newBuilder()
+                .setAgentControlRequest(AgentControlRequest.newBuilder()
+                        .setHostIp(hostIp.trim())
+                        .setAction(action))
+                .build();
+        int sent = 0;
+        for (NodeRecord node : projectNodes) {
+            if (node.isRevoked() || !"collect".equals(node.mode())) {
+                continue;
+            }
+            boolean online = sessions.find(node.id().toString())
+                    .filter(session -> !session.isExpired(clock.instant(), NodeOnlinePolicy.OFFLINE_AFTER))
+                    .isPresent();
+            if (online && sessions.send(node.id().toString(), message)) {
+                sent++;
+            }
+        }
+        if (sent == 0) {
+            throw new BizException(ErrorCode.NODE_OFFLINE, "项目内没有在线的采集节点");
         }
     }
 

@@ -26,7 +26,7 @@ class MiddlewareDetectorTest {
     private static HostInventory inventory(List<HostInventory.ProcessInfo> processes,
                                            List<HostInventory.PortInfo> ports,
                                            List<HostInventory.PackageInfo> packages) {
-        return new HostInventory(processes, ports, packages, List.of(), List.of());
+        return new HostInventory(processes, ports, packages, List.of(), List.of(), List.of(), List.of());
     }
 
     private static MiddlewareDetection only(MiddlewareDetector.Result result, MiddlewareType type) {
@@ -99,7 +99,7 @@ class MiddlewareDetectorTest {
                 List.of(new HostInventory.PackageInfo("Internet Information Services", "10.0.17763.1",
                         "registry")),
                 List.of(new HostInventory.ServiceInfo("W3SVC", "World Wide Web Publishing Service")),
-                List.of());
+                List.of(), List.of(), List.of());
 
         MiddlewareDetector.Result result = MiddlewareDetector.detect(inv);
 
@@ -182,7 +182,7 @@ class MiddlewareDetectorTest {
                 List.of(port(1433, 304, "sqlservr.exe")),
                 List.of(new HostInventory.PackageInfo("Microsoft SQL Server 2019", "15.0.2000.5", "registry")),
                 List.of(),
-                List.of());
+                List.of(), List.of(), List.of());
 
         MiddlewareDetector.Result result = MiddlewareDetector.detect(inv);
 
@@ -285,18 +285,20 @@ class MiddlewareDetectorTest {
                 List.of(port(3306, 300, "mysqld"), port(6379, 302, "redis-server")),
                 List.of(pkg("nginx", "1.20.1"), pkg("mysql-server", "8.0.36"), pkg("redis-server", "6.2.7")),
                 List.of(),
-                List.of(new HostInventory.MountInfo("10.0.0.10:/data", "/mnt/nfs", "NFS4")));
+                List.of(new HostInventory.MountInfo("10.0.0.10:/data", "/mnt/nfs", "NFS4")),
+                List.of(), List.of());
         assertEquals(List.of(HostRole.DATABASE, HostRole.CACHE, HostRole.FILE, HostRole.WEB),
                 MiddlewareDetector.detect(combined).roles());
 
         HostInventory appOnly = new HostInventory(
                 List.of(proc(1, "systemd", "systemd"), proc(101, "sshd", "sshd")),
-                List.of(port(22, 101, "sshd")), List.of(), List.of(), List.of());
+                List.of(port(22, 101, "sshd")), List.of(), List.of(), List.of(), List.of(), List.of());
         assertEquals(List.of(HostRole.APP), MiddlewareDetector.detect(appOnly).roles());
 
         HostInventory fileService = new HostInventory(
                 List.of(proc(400, "smbd", "smbd -F")), List.of(), List.of(),
-                List.of(new HostInventory.ServiceInfo("smbd.service", "Samba SMB Daemon")), List.of());
+                List.of(new HostInventory.ServiceInfo("smbd.service", "Samba SMB Daemon")), List.of(), List.of(),
+                List.of());
         assertEquals(List.of(HostRole.FILE), MiddlewareDetector.detect(fileService).roles());
 
         assertEquals(List.of(), MiddlewareDetector.detect(HostInventory.empty()).roles(),

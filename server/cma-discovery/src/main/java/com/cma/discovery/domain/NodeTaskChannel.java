@@ -14,4 +14,7 @@ public interface NodeTaskChannel {
 
     /** 下发取消指令（TaskControl{action: "cancel"}）；节点离线返回结构化错误 */
     void cancel(UUID tenantId, UUID projectId, UUID nodeId, String taskId);
+
+    /** 下发 Agent 远程控制（stop | uninstall）：广播到项目内在线的采集节点；无在线节点返回结构化错误 */
+    void broadcastAgentControl(UUID tenantId, UUID projectId, String hostIp, String action);
 }

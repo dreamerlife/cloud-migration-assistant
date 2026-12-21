@@ -3,6 +3,8 @@ package executor
 import (
 	"context"
 	"time"
+
+	nodev1 "cma/node/internal/pb/nodev1"
 )
 
 // JumpHost 跳板机配置（T2-04 实现连接）。
@@ -22,6 +24,7 @@ type Request struct {
 	JumpHosts       []JumpHost
 	Items           []string
 	PerfDays        int32
+	InstallToken    string
 }
 
 // CommandResult 单条白名单命令的执行结果。
@@ -73,10 +76,30 @@ type Connection struct {
 	Count     int64
 }
 
+// AgentInstallReport Agent 安装结果（写入 AgentInstallBatch，T3-02）。
+type AgentInstallReport struct {
+	TaskID         string
+	Target         string
+	Action         string
+	Reason         string
+	OSName         string
+	OSVersion      string
+	Arch           string
+	Mode           string
+	Fallback       bool
+	FallbackReason string
+	AgentVersion   string
+}
+
 // CollectResult 单台主机的采集结果。
 type CollectResult struct {
-	Hosts       []HostRecord
-	Connections []Connection
+	Hosts         []HostRecord
+	Connections   []Connection
+	AgentInstalls []AgentInstallReport
+	// Metrics 云 API 同步等产生的监控指标点（经 MetricBatch 上报，T3-04）。
+	Metrics []*nodev1.MetricPoint
+	// Audits 采集器自行执行受控安装动作时生成的审计记录（经白名单 runner 的命令已由 executor 记录）。
+	Audits []*nodev1.AuditEntry
 }
 
 // Failure 主机级失败（TaskEvent.failures）。

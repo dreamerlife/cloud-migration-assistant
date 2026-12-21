@@ -76,7 +76,7 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
                 (rs, rowNum) -> new HostDetail.MiddlewareEntry(rs.getString("type"), rs.getString("version"),
                         rs.getString("instance_key"), parseObjectMap(rs.getString("evidence"))),
                 tenantId, projectId, hostId);
-        return Optional.of(new HostDetail(rows.get(0), middleware, List.of(), List.of()));
+        return Optional.of(new HostDetail(rows.get(0), middleware, List.of(), List.of(), List.of(), List.of()));
     }
 
     @Override

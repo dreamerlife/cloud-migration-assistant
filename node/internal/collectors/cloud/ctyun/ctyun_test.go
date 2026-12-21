@@ -250,7 +250,7 @@ func TestListDisksAndNetworkResources(t *testing.T) {
 				"diskList": []map[string]any{{
 					"diskID": "disk-1", "diskName": "data", "diskSize": 100, "diskType": "SSD",
 					"diskStatus": "attached", "createTime": int64(1767225600000), "isEncrypt": true,
-					"instanceID": "i-1", "azName": "az1",
+					"instanceID": "i-1", "azName": "az1", "provisionedIops": 3000,
 				}},
 			})), nil
 		case strings.HasSuffix(req.URL.Path, "/v4/vpc/new-list"):

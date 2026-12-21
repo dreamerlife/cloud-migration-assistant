@@ -66,6 +66,9 @@ services:
       # 节点接入地址（T1-12）：控制台「采集节点」页生成注册命令时写入 --grpc-addr，
       # 必须是客户服务器可达的 host:port；留空时由工程师在页面上手工填写。
       CMA_NODE_PUBLIC_GRPC_ADDR: "${CMA_NODE_PUBLIC_GRPC_ADDR:-}"
+      # Agent 安装（T3-02）：一键安装命令中的采集节点地址与目标主机可达的控制台地址
+      CMA_AGENT_DEFAULT_SERVER_ADDR: "${CMA_AGENT_DEFAULT_SERVER_ADDR:-}"
+      CMA_AGENT_DEFAULT_CONSOLE_URL: "${CMA_AGENT_DEFAULT_CONSOLE_URL:-}"
     ports:
       # 节点长连接（gRPC，mTLS）；nginx 只反代 /api，因此必须单独暴露
       - "${CMA_NODE_GRPC_PORT:-9090}:9090"

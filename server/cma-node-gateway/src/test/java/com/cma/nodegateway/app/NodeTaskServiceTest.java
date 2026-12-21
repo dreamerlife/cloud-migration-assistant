@@ -107,6 +107,30 @@ class NodeTaskServiceTest {
     }
 
     @Test
+    void agentControlBroadcastsToOnlineCollectNodesAndRequiresOnlineNode() {
+        when(nodes.findByProject(TENANT, PROJECT))
+                .thenReturn(java.util.List.of(node("collect", PROJECT, null)));
+        AtomicReference<ConsoleMessage> sent = new AtomicReference<>();
+        sessions.register(new NodeSession(NODE.toString(), "collect", "1.0.0", "cma.node.v1", NOW), () -> { },
+                message -> {
+                    sent.set(message);
+                    return true;
+                });
+
+        service.agentControl(TENANT, PROJECT, "10.0.1.4", "stop");
+
+        assertTrue(sent.get().hasAgentControlRequest());
+        assertEquals("10.0.1.4", sent.get().getAgentControlRequest().getHostIp());
+        assertEquals("stop", sent.get().getAgentControlRequest().getAction());
+
+        sessions.close(NODE.toString());
+        assertEquals(ErrorCode.NODE_OFFLINE, assertThrows(BizException.class,
+                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "uninstall")).errorCode());
+        assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
+                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "reboot")).errorCode());
+    }
+
+    @Test
     void offlineNodeReturnsStructuredError() {
         when(nodes.findById(NODE)).thenReturn(Optional.of(node("collect", PROJECT, null)));
         CollectTask task = CollectTask.newBuilder().setTaskId("task-1").build();

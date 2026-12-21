@@ -3,19 +3,32 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 
 	"syscall"
 	"time"
 
+	"cma/node/internal/aggregator"
 	"cma/node/internal/buffer"
+	"cma/node/internal/collectors/agent"
+	"cma/node/internal/collectors/agentinstall"
+	"cma/node/internal/collectors/cloud"
+	"cma/node/internal/collectors/cloud/aliyun"
+	"cma/node/internal/collectors/cloud/ctyun"
+	"cma/node/internal/collectors/cloud/huawei"
+	"cma/node/internal/collectors/cloud/tencent"
 	"cma/node/internal/collectors/linux"
 	"cma/node/internal/collectors/windows"
 	"cma/node/internal/config"
@@ -93,6 +106,35 @@ func runSession(args []string) {
 		Credentials: windowsCredentialProvider{service: credentialService},
 		Logf:        log.Printf,
 	}))
+	// Agent 批量安装（T3-02）：按凭据类型经 SSH/WinRM 探测目标系统并执行一键安装脚本与能力探测
+	collectorRouter.Register("agent", agentinstall.New(agentinstall.Options{
+		Credentials:              agentInstallCredentialProvider{service: credentialService},
+		ConsoleURL:               agentInstallConsoleURL(cfg),
+		ServerAddr:               agentInstallServerAddr(cfg),
+		Insecure:                 cfg.AgentInstallInsecure,
+		SSHKnownHostsPath:        cfg.SSHKnownHosts,
+		SSHInsecureIgnoreHostKey: cfg.SSHInsecureIgnoreHostKey,
+		Logf:                     log.Printf,
+	}))
+	// 云 API 同步（T3-04）：复用 T0-10 aliyun.Provider（T3-05~T3-07 可继续注册 huawei/tencent/ctyun）
+	collectorRouter.Register("cloud_api", cloud.NewSyncCollector(cloud.SyncOptions{
+		Credentials: cloudCredentialProvider{service: credentialService},
+		Factories: map[cloud.ProviderKind]cloud.ProviderFactory{
+			cloud.ProviderCtyun: func(creds cloud.Credentials, opts cloud.Options) (cloud.Provider, error) {
+				return ctyun.New(creds, opts)
+			},
+			cloud.ProviderTencent: func(creds cloud.Credentials, opts cloud.Options) (cloud.Provider, error) {
+				return tencent.New(creds, opts)
+			},
+			cloud.ProviderHuawei: func(creds cloud.Credentials, opts cloud.Options) (cloud.Provider, error) {
+				return huawei.New(creds, opts)
+			},
+			cloud.ProviderAliyun: func(creds cloud.Credentials, opts cloud.Options) (cloud.Provider, error) {
+				return aliyun.New(creds, opts)
+			},
+		},
+		Logf: log.Printf,
+	}))
 	taskExecutor := executor.New(collectorRouter, queue, executor.Options{Checkpoints: queue, Logf: log.Printf})
 	taskManager := executor.NewManager(taskExecutor)
 
@@ -102,14 +144,21 @@ func runSession(args []string) {
 	// 单一续传协程：握手成功或业务消息入队时唤醒，仅在会话已连接时续传；
 	// 发送失败（连接断开）立即返回，等待下次 OnReady 唤醒，避免并发续传与重复发送。
 	var sessionReady atomic.Bool
+	enroller := newAgentEnroller()
+	var agentSrv *agent.AgentServer
 	var s *session.Session
 	s = session.NewWithOptions(cfg, *mode, session.Options{
 		SeqSource: queue,
 		OnMessage: func(msg *nodev1.ConsoleMessage) {
+			enroller.HandleMessage(msg)
 			if resp := credentialService.Handle(msg); resp != nil {
 				if err := s.SendControl(resp); err != nil {
 					log.Printf("credentials: send response: %v", err)
 				}
+			}
+			if control := msg.GetAgentControlRequest(); control != nil && agentSrv != nil {
+				agentSrv.QueueControl(control.GetHostIp(), control.GetAction())
+				log.Printf("agent server: queued control %q for %s", control.GetAction(), control.GetHostIp())
 			}
 			if body, ok := msg.GetBody().(*nodev1.ConsoleMessage_CollectTask); ok {
 				task := executor.FromProto(body.CollectTask)
@@ -137,6 +186,7 @@ func runSession(args []string) {
 			}
 		},
 	})
+	enroller.setSession(s)
 	go func() {
 		for {
 			select {
@@ -157,12 +207,63 @@ func runSession(args []string) {
 			}
 		}
 	}()
+	var agentGRPCStop func()
+	var aggDone chan struct{}
+	if *mode == "collect" && strings.TrimSpace(cfg.AgentListen) != "" && strings.ToLower(strings.TrimSpace(cfg.AgentListen)) != "off" {
+		certFile := firstNonEmpty(cfg.AgentTLSCert, cfg.CertFile)
+		keyFile := firstNonEmpty(cfg.AgentTLSKey, cfg.KeyFile)
+		caFile := firstNonEmpty(cfg.AgentTLSCA, cfg.CAFile)
+		if strings.TrimSpace(certFile) != "" && strings.TrimSpace(keyFile) != "" && strings.TrimSpace(caFile) != "" {
+			agentTLS, err := agent.BuildAgentServerTLSConfig(certFile, keyFile, caFile)
+			if err != nil {
+				log.Printf("agent server: tls disabled (%v)", err)
+			} else {
+				// 指标预聚合（T3-11）：10s/60s 原始样本聚合成 1 分钟 avg/max，按 ≤5000 点经 queue 上报。
+				metricAgg := aggregator.New(aggregator.Options{
+					Enqueuer: queue,
+					Logf:     log.Printf,
+				})
+				gs, srv, lis, err := agent.StartAgentGRPCServer(cfg.AgentListen, agentTLS, agent.AgentServerOptions{
+					Reporter:              queue,
+					MetricSink:            metricAgg,
+					MetricSinkOwnsEnqueue: true,
+					Enroller:              enroller,
+					Logf:                  log.Printf,
+				})
+				if err != nil {
+					log.Printf("agent server: listen %s failed: %v", cfg.AgentListen, err)
+				} else {
+					agentSrv = srv
+					aggDone = make(chan struct{})
+					go func() {
+						defer close(aggDone)
+						metricAgg.Run(ctx)
+					}()
+					log.Printf("agent server: listening on %s (mTLS)", lis.Addr())
+					go func() {
+						if err := gs.Serve(lis); err != nil {
+							log.Printf("agent server: stopped: %v", err)
+						}
+					}()
+					agentGRPCStop = gs.GracefulStop
+				}
+			}
+		} else {
+			log.Printf("agent server: skipped (cert/key/ca not configured for mTLS on %s)", cfg.AgentListen)
+		}
+	}
 	go s.Run()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	if agentGRPCStop != nil {
+		agentGRPCStop()
+	}
 	cancel()
+	if aggDone != nil {
+		<-aggDone
+	}
 	taskManager.Close()
 	s.Close()
 	s.Wait()
@@ -197,6 +298,150 @@ func (p windowsCredentialProvider) Lookup(alias string) (windows.Credential, err
 		return windows.Credential{}, err
 	}
 	return windows.Credential{Type: cred.Type, Username: cred.Username, Secret: cred.Secret}, nil
+}
+
+// agentInstallCredentialProvider 把节点 vault 中的凭据适配给 Agent 安装采集器（T3-02）。
+type agentInstallCredentialProvider struct {
+	service *credentials.Service
+}
+
+func (p agentInstallCredentialProvider) Lookup(alias string) (agentinstall.Credential, error) {
+	cred, err := p.service.Lookup(alias)
+	if err != nil {
+		return agentinstall.Credential{}, err
+	}
+	return agentinstall.Credential{
+		Type:       cred.Type,
+		Username:   cred.Username,
+		Secret:     cred.Secret,
+		Passphrase: cred.Passphrase,
+	}, nil
+}
+
+// agentInstallConsoleURL 目标主机可达的控制台地址（配置显式指定优先，否则 https://<console>）。
+func agentInstallConsoleURL(cfg *config.Config) string {
+	if strings.TrimSpace(cfg.AgentInstallConsole) != "" {
+		return strings.TrimSpace(cfg.AgentInstallConsole)
+	}
+	if strings.TrimSpace(cfg.ConsoleAddr) == "" {
+		return ""
+	}
+	return "https://" + strings.TrimSpace(cfg.ConsoleAddr)
+}
+
+// agentInstallServerAddr 目标主机可达的采集节点地址（配置显式指定优先，否则 console 主机 + :8443）。
+func agentInstallServerAddr(cfg *config.Config) string {
+	if strings.TrimSpace(cfg.AgentServerAddr) != "" {
+		return strings.TrimSpace(cfg.AgentServerAddr)
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(cfg.ConsoleAddr))
+	if err != nil {
+		host = strings.TrimSpace(cfg.ConsoleAddr)
+	}
+	if host == "" {
+		return ""
+	}
+	return host + ":8443"
+}
+
+// agentEnroller 把 Agent 的安装令牌换证请求经节点 mTLS 长连接转发控制台并等待响应（T3-03）。
+// 令牌只存在于内存与 mTLS 流，不写节点磁盘与日志。
+type agentEnroller struct {
+	mu      sync.Mutex
+	session *session.Session
+	pending map[string]chan *nodev1.AgentEnrollResponse
+	timeout time.Duration
+}
+
+func newAgentEnroller() *agentEnroller {
+	return &agentEnroller{
+		pending: make(map[string]chan *nodev1.AgentEnrollResponse),
+		timeout: 15 * time.Second,
+	}
+}
+
+func (e *agentEnroller) setSession(s *session.Session) {
+	e.mu.Lock()
+	e.session = s
+	e.mu.Unlock()
+}
+
+// Enroll 实现 agent.Enroller：分配 request_id，发送 AgentEnrollRequest（seq=0）并等待控制台响应。
+func (e *agentEnroller) Enroll(ctx context.Context, req *nodev1.AgentEnrollRequest) (*nodev1.AgentEnrollResponse, error) {
+	if req == nil {
+		return nil, errors.New("agent enroll request is required")
+	}
+	requestID := newEnrollRequestID()
+	ch := make(chan *nodev1.AgentEnrollResponse, 1)
+	e.mu.Lock()
+	s := e.session
+	e.pending[requestID] = ch
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.pending, requestID)
+		e.mu.Unlock()
+	}()
+	if s == nil {
+		return nil, errors.New("console session is not initialized")
+	}
+	forward := &nodev1.AgentEnrollRequest{
+		RequestId: requestID,
+		Token:     req.GetToken(),
+		CsrPem:    req.GetCsrPem(),
+		HostIp:    req.GetHostIp(),
+		Hostname:  req.GetHostname(),
+	}
+	if err := s.SendControl(&nodev1.NodeMessage{
+		Body: &nodev1.NodeMessage_AgentEnrollRequest{AgentEnrollRequest: forward},
+	}); err != nil {
+		return nil, err
+	}
+	select {
+	case resp := <-ch:
+		return resp, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(e.timeout):
+		return nil, errors.New("agent enroll request timed out")
+	}
+}
+
+// HandleMessage 处理控制台返回的 AgentEnrollResponse。
+func (e *agentEnroller) HandleMessage(msg *nodev1.ConsoleMessage) {
+	if msg == nil {
+		return
+	}
+	resp := msg.GetAgentEnrollResponse()
+	if resp == nil {
+		return
+	}
+	e.mu.Lock()
+	ch := e.pending[resp.GetRequestId()]
+	e.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- resp:
+		default:
+		}
+	}
+}
+
+func newEnrollRequestID() string {
+	buf := make([]byte, 12)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("req-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // runRegister 用注册令牌换取 mTLS 证书并写入节点配置（T1-09，架构 7.3）。
@@ -247,4 +492,21 @@ func runRegister(args []string) int {
 	fmt.Printf("请立即备份 %s 所在的数据目录，并启动节点：\n  cma-node --mode %s --config %s\n",
 		*dataDir, result.Mode, result.Config)
 	return 0
+}
+
+// cloudCredentialProvider 把节点 vault 中的凭据适配给云 API 同步执行器（T3-04）。
+type cloudCredentialProvider struct {
+	service *credentials.Service
+}
+
+func (p cloudCredentialProvider) Lookup(alias string) (cloud.Credential, error) {
+	cred, err := p.service.Lookup(alias)
+	if err != nil {
+		return cloud.Credential{}, err
+	}
+	return cloud.Credential{
+		Type:      cred.Type,
+		AccessKey: cred.Username,
+		SecretKey: string(cred.Secret),
+	}, nil
 }

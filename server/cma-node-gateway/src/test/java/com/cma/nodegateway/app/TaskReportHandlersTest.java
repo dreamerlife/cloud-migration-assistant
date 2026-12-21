@@ -125,7 +125,8 @@ class TaskReportHandlersTest {
                 .setConnectionBatch(ConnectionBatch.newBuilder()
                         .addItems(com.cma.node.v1.Connection.newBuilder().setSrcIp("10.0.0.5")
                                 .setDstIp("10.0.0.9").setDstPort(3306).setProcess("java")
-                                .setFirstSeen(ts - 10).setLastSeen(ts).setCount(3)))
+                                .setFirstSeen(ts - 10).setLastSeen(ts).setCount(3)
+                                .setProtocol("udp").addProcessArgs("java").addProcessArgs("-jar")))
                 .build();
 
         handler.handle(NODE_RECORD, message);
@@ -140,6 +141,8 @@ class TaskReportHandlersTest {
         assertEquals(Instant.ofEpochSecond(ts - 10), item.firstSeen());
         assertEquals(Instant.ofEpochSecond(ts), item.lastSeen());
         assertEquals(3, item.count());
+        assertEquals("udp", item.protocol());
+        assertEquals(List.of("java", "-jar"), item.processArgs());
     }
 
     @Test

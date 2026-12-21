@@ -1,0 +1,111 @@
+package com.cma.discovery.app;
+
+import com.cma.discovery.domain.CloudResource;
+import com.cma.discovery.domain.CloudResourceRepository;
+import com.cma.discovery.domain.CloudSupplement;
+import com.cma.discovery.domain.CollectTask;
+import com.cma.discovery.domain.CollectTaskDispatch;
+import com.cma.discovery.domain.CollectTaskRepository;
+import com.cma.discovery.domain.CredentialMetadata;
+import com.cma.discovery.domain.CredentialRepository;
+import com.cma.discovery.domain.CredentialType;
+import com.cma.discovery.domain.HostSource;
+import com.cma.discovery.domain.NodeTaskChannel;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class CloudSyncServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-20T16:00:00Z");
+    private final UUID tenantId = UUID.randomUUID();
+    private final UUID projectId = UUID.randomUUID();
+    private final UUID nodeId = UUID.randomUUID();
+    private final UUID actor = UUID.randomUUID();
+
+    private CloudResourceRepository cloudRepo;
+    private CollectTaskRepository taskRepo;
+    private CredentialRepository credRepo;
+    private NodeTaskChannel channel;
+    private ActiveProjectGuard guard;
+    private AuditService audit;
+    private CloudSyncService service;
+
+    @BeforeEach
+    void setUp() {
+        cloudRepo = mock(CloudResourceRepository.class);
+        taskRepo = mock(CollectTaskRepository.class);
+        credRepo = mock(CredentialRepository.class);
+        channel = mock(NodeTaskChannel.class);
+        guard = mock(ActiveProjectGuard.class);
+        audit = mock(AuditService.class);
+        service = new CloudSyncService(cloudRepo, taskRepo, credRepo, channel, guard, audit,
+                new ObjectMapper(), Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void triggerSyncDispatchesCloudApiTaskAndRecordsAudit() {
+        when(credRepo.find(tenantId, projectId, "ali-ro")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "ali-ro", CredentialType.CLOUD_AK_SK,
+                        nodeId, false, NOW, NOW)));
+
+        CollectTask task = service.triggerSync(tenantId, projectId, actor,
+                new CloudSyncService.TriggerCommand(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14));
+
+        verify(guard).requireWritable(projectId);
+        verify(taskRepo).insert(task);
+        ArgumentCaptor<CollectTaskDispatch> cap = ArgumentCaptor.forClass(CollectTaskDispatch.class);
+        verify(channel).dispatch(eq(tenantId), eq(projectId), eq(nodeId), cap.capture());
+        assertEquals("cloud_api", cap.getValue().method());
+        assertEquals(List.of("aliyun:cn-hangzhou"), cap.getValue().targets());
+        assertEquals(14, cap.getValue().perfDays());
+        verify(audit).record(eq(tenantId), eq(actor), eq(projectId),
+                eq(AuditActions.CLOUD_SYNC), eq(task.id().toString()), any());
+    }
+
+    @Test
+    void ingestFromHostPayloadPersistsResourcesAndAdr13Supplements() {
+        String payload = "{"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\"},"
+                + "\"cloud_resources\":{"
+                + "  \"disks\":[{\"id\":\"d-1\",\"name\":\"sys\"}],"
+                + "  \"vpcs\":[{\"id\":\"vpc-1\",\"name\":\"main\"}],"
+                + "  \"buckets\":[{\"name\":\"oss-b1\"}]"
+                + "},"
+                + "\"supplements\":["
+                + "  {\"item\":\"memory_usage\",\"reason\":\"未装云监控组件\",\"fallback\":\"host_collect\"},"
+                + "  {\"item\":\"alb_nlb\",\"reason\":\"仅覆盖SLB\",\"fallback\":\"customer_import\"}"
+                + "]}";
+
+        service.ingestFromHostPayload(tenantId, projectId, payload, NOW);
+
+        verify(cloudRepo, times(3)).upsertResource(any(CloudResource.class));
+        ArgumentCaptor<CloudSupplement> supCap = ArgumentCaptor.forClass(CloudSupplement.class);
+        verify(cloudRepo, times(2)).upsertSupplement(supCap.capture());
+        assertEquals("host_collect", supCap.getAllValues().get(0).fallback());
+        assertEquals("customer_import", supCap.getAllValues().get(1).fallback());
+
+        // 多来源合并优先级：agent(1) > ssh/winrm(2) > cloud_api(3)
+        assertTrue(HostSource.AGENT.priority() < HostSource.CLOUD_API.priority());
+        assertTrue(HostSource.SSH.priority() < HostSource.CLOUD_API.priority());
+    }
+}

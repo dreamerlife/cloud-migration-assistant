@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V11 |
+| 当前版本 | V18 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -24,13 +24,19 @@
 | [`node_directory`](#node_directory) | 节点目录（握手前按 node_id 解析租户；不启用行级安全） | — |
 | [`node_upload`](#node_upload) | 上报序号账本（按序号幂等） | — |
 | [`credential`](#credential) | 凭据元数据（控制台只存别名与必要元数据，T2-01） | — |
+| [`agent_install_token`](#agent_install_token) | Agent 安装令牌（只存 SHA-256 摘要，7 天有效，T3-02） | — |
 | [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
 | [`host_snapshot`](#host_snapshot) | 每个来源的原始采集结果 | — |
 | [`host_middleware`](#host_middleware) | 主机识别出的中间件与数据库实例（T2-09） | — |
+| [`cloud_resource`](#cloud_resource) | 云 API 同步的非主机云资源（云盘、VPC、子网、安全组、SLB、EIP、对象存储桶，T3-04） | — |
+| [`cloud_sync_supplement`](#cloud_sync_supplement) | 云 API 同步缺失项与补齐来源（ADR-13，T3-04） | — |
+| [`inventory_import`](#inventory_import) | 资产清单导入暂存与四类比对结果（D-09，T3-09） | — |
+| [`inventory_adjustment`](#inventory_adjustment) | 资产清单导入字段冲突解决与调整记录（D-09，T3-09） | — |
 | [`metric_1m`](#metric_1m) | 1 分钟粒度性能指标，按天分区（P-01） | range (ts) |
 | [`metric_stat`](#metric_stat) | 统计值：平均值、P95、峰值（P-02） | — |
+| [`metric_gap`](#metric_gap) | 性能指标缺失时段（连续无数据 > 1 小时，P-03，T3-14） | — |
 | [`connection`](#connection) | 去重后的网络连接（A-01） | — |
 | [`assessment_auto`](#assessment_auto) | 自动评估结果，可重算（E-01、E-02） | — |
 | [`assessment_override`](#assessment_override) | 人工调整记录，只追加（E-11） | — |
@@ -196,13 +202,32 @@
 | tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
 | project_id | `uuid` | not null references project(id) | 与 alias 组成主键 |
 | alias | `varchar(64)` | not null | 凭据别名（项目内唯一） |
-| credential_type | `varchar(32)` | not null | `ssh_password` / `ssh_key` / `winrm_password` |
+| credential_type | `varchar(32)` | not null | `ssh_password` / `ssh_key` / `winrm_password` / `cloud_ak_sk`（T3-04） |
 | node_id | `uuid` | not null references node(id) | 保存凭据的采集节点 |
 | auto_delete | `boolean` | not null default false | 任务完成后自动删除 |
 | created_at | `timestamptz` | not null default now() | — |
 | updated_at | `timestamptz` | not null default now() | — |
 
 索引：`credential_node_idx (tenant_id, node_id)`。
+
+### agent_install_token
+
+Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限制使用次数；启用并强制行级安全（策略与 V6 一致）。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| node_id | `uuid` | — | 关联的采集节点（可空） |
+| token_hash | `varchar(64)` | not null unique | 令牌 SHA-256 摘要（不存明文） |
+| max_uses | `int` | not null default 1 | 最大使用次数（批量下发按支持主机数） |
+| used_count | `int` | not null default 0 | 已使用次数（令牌换证时递增，T3-03） |
+| expires_at | `timestamptz` | not null | 到期时间（创建后 7 天） |
+| created_by | `uuid` | not null | 创建人 |
+| created_at | `timestamptz` | not null default now() | — |
+
+索引：`agent_install_token_project_idx (tenant_id, project_id, created_at desc)`。
 
 ### application
 
@@ -264,6 +289,11 @@
 | strategy | `varchar(16)` | — | 冗余当前策略，加速列表 |
 | field_sources | `jsonb` | not null default '{}' | 逐字段取值来源 `{field: source}`（T2-08） |
 | roles | `varchar(16)[]` | not null default '{}' | 主机角色（`database` / `cache` / `file` / `web` / `app`，按顺序，T2-09 推断） |
+| agent_mode | `varchar(32)` | — | Agent 采集模式：`ebpf+poll` / `poll`（T3-02） |
+| agent_fallback | `boolean` | not null default false | 是否因内核/BTF/权限原因回退轮询（T3-02，回退时 `flags` 追加「依赖不完整」） |
+| agent_fallback_reason | `varchar(255)` | — | Agent 回退原因摘要（T3-02） |
+| permission_incomplete | `boolean` | not null default false | Linux 只读账号无法读取其他用户进程与连接对应关系（D-07，T3-08）；与 `agent_fallback` 任一为 true 时 `flags` 保留「依赖不完整」 |
+| permission_gap_reason | `varchar(255)` | — | 权限不足原因摘要（如 `network_process`、`process_cmdline`，T3-08） |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |
 | （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |
@@ -306,6 +336,85 @@
 | （索引） | `host_middleware_host_idx` | `(tenant_id, project_id, host_id)` | 按主机查询识别结果（V10，T2-09） |
 | （索引） | `host_middleware_type_idx` | `(tenant_id, project_id, type)` | 按类型统计（V10，T2-09） |
 
+### cloud_resource
+
+云 API 同步的非主机云资源（T3-04~T3-07）：云盘、VPC、子网、安全组、SLB、EIP、对象存储桶；启用并强制行级安全。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| provider | `varchar(16)` | not null | `aliyun` / `huawei` / `tencent` / `ctyun` |
+| region | `varchar(64)` | not null | 地域 |
+| resource_kind | `varchar(32)` | not null | `disk` / `vpc` / `subnet` / `security_group` / `load_balancer` / `eip` / `bucket` |
+| resource_id | `varchar(255)` | not null | 云厂商资源标识（对象存储桶用桶名） |
+| name | `varchar(255)` | — | 资源名称 |
+| payload | `jsonb` | not null default '{}' | 同步原始属性（脱敏后，不含 AK/SK） |
+| synced_at | `timestamptz` | not null default now() | 最近同步时间 |
+| （约束） | `unique (project_id, provider, region, resource_kind, resource_id)` | — | 同步 upsert 键 |
+| （索引） | `cloud_resource_project_idx` | `(tenant_id, project_id, provider, resource_kind)` | 按项目/厂商/类型查询（V13，T3-04） |
+
+### cloud_sync_supplement
+
+云 API 同步缺失项与补齐来源（ADR-13，T3-04~T3-07）；启用并强制行级安全。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| provider | `varchar(16)` | not null | 云厂商编码 |
+| region | `varchar(64)` | not null | 地域 |
+| item | `varchar(128)` | not null | 缺失项标识（如 `memory_usage`、`alb_nlb`） |
+| reason | `varchar(512)` | — | 缺失原因（来自 Capabilities/Supplements） |
+| fallback | `varchar(32)` | not null | 补齐方式：`host_collect` / `customer_import` / `monitor_api` / `none` |
+| updated_at | `timestamptz` | not null default now() | 最近同步时间 |
+| （约束） | `unique (project_id, provider, region, item)` | — | 同步 upsert 键 |
+| （索引） | `cloud_sync_supplement_project_idx` | `(tenant_id, project_id, provider)` | 按项目/厂商查询（V13，T3-04） |
+
+### inventory_import
+
+资产清单导入暂存与四类比对结果（T3-09，D-09）；启用并强制行级安全。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| filename | `varchar(255)` | not null | 上传文件名（脱敏保存） |
+| status | `varchar(32)` | not null default 'pending' | `pending` / `applied` |
+| total_rows | `int` | not null | 主机清单数据行数 |
+| matched_count | `int` | not null default 0 | 已匹配数量 |
+| uncollected_count | `int` | not null default 0 | 清单有未采集数量 |
+| extra_count | `int` | not null default 0 | 已采集清单无数量 |
+| conflict_count | `int` | not null default 0 | 字段冲突数量 |
+| diff_json | `jsonb` | not null | 四类比对明细与桶行（`DiffPayload`） |
+| created_by | `uuid` | not null | 上传人 |
+| created_at | `timestamptz` | not null default now() | — |
+| applied_at | `timestamptz` | — | 确认合并时间 |
+| applied_by | `uuid` | — | 确认合并人 |
+| （索引） | `inventory_import_project_idx` | `(tenant_id, project_id, created_at desc)` | 按项目查询导入批次（V15） |
+
+### inventory_adjustment
+
+资产清单导入字段冲突解决与调整记录（T3-09，D-09），只追加；启用并强制行级安全。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| import_id | `uuid` | not null references inventory_import(id) | 导入批次 |
+| host_id | `uuid` | references host(id) | 冲突主机 |
+| field_name | `varchar(64)` | not null | 冲突字段（`hostname` / `app_name`） |
+| collected_value | `text` | — | 采集值 |
+| import_value | `text` | — | 清单值 |
+| chosen_source | `varchar(16)` | not null | 最终选择：`collected` / `import` |
+| created_by | `uuid` | not null | 操作人 |
+| created_at | `timestamptz` | not null default now() | — |
+| （索引） | `inventory_adjustment_import_idx` | `(tenant_id, project_id, import_id)` | 按导入批次查询调整记录（V15） |
+
 ### metric_1m
 
 1 分钟粒度性能指标，按天分区（P-01）；partition by range (ts)
@@ -318,6 +427,24 @@
 | ts | `timestamptz` | not null | — |
 | avg | `double` | precision not null | — |
 | max | `double` | precision not null | — |
+| （索引） | `ux_metric_1m_tenant_host_metric_ts` | `unique (tenant_id, host_id, metric, ts)` | V16 唯一索引，支持 COPY + 幂等 upsert 与按租户/主机/指标/时间范围查询 |
+
+### metric_gap
+
+性能指标缺失时段（连续无数据 > 1 小时，P-03，V17）；启用并强制行级安全（`FORCE ROW LEVEL SECURITY`），供 T3-16 性能曲线在前端标灰渲染。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | — |
+| host_id | `uuid` | not null references host(id) | — |
+| start_ts | `timestamptz` | not null | 缺口起点（含最后一条连续样本时间） |
+| end_ts | `timestamptz` | not null | 缺口终点 |
+| created_at | `timestamptz` | not null default now() | — |
+| updated_at | `timestamptz` | not null default now() | — |
+| （约束） | `unique (tenant_id, host_id, start_ts)` | — | 幂等 upsert |
+| （索引） | `idx_metric_gap_tenant_host_range` | `(tenant_id, host_id, start_ts, end_ts)` | 按主机时间范围查询缺失时段 |
 
 ### metric_stat
 
@@ -334,6 +461,8 @@
 | peak | `double` | precision | — |
 | （约束） | `primary key (host_id, metric)` | — | — |
 
+统计口径（T3-13）：主键 `(host_id, metric)` 保存每台主机每指标最新一次窗口重算结果（覆盖写入，记录 `window_days` 为 7/14/30，默认 14）；`avg` 为窗口内 `metric_1m.avg` 的均值，`p95` 为 `percentile_cont(0.95) within group (order by metric_1m.avg)`，`peak` 为 `max(metric_1m.max)`；窗口为 `[now - window_days, now]`，空窗口不写入新行且保留历史统计值（`metric_1m` 分区过期删除后统计值长期保留）。
+
 ### connection
 
 去重后的网络连接（A-01）
@@ -347,10 +476,12 @@
 | dst_ip | `inet` | not null | — |
 | dst_port | `int` | not null | — |
 | process | `varchar(128)` | — | — |
+| protocol | `varchar(16)` | not null default `'tcp'` | 连接协议：`tcp` / `udp`（V18，T3-01） |
+| process_args | `jsonb` | not null default `'[]'` | 进程启动参数 JSON 数组（V18，T3-01） |
 | first_seen | `timestamptz` | not null | — |
 | last_seen | `timestamptz` | not null | — |
 | count | `bigint` | not null | — |
-| （约束） | `unique (project_id, src_host, dst_ip, dst_port)` | — | — |
+| （约束） | `unique (project_id, src_host, dst_ip, dst_port, protocol)` | — | V18 唯一索引 `ux_connection_project_src_dst_port_protocol`，区分同端口的 TCP/UDP |
 
 ### assessment_auto
 
@@ -515,7 +646,7 @@
 |---|---|
 | `assessment_version_immutable` 触发器 | 禁止更新与删除定版快照；仅在会话参数 `cma.purge = on` 时允许（项目到期删除流程） |
 | 行级安全策略 `tenant_isolation` | 作用于全部业务表并启用 FORCE；`tenant`、`app_user`、`invitation`、`node_registration_token`、`node_directory`、`metric_1m`、`audit_log` 等原本就不启用 RLS 的表除外 |
-| 分区维护 | `metric_1m` 每天预建未来 3 天分区，采集周期结束 30 天后删除；`audit_log` 由 `AuditPartitionMaintainer` 每日 02:10 预建当月与下月分区，并删除上界早于「今天 − 180 天」的分区（T3-12、T1-06） |
+| 分区维护 | `metric_1m` 由 `MetricPartitionMaintainer` 在启动与每日 02:15 预建今天（UTC）起未来 3 天日分区（`metric_1m_yyyyMMdd`，属主与主表一致为 `cma_app`）；清理口径：当天及未来分区不删，非空分区逐租户建立 `TenantContext` 校验是否存在 `project.end_date + 30 天 >= 今天` 的有效数据，均已过期才删，空分区在上界 `<= 今天 - 30 天` 时删除；`audit_log` 由 `AuditPartitionMaintainer` 每日 02:10 预建当月与下月分区，并删除上界早于「今天 − 180 天」的分区（T3-12、T1-06） |
 
 ### 3.1 多租户隔离的执行方式（T1-02）
 

@@ -500,7 +500,7 @@ func (s *Session) SendControl(body *nodev1.NodeMessage) error {
 	if body.GetHello() != nil || body.GetHeartbeat() != nil || body.GetCertRenewRequest() != nil {
 		return errors.New("hello, heartbeat and certificate renewal are managed by session")
 	}
-	if body.GetCredentialResponse() == nil {
+	if body.GetCredentialResponse() == nil && body.GetAgentEnrollRequest() == nil {
 		return errors.New("unsupported control message")
 	}
 	return s.send(&nodev1.NodeMessage{Body: body.GetBody()})

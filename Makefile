@@ -72,6 +72,8 @@ node-dist: proto
 	@mkdir -p server/node-dist
 	cd node && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../server/node-dist/cma-node-linux-amd64 ./cmd/cma-node
 	cd node && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../server/node-dist/cma-node-linux-arm64 ./cmd/cma-node
+	cd node && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../server/node-dist/cma-agent-linux-amd64 ./cmd/cma-agent
+	cd node && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../server/node-dist/cma-agent-linux-arm64 ./cmd/cma-agent
 
 db-sync:
 	cd db-sync && mvn -B package

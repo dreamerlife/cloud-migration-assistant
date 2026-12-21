@@ -1,5 +1,6 @@
 package com.cma.config;
 
+import com.cma.discovery.app.AgentInstallService;
 import com.cma.discovery.app.CollectTaskReportService;
 import com.cma.discovery.domain.CollectTaskFailure;
 import com.cma.nodegateway.domain.NodeRecord;
@@ -14,7 +15,8 @@ import java.util.List;
 public class NodeTaskReportSinkConfig {
 
     @Bean
-    public NodeTaskReportSink nodeTaskReportSink(CollectTaskReportService reports) {
+    public NodeTaskReportSink nodeTaskReportSink(CollectTaskReportService reports,
+                                                 AgentInstallService agentInstallService) {
         return new NodeTaskReportSink() {
             @Override
             public void taskEvent(NodeRecord node, TaskEventReport event) {
@@ -39,9 +41,20 @@ public class NodeTaskReportSinkConfig {
             public void connectionBatch(NodeRecord node, List<ConnectionReport> connections) {
                 List<com.cma.discovery.domain.ConnectionReport> items = connections.stream()
                         .map(item -> new com.cma.discovery.domain.ConnectionReport(item.srcIp(), item.dstIp(),
-                                item.dstPort(), item.process(), item.firstSeen(), item.lastSeen(), item.count()))
+                                item.dstPort(), item.process(), item.firstSeen(), item.lastSeen(), item.count(),
+                                item.protocol(), item.processArgs()))
                         .toList();
                 reports.applyConnectionBatch(node.tenantId(), node.projectId(), node.id(), items);
+            }
+
+            @Override
+            public void agentInstallBatch(NodeRecord node, List<AgentInstallReport> reports) {
+                List<AgentInstallService.InstallReport> items = reports.stream()
+                        .map(item -> new AgentInstallService.InstallReport(item.taskId(), item.target(),
+                                item.action(), item.reason(), item.osName(), item.osVersion(), item.arch(),
+                                item.mode(), item.fallback(), item.fallbackReason(), item.agentVersion()))
+                        .toList();
+                agentInstallService.applyInstallReports(node.tenantId(), node.projectId(), node.id(), items);
             }
         };
     }

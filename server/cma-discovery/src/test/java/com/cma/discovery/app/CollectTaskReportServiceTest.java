@@ -179,15 +179,17 @@ class CollectTaskReportServiceTest {
     void connectionBatchSavesValidConnectionsAndSkipsInvalidIps() {
         Instant first = NOW.minusSeconds(60);
         service.applyConnectionBatch(TENANT, PROJECT, NODE, List.of(
-                new ConnectionReport("10.0.0.5", "10.0.0.9", 3306, "java", first, NOW, 3),
+                new ConnectionReport("10.0.0.5", "10.0.0.9", 3306, "java", first, NOW, 3,
+                        "udp", List.of("java", "-jar", "app.jar")),
                 new ConnectionReport("not-ip", "10.0.0.9", 3306, "java", first, NOW, 3),
                 new ConnectionReport("10.0.0.5", "not-ip", 3306, "java", first, NOW, 3)));
 
-        verify(hosts).saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 3306, "java", first, NOW, 3);
+        verify(hosts).saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 3306, "java", first, NOW, 3,
+                "udp", List.of("java", "-jar", "app.jar"));
         verify(hosts, never()).saveConnection(eq(TENANT), eq(PROJECT), eq("not-ip"), any(), anyInt(), any(), any(),
-                any(), anyLong());
+                any(), anyLong(), any(), any());
         verify(hosts, never()).saveConnection(eq(TENANT), eq(PROJECT), eq("10.0.0.5"), eq("not-ip"), anyInt(), any(),
-                any(), any(), anyLong());
+                any(), any(), anyLong(), any(), any());
     }
 
     @Test
@@ -206,7 +208,8 @@ class CollectTaskReportServiceTest {
                 .errorCode());
         verify(tasks, never()).updateRuntime(any());
         verify(hosts, never()).saveHost(any(), any(), any(), any(), any(), any(), any());
-        verify(hosts, never()).saveConnection(any(), any(), any(), any(), anyInt(), any(), any(), any(), anyLong());
+        verify(hosts, never()).saveConnection(any(), any(), any(), any(), anyInt(), any(), any(), any(), anyLong(),
+                any(), any());
         verify(detection, never()).recompute(any(), any(), any());
     }
 }

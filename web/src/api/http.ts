@@ -241,6 +241,41 @@ function isAuthUrl(url?: string): boolean {
   return (url ?? '').startsWith('/auth/')
 }
 
+async function readBlobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') return blob.text()
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsText(blob)
+  })
+}
+
+/** 文本/Blob 请求失败时，后端仍返回 JSON 统一错误信封；尝试解析以免丢失业务错误码（如 40302/40303） */
+async function normalizeErrorResponse(error: unknown): Promise<void> {
+  if (!axios.isAxiosError(error) || !error.response) return
+  const responseType = error.config?.responseType
+  if (responseType !== 'text' && responseType !== 'blob') return
+  const body: unknown = error.response.data
+  let text: string | null = null
+  if (typeof body === 'string') {
+    text = body
+  } else if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    try {
+      text = await readBlobText(body)
+    } catch {
+      return
+    }
+  }
+  if (!text) return
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (isEnvelope(parsed)) error.response.data = parsed
+  } catch {
+    // 非 JSON 错误体保持原样，由 toApiError 按 HTTP 状态提示
+  }
+}
+
 function onResponse(response: AxiosResponse): unknown {
   const config = response.config
   release(config)
@@ -264,6 +299,7 @@ service.interceptors.response.use(
   async (error: unknown) => {
     const config = axios.isAxiosError(error) ? error.config : undefined
     release(config)
+    await normalizeErrorResponse(error)
     const apiError = toApiError(error)
     const canRetry =
       apiError.code === ErrorCodes.UNAUTHORIZED &&

@@ -21,8 +21,8 @@ public final class CredentialDtos {
             @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._-]*", message = "格式不正确") String alias,
             @NotNull(message = "不能为空") UUID nodeId,
             @NotBlank(message = "不能为空")
-            @Pattern(regexp = "ssh_password|ssh_key|winrm_password",
-                    message = "取值为 ssh_password、ssh_key 或 winrm_password") String type,
+            @Pattern(regexp = "ssh_password|ssh_key|winrm_password|cloud_ak_sk",
+                    message = "取值为 ssh_password、ssh_key、winrm_password 或 cloud_ak_sk") String type,
             @NotBlank(message = "不能为空") @Size(max = 128, message = "最大为 128") String username,
             @NotBlank(message = "不能为空") @Size(max = 16384, message = "最大为 16384") String secret,
             @Size(max = 256, message = "最大为 256") String passphrase,

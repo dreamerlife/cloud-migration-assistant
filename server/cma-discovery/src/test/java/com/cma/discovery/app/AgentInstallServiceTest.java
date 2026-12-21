@@ -1,0 +1,253 @@
+package com.cma.discovery.app;
+
+import com.cma.common.BizException;
+import com.cma.common.CollectTaskStatus;
+import com.cma.common.ErrorCode;
+import com.cma.common.TokenDigests;
+import com.cma.discovery.domain.AgentDeployResult;
+import com.cma.discovery.domain.AgentHostSupportRepository;
+import com.cma.discovery.domain.AgentHostSupportRepository.KnownHost;
+import com.cma.discovery.domain.AgentInstallToken;
+import com.cma.discovery.domain.AgentInstallTokenRepository;
+import com.cma.discovery.domain.CollectTask;
+import com.cma.discovery.domain.CollectTaskDispatch;
+import com.cma.discovery.domain.CollectTaskJumpHost;
+import com.cma.discovery.domain.CollectTaskOptions;
+import com.cma.discovery.domain.CollectTaskRepository;
+import com.cma.discovery.domain.CredentialMetadata;
+import com.cma.discovery.domain.CredentialRepository;
+import com.cma.discovery.domain.CredentialType;
+import com.cma.discovery.domain.NodeTaskChannel;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class AgentInstallServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-20T02:00:00Z");
+    private final UUID tenantId = UUID.randomUUID();
+    private final UUID projectId = UUID.randomUUID();
+    private final UUID nodeId = UUID.randomUUID();
+    private final UUID actor = UUID.randomUUID();
+
+    private AgentInstallTokenRepository tokenRepo;
+    private AgentHostSupportRepository hostRepo;
+    private CollectTaskRepository taskRepo;
+    private CredentialRepository credRepo;
+    private NodeTaskChannel channel;
+    private ActiveProjectGuard guard;
+    private AuditService audit;
+    private AgentInstallService service;
+
+    @BeforeEach
+    void setUp() {
+        tokenRepo = mock(AgentInstallTokenRepository.class);
+        hostRepo = mock(AgentHostSupportRepository.class);
+        taskRepo = mock(CollectTaskRepository.class);
+        credRepo = mock(CredentialRepository.class);
+        channel = mock(NodeTaskChannel.class);
+        guard = mock(ActiveProjectGuard.class);
+        audit = mock(AuditService.class);
+        service = new AgentInstallService(tokenRepo, hostRepo, taskRepo, credRepo, channel, guard, audit,
+                Clock.fixed(NOW, ZoneOffset.UTC), "10.0.0.10:8443", "https://cma.example.com");
+    }
+
+    @Test
+    void createInstallTokenStoresOnlyDigestAndValidFor7Days() {
+        var created = service.createInstallToken(tenantId, projectId, actor,
+                new AgentInstallService.CreateTokenCommand(nodeId, 50, null, null));
+
+        ArgumentCaptor<AgentInstallToken> tokenCap = ArgumentCaptor.forClass(AgentInstallToken.class);
+        ArgumentCaptor<String> hashCap = ArgumentCaptor.forClass(String.class);
+        verify(tokenRepo).insert(tokenCap.capture(), hashCap.capture());
+        verify(guard).requireWritable(projectId);
+        verify(audit).record(eq(tenantId), eq(actor), eq(projectId),
+                eq(AuditActions.AGENT_INSTALL_TOKEN), eq(created.id().toString()), any());
+
+        assertEquals(NOW.plus(Duration.ofDays(7)), created.expiresAt());
+        assertEquals(50, created.maxUses());
+        assertNotEquals(created.token(), hashCap.getValue());
+        assertEquals(TokenDigests.sha256Hex(created.token()), hashCap.getValue());
+        assertTrue(created.installCommand().contains("--token " + created.token()));
+        assertTrue(created.installCommand().contains("--server 10.0.0.10:8443"));
+        assertTrue(created.installCommand().contains(
+                "https://cma.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
+        assertTrue(created.installCommand().contains("--console https://cma.example.com"));
+    }
+
+    @Test
+    void deploySkipsUnsupportedSystemsAndCountsFallbackHosts() {
+        when(credRepo.find(tenantId, projectId, "ssh-main")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "ssh-main", CredentialType.SSH_PASSWORD,
+                        nodeId, false, NOW, NOW)));
+        when(hostRepo.findByProject(tenantId, projectId)).thenReturn(List.of(
+                new KnownHost(UUID.randomUUID(), "10.0.1.1", "centos6", "CentOS", "6.10", false),
+                new KnownHost(UUID.randomUUID(), "10.0.1.2", "win2008", "Windows Server 2008 R2", "6.1", false),
+                new KnownHost(UUID.randomUUID(), "10.0.1.3", "centos7", "CentOS", "7.9", true),
+                new KnownHost(UUID.randomUUID(), "10.0.1.4", "ubuntu22", "Ubuntu", "22.04", false)));
+        when(hostRepo.countFallbackHosts(eq(tenantId), eq(projectId), any())).thenReturn(1);
+
+        AgentDeployResult result = service.deploy(tenantId, projectId, actor,
+                new AgentInstallService.DeployCommand(
+                        nodeId, "ssh", List.of("10.0.1.1", "10.0.1.2", "10.0.1.3", "10.0.1.4"),
+                        "ssh-main", List.of(), 20, true));
+
+        assertNotNull(result.deployTaskId());
+        assertNotNull(result.agentlessTaskId());
+        assertNotNull(result.tokenId());
+        assertEquals(NOW.plus(Duration.ofDays(7)), result.tokenExpiresAt());
+        assertEquals(List.of("10.0.1.3", "10.0.1.4"), result.supportedTargets());
+        assertEquals(2, result.unsupportedSkippedCount());
+        assertEquals(2, result.agentlessFallbackCount());
+        assertEquals(1, result.ebpfFallbackCount());
+
+        verify(taskRepo, times(2)).insert(any(CollectTask.class));
+        ArgumentCaptor<CollectTaskDispatch> dispatchCap = ArgumentCaptor.forClass(CollectTaskDispatch.class);
+        verify(channel, times(2)).dispatch(eq(tenantId), eq(projectId), eq(nodeId), dispatchCap.capture());
+        CollectTaskDispatch agentDispatch = dispatchCap.getAllValues().get(0);
+        assertEquals("agent", agentDispatch.method());
+        assertNotNull(agentDispatch.installToken());
+        assertEquals(43, agentDispatch.installToken().length());
+        assertNull(dispatchCap.getAllValues().get(1).installToken());
+        assertEquals("ssh", dispatchCap.getAllValues().get(1).method());
+        verify(audit).record(eq(tenantId), eq(actor), eq(projectId),
+                eq(AuditActions.AGENT_DEPLOY), eq(result.deployTaskId().toString()), any());
+    }
+
+    @Test
+    void deployRollsBackTokenAndTaskWhenNodeOffline() {
+        when(credRepo.find(tenantId, projectId, "ssh-main")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "ssh-main", CredentialType.SSH_PASSWORD,
+                        nodeId, false, NOW, NOW)));
+        when(hostRepo.findByProject(tenantId, projectId)).thenReturn(List.of());
+        doThrow(new BizException(ErrorCode.NODE_OFFLINE)).when(channel)
+                .dispatch(eq(tenantId), eq(projectId), eq(nodeId), any());
+
+        BizException ex = org.junit.jupiter.api.Assertions.assertThrows(BizException.class, () ->
+                service.deploy(tenantId, projectId, actor,
+                        new AgentInstallService.DeployCommand(
+                                nodeId, "ssh", List.of("10.0.1.4"), "ssh-main", List.of(), 20, true)));
+        assertEquals(ErrorCode.NODE_OFFLINE, ex.errorCode());
+        verify(tokenRepo).delete(eq(tenantId), eq(projectId), any());
+        verify(taskRepo).delete(eq(tenantId), eq(projectId), any());
+    }
+
+    @Test
+    void applyInstallReportsMarksFallbackHostAndCreatesAgentlessFallbackTask() {
+        UUID hostId = UUID.randomUUID();
+        UUID sourceTaskId = UUID.randomUUID();
+        when(hostRepo.findHostIdByTarget(tenantId, projectId, "10.0.1.4")).thenReturn(Optional.of(hostId));
+        CollectTaskOptions options = new CollectTaskOptions("ssh-main",
+                List.of(new CollectTaskJumpHost("jump.example.com:22", "jump-key")), List.of(), 14, 20);
+        CollectTask sourceTask = new CollectTask(sourceTaskId, tenantId, projectId, nodeId,
+                "Agent 批量下发", "agent", List.of("10.0.1.4", "10.0.1.5"), options,
+                CollectTaskStatus.RUNNING, 50, List.of(), actor, null, NOW, NOW, NOW, null);
+        when(taskRepo.find(tenantId, projectId, sourceTaskId)).thenReturn(Optional.of(sourceTask));
+        when(credRepo.find(tenantId, projectId, "ssh-main")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "ssh-main", CredentialType.SSH_PASSWORD,
+                        nodeId, false, NOW, NOW)));
+
+        service.applyInstallReports(tenantId, projectId, nodeId, List.of(
+                new AgentInstallService.InstallReport(sourceTaskId.toString(), "10.0.1.4", "installed", null,
+                        "Ubuntu", "22.04", "x86_64", "poll", true, "kernel < 4.18", ""),
+                new AgentInstallService.InstallReport(sourceTaskId.toString(), "10.0.1.5", "skipped_agentless",
+                        "PRD 3.2.2 不支持 CentOS 6.10", "CentOS", "6.10", "x86_64", "", false, null, "")));
+        verify(guard).requireWritable(projectId);
+
+        verify(hostRepo).recordCapabilities(tenantId, projectId, hostId, "poll", true, "kernel < 4.18");
+
+        ArgumentCaptor<CollectTask> taskCap = ArgumentCaptor.forClass(CollectTask.class);
+        verify(taskRepo).insert(taskCap.capture());
+        CollectTask fallback = taskCap.getValue();
+        assertEquals("ssh", fallback.method());
+        assertEquals(List.of("10.0.1.5"), fallback.targets());
+        assertEquals("ssh-main", fallback.options().credentialAlias());
+        assertEquals(1, fallback.options().jumpHosts().size());
+        ArgumentCaptor<CollectTaskDispatch> dispatchCap = ArgumentCaptor.forClass(CollectTaskDispatch.class);
+        verify(channel).dispatch(eq(tenantId), eq(projectId), eq(nodeId), dispatchCap.capture());
+        assertEquals("ssh", dispatchCap.getValue().method());
+        assertEquals(List.of("10.0.1.5"), dispatchCap.getValue().targets());
+        verify(audit).record(eq(tenantId), eq(actor), eq(projectId), eq(AuditActions.AGENT_DEPLOY),
+                eq(fallback.id().toString()), any());
+    }
+
+    @Test
+    void applyInstallReportsSkipsFallbackWhenSourceTaskMissing() {
+        when(hostRepo.findHostIdByTarget(eq(tenantId), eq(projectId), any())).thenReturn(Optional.empty());
+        service.applyInstallReports(tenantId, projectId, nodeId, List.of(
+                new AgentInstallService.InstallReport(UUID.randomUUID().toString(), "10.0.1.9",
+                        "skipped_agentless", "不支持", "CentOS", "6.10", "x86_64", "", false, null, "")));
+        verify(taskRepo, times(0)).insert(any(CollectTask.class));
+        verify(channel, times(0)).dispatch(any(), any(), any(), any());
+    }
+
+    @Test
+    void createInstallTokenRejectsUnsafeServerOrConsoleUrl() {
+        BizException badServer = assertThrows(BizException.class, () ->
+                service.createInstallToken(tenantId, projectId, actor,
+                        new AgentInstallService.CreateTokenCommand(nodeId, 1, "10.0.0.1; rm -rf /", null)));
+        assertEquals(ErrorCode.BAD_REQUEST, badServer.errorCode());
+        BizException badConsole = assertThrows(BizException.class, () ->
+                service.createInstallToken(tenantId, projectId, actor,
+                        new AgentInstallService.CreateTokenCommand(nodeId, 1, null, "ftp://cma.example.com")));
+        assertEquals(ErrorCode.BAD_REQUEST, badConsole.errorCode());
+        verify(tokenRepo, times(0)).insert(any(), any());
+    }
+
+    @Test
+    void deployRejectsNonSshCredentialForSshChannel() {
+        when(credRepo.find(tenantId, projectId, "cloud-ro")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "cloud-ro", CredentialType.CLOUD_AK_SK,
+                        nodeId, false, NOW, NOW)));
+        BizException ex = assertThrows(BizException.class, () ->
+                service.deploy(tenantId, projectId, actor,
+                        new AgentInstallService.DeployCommand(
+                                nodeId, "ssh", List.of("10.0.1.4"), "cloud-ro", List.of(), 20, true)));
+        assertEquals(ErrorCode.BAD_REQUEST, ex.errorCode());
+    }
+
+    @Test
+    void controlAgentBroadcastsToProjectAndAudits() {
+        UUID hostId = UUID.randomUUID();
+        when(hostRepo.findHostIp(tenantId, projectId, hostId)).thenReturn(Optional.of("10.0.1.4"));
+        AgentInstallService.AgentControlResult result = service.controlAgent(
+                tenantId, projectId, actor, hostId, "uninstall");
+        assertEquals(new AgentInstallService.AgentControlResult(hostId, "10.0.1.4", "uninstall"), result);
+        verify(guard).requireWritable(projectId);
+        verify(channel).broadcastAgentControl(tenantId, projectId, "10.0.1.4", "uninstall");
+        verify(audit).record(eq(tenantId), eq(actor), eq(projectId), eq(AuditActions.AGENT_CONTROL),
+                eq(hostId.toString()), any());
+
+        BizException badAction = assertThrows(BizException.class, () ->
+                service.controlAgent(tenantId, projectId, actor, hostId, "reboot"));
+        assertEquals(ErrorCode.BAD_REQUEST, badAction.errorCode());
+        when(hostRepo.findHostIp(tenantId, projectId, hostId)).thenReturn(Optional.empty());
+        BizException missing = assertThrows(BizException.class, () ->
+                service.controlAgent(tenantId, projectId, actor, hostId, "stop"));
+        assertEquals(ErrorCode.NOT_FOUND, missing.errorCode());
+    }
+}

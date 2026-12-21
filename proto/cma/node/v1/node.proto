@@ -13,6 +13,8 @@ service NodeService {
 
 // Agent 向采集节点上报（mTLS，TCP 8443）
 service AgentService {
+  // 安装令牌换取 Agent 客户端证书（T3-03）：TLS 服务端认证 + 令牌鉴权，私钥不离开 Agent
+  rpc Enroll(AgentEnrollRequest) returns (AgentEnrollResponse);
   rpc Report(stream AgentReport) returns (AgentAck);
 }
 
@@ -34,6 +36,8 @@ message NodeMessage {
     MigrationProgress migration_progress = 8;
     CertRenewRequest cert_renew_request = 9;
     CredentialResponse credential_response = 10;
+    AgentInstallBatch agent_install_batch = 11;
+    AgentEnrollRequest agent_enroll_request = 12;
   }
   uint64 seq = 15;            // 断连续传序号，控制台按序号幂等写入
 }
@@ -48,6 +52,8 @@ message ConsoleMessage {
     CertRenewResponse cert_renew_response = 6;
     CredentialStoreRequest credential_store_request = 7;
     CredentialDeleteRequest credential_delete_request = 8;
+    AgentEnrollResponse agent_enroll_response = 9;
+    AgentControlRequest agent_control_request = 10;
   }
 }
 
@@ -98,6 +104,7 @@ message CollectTask {
   int32 perf_days = 8;               // 7 | 14 | 30
   int32 concurrency = 9;             // 默认 50，节点上限 200
   string operator = 10;              // 任务发起人（用户标识），写入命令审计
+  string install_token = 11;         // Agent 安装令牌（T3-02，仅内存与 mTLS 流，不落节点磁盘/日志）
 }
 message JumpHost { string address = 1; string credential_alias = 2; }
 
@@ -111,7 +118,7 @@ message MetricBatch { repeated MetricPoint points = 1; }
 message MetricPoint { string host_ip = 1; string metric = 2; int64 ts = 3; double avg = 4; double max = 5; }
 
 message ConnectionBatch { repeated Connection items = 1; }
-message Connection { string src_ip = 1; string dst_ip = 2; int32 dst_port = 3; string process = 4; int64 first_seen = 5; int64 last_seen = 6; int64 count = 7; }
+message Connection { string src_ip = 1; string dst_ip = 2; int32 dst_port = 3; string process = 4; int64 first_seen = 5; int64 last_seen = 6; int64 count = 7; repeated string process_args = 8; string protocol = 9; }
 
 message AuditBatch { repeated AuditEntry items = 1; }
 message AuditEntry { string host = 1; string command = 2; string operator = 3; int64 ts = 4; string result = 5; }
@@ -120,5 +127,71 @@ message MigrationTask { string task_id = 1; string type = 2; bytes spec_json = 3
 message MigrationProgress { string task_id = 1; string stage = 2; int64 done_bytes = 3; int64 total_bytes = 4; double rate_bps = 5; int64 failures = 6; int32 lag_seconds = 7; }
 message TaskControl { string task_id = 1; string action = 2; } // pause | resume | cancel | sync | verify
 
-message AgentReport { string host_ip = 1; repeated MetricPoint metrics = 2; repeated Connection connections = 3; }
-message AgentAck { bool ok = 1; }
+message AgentCapabilities {
+  string os = 1;
+  string arch = 2;
+  string kernel_release = 3;
+  string kernel_version = 4;
+  string mode = 5;
+  bool fallback = 6;
+  string fallback_reason = 7;
+  bool ebpf_active = 8;
+  bool sock_diag_available = 9;
+  bool proc_net_available = 10;
+  double cpu_limit_percent = 11;
+  int32 memory_limit_mb = 12;
+}
+
+message AgentReport {
+  string host_ip = 1;
+  repeated MetricPoint metrics = 2;
+  repeated Connection connections = 3;
+  AgentCapabilities capabilities = 4;
+  bytes host_payload_json = 5;
+  int64 collected_at = 6;
+}
+
+message AgentAck {
+  bool ok = 1;
+  string control_action = 2; // stop | uninstall
+  string message = 3;
+}
+
+// Agent 安装结果上报（T3-02）：节点经 SSH/WinRM 探测目标系统后安装并执行 --capabilities 探测。
+message AgentInstallReport {
+  string task_id = 1;
+  string target = 2;
+  string action = 3;          // installed | skipped_agentless | failed
+  string reason = 4;
+  string os_name = 5;
+  string os_version = 6;
+  string arch = 7;
+  string mode = 8;            // ebpf+poll | poll
+  bool fallback = 9;
+  string fallback_reason = 10;
+  string agent_version = 11;
+}
+message AgentInstallBatch { repeated AgentInstallReport items = 1; }
+
+// Agent 安装令牌换证（T3-03）：Agent 本地生成密钥与 CSR，经采集节点转发控制台校验令牌并签发证书。
+message AgentEnrollRequest {
+  string request_id = 1;
+  string token = 2;           // 安装令牌（仅内存与 mTLS 流，不落日志）
+  string csr_pem = 3;
+  string host_ip = 4;
+  string hostname = 5;
+}
+message AgentEnrollResponse {
+  string request_id = 1;
+  bool ok = 2;
+  string error = 3;           // 失败原因（不含敏感值）
+  string certificate_pem = 4;
+  string ca_certificate_pem = 5;
+  int64 expires_at = 6;
+}
+
+// Agent 远程控制（T3-01/T3-03）：控制台经采集节点 mTLS 长连接下发，节点在 Agent 下次上报 Ack 时返回。
+message AgentControlRequest {
+  string host_ip = 1;         // 目标 Agent 主机的上报 IP（证书 CN agent:<host_ip>）
+  string action = 2;          // stop | uninstall
+}

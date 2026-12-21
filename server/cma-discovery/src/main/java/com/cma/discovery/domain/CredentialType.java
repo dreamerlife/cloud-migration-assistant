@@ -7,7 +7,8 @@ import com.cma.common.ErrorCode;
 public enum CredentialType {
     SSH_PASSWORD("ssh_password"),
     SSH_KEY("ssh_key"),
-    WINRM_PASSWORD("winrm_password");
+    WINRM_PASSWORD("winrm_password"),
+    CLOUD_AK_SK("cloud_ak_sk");
 
     private final String value;
 

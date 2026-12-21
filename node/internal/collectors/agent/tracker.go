@@ -95,7 +95,16 @@ func newRecordFromConn(conn Conn, src string, now time.Time) *Record {
 }
 
 func newRecordFromEBPF(ev EBPFConn, now time.Time) *Record {
-	rec := newRecordFromConn(ev.Conn, SourceEBPF, now)
+	conn := ev.Conn
+	if conn.PID == 0 {
+		// eBPF 的 pid 为线程 ID，进程名/启动参数需按进程 ID（tgid）读取 /proc/<pid>。
+		if ev.TGID != 0 {
+			conn.PID = ev.TGID
+		} else {
+			conn.PID = ev.PID
+		}
+	}
+	rec := newRecordFromConn(conn, SourceEBPF, now)
 	rec.Direction = ev.Direction
 	return rec
 }

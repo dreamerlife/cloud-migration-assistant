@@ -112,10 +112,14 @@ class HostQueryServiceTest {
         HostDetail.MiddlewareEntry mysql = new HostDetail.MiddlewareEntry("mysql", "8.0.36", "pid:300",
                 Map.of("processName", "mysqld", "ports", List.of(3306)));
         when(repository.findDetail(TENANT, PROJECT, HOST))
-                .thenReturn(Optional.of(new HostDetail(summary(), List.of(mysql), List.of(), List.of())));
+                .thenReturn(Optional.of(new HostDetail(summary(), List.of(mysql), List.of(), List.of(), List.of(), List.of())));
         String payload = "{\"software\":{\"processes\":[{\"pid\":300,\"user\":\"mysql\",\"comm\":\"mysqld\","
                 + "\"args\":\"/usr/sbin/mysqld\"}]},\"network\":{\"listening_ports\":[{\"protocol\":\"tcp\","
-                + "\"address\":\"0.0.0.0\",\"port\":3306,\"process\":\"mysqld\",\"pid\":300}]}}";
+                + "\"address\":\"0.0.0.0\",\"port\":3306,\"process\":\"mysqld\",\"pid\":300}]},"
+                + "\"resources\":{\"disks\":[{\"name\":\"sda\",\"type\":\"disk\",\"model\":\"Virtual Disk\","
+                + "\"size_bytes\":42949672960,\"rotational\":true,\"mountpoint\":null}],"
+                + "\"partitions\":[{\"device\":\"/dev/sda2\",\"mountpoint\":\"/\",\"fstype\":\"xfs\","
+                + "\"size_bytes\":41875931136,\"used_bytes\":10485760000,\"available_bytes\":31390171136}]}}";
         when(detections.findPayloadsByPriority(TENANT, PROJECT, HOST))
                 .thenReturn(List.of("{\"system\":{\"hostname\":\"db-01\"}}", payload));
 
@@ -131,17 +135,30 @@ class HostQueryServiceTest {
         assertEquals(1, detail.ports().size());
         assertEquals(3306, detail.ports().get(0).port());
         assertEquals("tcp", detail.ports().get(0).protocol());
+        assertEquals(1, detail.disks().size());
+        assertEquals("sda", detail.disks().get(0).name());
+        assertEquals(42949672960L, detail.disks().get(0).sizeBytes());
+        assertEquals(Boolean.TRUE, detail.disks().get(0).rotational());
+        assertEquals(1, detail.partitions().size());
+        assertEquals("/dev/sda2", detail.partitions().get(0).device());
+        assertEquals("/", detail.partitions().get(0).mountpoint());
+        assertEquals("xfs", detail.partitions().get(0).fstype());
+        assertEquals(41875931136L, detail.partitions().get(0).sizeBytes());
+        assertEquals(10485760000L, detail.partitions().get(0).usedBytes());
+        assertEquals(31390171136L, detail.partitions().get(0).availableBytes());
     }
 
     @Test
     void detailReturnsEmptyInventoryWhenNoSnapshotDataAndNotFoundForUnknownHost() {
         when(repository.findDetail(TENANT, PROJECT, HOST))
-                .thenReturn(Optional.of(new HostDetail(summary(), List.of(), List.of(), List.of())));
+                .thenReturn(Optional.of(new HostDetail(summary(), List.of(), List.of(), List.of(), List.of(), List.of())));
         when(detections.findPayloadsByPriority(TENANT, PROJECT, HOST)).thenReturn(List.of("{}"));
 
         HostDetail detail = service.detail(TENANT, PROJECT, HOST);
         assertTrue(detail.processes().isEmpty());
         assertTrue(detail.ports().isEmpty());
+        assertTrue(detail.disks().isEmpty());
+        assertTrue(detail.partitions().isEmpty());
 
         UUID missing = UUID.randomUUID();
         when(repository.findDetail(TENANT, PROJECT, missing)).thenReturn(Optional.empty());

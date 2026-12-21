@@ -157,6 +157,8 @@ jobs:
           path: |
             server/node-dist/cma-node-linux-amd64
             server/node-dist/cma-node-linux-arm64
+            server/node-dist/cma-agent-linux-amd64
+            server/node-dist/cma-agent-linux-arm64
           if-no-files-found: error
 
   # ---------- scan ----------

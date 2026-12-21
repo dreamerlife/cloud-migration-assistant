@@ -29,4 +29,11 @@ public class ActiveProjectGuard {
             throw new BizException(ErrorCode.PROJECT_ARCHIVED);
         }
     }
+
+    /** 项目存在且未归档时返回 true（用于无异常契约的端口，如 Agent 换证令牌校验） */
+    public boolean isWritable(UUID projectId) {
+        return statusResolver.resolve(projectId)
+                .map(status -> status != ProjectStatus.ARCHIVED)
+                .orElse(false);
+    }
 }

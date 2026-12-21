@@ -20,7 +20,7 @@ const (
 
 var linuxCommands = []string{
 	"cat /proc/meminfo", "cat /proc/stat", "cat /proc/cpuinfo", "cat /proc/diskstats", "cat /proc/net/dev",
-	"cat /etc/os-release", "uname -a", "hostname", "whoami", "df -PT", "lsblk -J -b",
+	"cat /etc/os-release", "cat /etc/redhat-release", "uname -a", "hostname", "whoami", "df -PT", "lsblk -J -b",
 	"lsblk -b -o NAME,TYPE,SIZE,MODEL,ROTA,MOUNTPOINT", "ip -j addr", "ip -j route", "ip addr", "ip route",
 	"cat /etc/resolv.conf", "ss -tunap", "ss -tuln", "ps -eo pid,user,comm,args",
 	"systemctl list-units --type=service --no-pager", "systemctl list-unit-files --type=service --no-pager",

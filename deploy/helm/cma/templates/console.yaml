@@ -45,6 +45,8 @@ spec:
             # 采集任务进度 SSE 推送（T2-07）
             - { name: CMA_COLLECT_TASK_STREAM_INTERVAL_MS, value: "{{ .Values.discovery.collectTaskStreamIntervalMs }}" }
             - { name: CMA_COLLECT_TASK_STREAM_MAX_SUBSCRIBERS, value: "{{ .Values.discovery.collectTaskStreamMaxSubscribers }}" }
+            - { name: CMA_AGENT_DEFAULT_SERVER_ADDR, value: "{{ .Values.agent.defaultServerAddr }}" }
+            - { name: CMA_AGENT_DEFAULT_CONSOLE_URL, value: "{{ .Values.agent.defaultConsoleUrl }}" }
             {{- if .Values.nodeGateway.ca.existingSecret }}
             - { name: CMA_NODE_CA_CERT, value: "/etc/cma/node-ca/ca.crt" }
             - { name: CMA_NODE_CA_KEY, value: "/etc/cma/node-ca/ca.key" }
