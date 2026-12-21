@@ -84,7 +84,7 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 
 - **有界缓冲**：Agent 侧内存队列默认 512 批（`--max-queue`），满时丢弃最旧批次并计数，保证内存 ≤ 100 MB；发送失败时未确认批次放回队列，能力标记保持未发送状态等待重试。
 - **能力字段**：`AgentCapabilities` 随首次成功上报发送，包含系统/架构/内核、`mode`（`ebpf+poll` 或 `poll`）、`fallback` 与 `fallback_reason`、eBPF/sock_diag/proc_net 可用性及资源上限；控制台按 `fallback=true` 在主机标记「依赖不完整」（T3-03 落库）。
-- **指标**：`MetricPoint` 的 `metric` 取 `cpu` / `mem` / `disk_iops_r` / `disk_iops_w` / `disk_bps_r` / `disk_bps_w` / `disk_used` / `net_rx` / `net_tx`，10 秒采样一次；T3-01 阶段 `avg = max = 瞬时值`，由 T3-11 在节点侧按分钟聚合。
+- **指标**：`MetricPoint` 的 `metric` 取 `cpu` / `mem` / `disk_iops_r` / `disk_iops_w` / `disk_bps_r` / `disk_bps_w` / `disk_used` / `net_rx` / `net_tx`，Agent 10 秒采样一次、无代理 60 秒采样一次；原始样本上报时 `avg = max = 瞬时值`，由节点侧聚合器（T3-11，`node/internal/aggregator`）按主机与 UTC 分钟桶对齐计算 `avg` / `max` 后，经 `MetricBatch`（每批 ≤ 5000 点）通过本地队列以 `seq > 0` 上报。聚合器对乱序/迟到样本设置 30 秒宽限期、10 分钟最老回溯丢弃、活跃桶上限（默认 20000）淘汰与入队失败重试上限（默认 50000 点）；节点关闭时优雅刷新当前所有分钟桶。
 - **连接**：TCP（`/proc/net/tcp{,6}` + `sock_diag` + eBPF 短连接）与已连接状态的 UDP（`/proc/net/udp{,6}`）；`process` 为进程名、`process_args` 为 `/proc/<pid>/cmdline` 启动参数，`protocol` 为 `tcp` / `tcp6` / `udp` / `udp6`；进程信息由 eBPF 事件的进程 ID（tgid）或 socket inode 反查 `/proc/<pid>/fd` 得到。
 - **配置项**：`host_payload_json` 与 T2-03 Linux 采集 payload 同合同（PRD 3.2.1 六类配置项），`source = agent`；由 Agent 本机经同一只读白名单执行并解析，缺失命令记入 `gaps`。
 - **远程控制**：`AgentAck.control_action` 取 `stop`（停止采集并退出）或 `uninstall`（停止并清理工作目录/证书与配置的 systemd 服务单元）；`message` 为可读说明。
@@ -315,17 +315,17 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 
 | 字段 | 类型 | 编号 | 说明 |
 |---|---|---|---|
-| points | `repeated MetricPoint` | 1 | — |
+| points | `repeated MetricPoint` | 1 | 指标点；节点预聚合的 1 分钟指标每批 ≤ 5000 点，经本地队列 `seq > 0` 上报 |
 
 ### MetricPoint
 
 | 字段 | 类型 | 编号 | 说明 |
 |---|---|---|---|
-| host_ip | `string` | 1 | — |
-| metric | `string` | 2 | — |
-| ts | `int64` | 3 | — |
-| avg | `double` | 4 | — |
-| max | `double` | 5 | — |
+| host_ip | `string` | 1 | 主机 IP |
+| metric | `string` | 2 | 标准化指标名（9 类：`cpu` / `mem` / `disk_iops_r` / `disk_iops_w` / `disk_bps_r` / `disk_bps_w` / `disk_used` / `net_rx` / `net_tx`） |
+| ts | `int64` | 3 | 指标时间戳（Unix 秒）；节点预聚合指标为 UTC 分钟桶起点 |
+| avg | `double` | 4 | 平均值（节点预聚合窗口均值；未聚合样本为瞬时值） |
+| max | `double` | 5 | 最大值（节点预聚合窗口最大值；未聚合样本为瞬时值） |
 
 ### ConnectionBatch
 

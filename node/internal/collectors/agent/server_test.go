@@ -355,3 +355,69 @@ func TestAgentServer_EnrollAllowsNoClientCertAndReportRequiresCert(t *testing.T)
 		t.Fatal("expected Report without client certificate to be rejected")
 	}
 }
+
+func TestAgentServer_MetricSinkOwnsEnqueueSkipsRawForward(t *testing.T) {
+	ca, caKey, caPEM := makeTestCA(t)
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(caPEM)
+
+	serverCert := makeSignedCert(t, ca, caKey, "127.0.0.1", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), true)
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{serverCert},
+		ClientCAs:    pool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+	}
+
+	rep := &memReporter{}
+	sink := &memMetricSink{}
+	gs, _, lis, err := StartAgentGRPCServer("127.0.0.1:0", tlsCfg, AgentServerOptions{
+		Reporter:              rep,
+		MetricSink:            sink,
+		MetricSinkOwnsEnqueue: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gs.Stop()
+	go func() { _ = gs.Serve(lis) }()
+
+	clientCert := makeSignedCert(t, ca, caKey, "agent:10.0.1.20", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), false)
+	clientTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{clientCert}, RootCAs: pool, ServerName: "127.0.0.1"}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	stream, err := nodev1.NewAgentServiceClient(conn).Report(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = stream.Send(&nodev1.AgentReport{
+		HostIp:      "10.0.1.20",
+		Metrics:     []*nodev1.MetricPoint{{HostIp: "10.0.1.20", Metric: "cpu", Ts: time.Now().Unix(), Avg: 45, Max: 45}},
+		CollectedAt: time.Now().Unix(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.CloseAndRecv(); err != nil {
+		t.Fatal(err)
+	}
+
+	sink.mu.Lock()
+	sinkCount := sink.count
+	sink.mu.Unlock()
+	if sinkCount != 1 {
+		t.Fatalf("expected metricSink count=1, got %d", sinkCount)
+	}
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if len(rep.msgs) != 0 {
+		t.Fatalf("expected 0 raw metric messages forwarded when MetricSinkOwnsEnqueue=true, got %d", len(rep.msgs))
+	}
+}

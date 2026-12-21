@@ -190,21 +190,23 @@ func BuildAgentServerTLSConfig(certFile, keyFile, caFile string) (*tls.Config, e
 
 // AgentServerOptions AgentService 服务端配置。
 type AgentServerOptions struct {
-	Reporter   EnqueueReporter
-	MetricSink MetricSink
-	Enroller   Enroller
-	Now        func() time.Time
-	Logf       func(format string, args ...any)
+	Reporter              EnqueueReporter
+	MetricSink            MetricSink
+	MetricSinkOwnsEnqueue bool // 为 true 时指标仅交 MetricSink（如 T3-11 聚合器）负责入队，不再直发原始样本。
+	Enroller              Enroller
+	Now                   func() time.Time
+	Logf                  func(format string, args ...any)
 }
 
 // AgentServer 实现 proto AgentService 服务端（T3-03）：Enroll 令牌换证 + Report mTLS 上报。
 type AgentServer struct {
 	nodev1.UnimplementedAgentServiceServer
-	reporter   EnqueueReporter
-	metricSink MetricSink
-	enroller   Enroller
-	now        func() time.Time
-	logf       func(format string, args ...any)
+	reporter              EnqueueReporter
+	metricSink            MetricSink
+	metricSinkOwnsEnqueue bool
+	enroller              Enroller
+	now                   func() time.Time
+	logf                  func(format string, args ...any)
 
 	mu       sync.Mutex
 	controls map[string]string // host_ip -> stop | uninstall
@@ -221,12 +223,13 @@ func NewAgentServer(opts AgentServerOptions) *AgentServer {
 		l = func(string, ...any) {}
 	}
 	return &AgentServer{
-		reporter:   opts.Reporter,
-		metricSink: opts.MetricSink,
-		enroller:   opts.Enroller,
-		now:        n,
-		logf:       l,
-		controls:   make(map[string]string),
+		reporter:              opts.Reporter,
+		metricSink:            opts.MetricSink,
+		metricSinkOwnsEnqueue: opts.MetricSinkOwnsEnqueue,
+		enroller:              opts.Enroller,
+		now:                   n,
+		logf:                  l,
+		controls:              make(map[string]string),
 	}
 }
 
@@ -410,12 +413,12 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 			}
 		}
 
-		// 3) 指标 -> MetricSink（等待 T3-11 聚合器）+ MetricBatch 经队列转发控制台
+		// 3) 指标 -> MetricSink（T3-11 聚合器）；当 MetricSinkOwnsEnqueue=true 时不再重复直发原始样本
 		if metrics := report.GetMetrics(); len(metrics) > 0 {
 			if s.metricSink != nil {
 				s.metricSink.Consume(lastHostIP, metrics)
 			}
-			if s.reporter != nil {
+			if (s.metricSink == nil || !s.metricSinkOwnsEnqueue) && s.reporter != nil {
 				msg := &nodev1.NodeMessage{
 					Body: &nodev1.NodeMessage_MetricBatch{
 						MetricBatch: &nodev1.MetricBatch{Points: metrics},

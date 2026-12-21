@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"cma/node/internal/aggregator"
 	"cma/node/internal/buffer"
 	"cma/node/internal/collectors/agent"
 	"cma/node/internal/collectors/agentinstall"
@@ -202,6 +203,7 @@ func runSession(args []string) {
 		}
 	}()
 	var agentGRPCStop func()
+	var aggDone chan struct{}
 	if *mode == "collect" && strings.TrimSpace(cfg.AgentListen) != "" && strings.ToLower(strings.TrimSpace(cfg.AgentListen)) != "off" {
 		certFile := firstNonEmpty(cfg.AgentTLSCert, cfg.CertFile)
 		keyFile := firstNonEmpty(cfg.AgentTLSKey, cfg.KeyFile)
@@ -211,15 +213,26 @@ func runSession(args []string) {
 			if err != nil {
 				log.Printf("agent server: tls disabled (%v)", err)
 			} else {
+				// 指标预聚合（T3-11）：10s/60s 原始样本聚合成 1 分钟 avg/max，按 ≤5000 点经 queue 上报。
+				metricAgg := aggregator.New(aggregator.Options{
+					Enqueuer: queue,
+					Logf:     log.Printf,
+				})
 				gs, _, lis, err := agent.StartAgentGRPCServer(cfg.AgentListen, agentTLS, agent.AgentServerOptions{
-					Reporter:   queue,
-					MetricSink: agent.NewMetricCache(agent.DefaultMetricCacheSize),
-					Enroller:   enroller,
-					Logf:       log.Printf,
+					Reporter:              queue,
+					MetricSink:            metricAgg,
+					MetricSinkOwnsEnqueue: true,
+					Enroller:              enroller,
+					Logf:                  log.Printf,
 				})
 				if err != nil {
 					log.Printf("agent server: listen %s failed: %v", cfg.AgentListen, err)
 				} else {
+					aggDone = make(chan struct{})
+					go func() {
+						defer close(aggDone)
+						metricAgg.Run(ctx)
+					}()
 					log.Printf("agent server: listening on %s (mTLS)", lis.Addr())
 					go func() {
 						if err := gs.Serve(lis); err != nil {
@@ -238,9 +251,12 @@ func runSession(args []string) {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
-	cancel()
 	if agentGRPCStop != nil {
 		agentGRPCStop()
+	}
+	cancel()
+	if aggDone != nil {
+		<-aggDone
 	}
 	taskManager.Close()
 	s.Close()
