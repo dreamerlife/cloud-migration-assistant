@@ -17,6 +17,8 @@
 
 节点 gRPC mTLS：`deploy-app.sh` 每次部署会用 `data/console/ca/ca.crt`+`ca.key` 签发 `certs/node-tls/tls.crt`（SAN 覆盖 `CMA_NODE_PUBLIC_GRPC_ADDR` 与 EC2 公网 DNS/公网 IP/内网 IP/`localhost`），同步 `certs/node-tls/ca.crt`，并在 `.env` 写入 `GRPC_TLS_ENABLED=true` 与 `GRPC_TLS_CERT/KEY/CA`；`CMA_NODE_PUBLIC_GRPC_ADDR` 为空时按 EC2 公网 IP（没有则公网 DNS）:9090 自动补齐。部署后无需手工生成证书；`openssl` 缺失或节点 CA 不存在时部署失败并保留旧容器。
 
+Agent 一键安装地址：应用主机 `.env` 配置 `CMA_AGENT_DEFAULT_SERVER_ADDR=<采集节点可达地址>:8443`（如节点在中间件主机内网可用 `172.31.39.182:8443`）、`CMA_AGENT_DEFAULT_CONSOLE_URL=https://<控制台公网域名>`（留空时 `deploy-app.sh` 每次部署按 EC2 公网域名自动补齐，不覆盖已有值）、自签控制台设置 `CMA_AGENT_DEFAULT_INSECURE=true`；节点侧 `node.yaml` 同步配置 `agent_server_addr`、`agent_install_console`、`agent_install_insecure: true` 以修复批量下发命令地址。
+
 回滚：部署脚本失败时自动恢复上一 `CMA_VERSION` 并重新 `up -d`；注意 Flyway 新迁移已执行时旧应用镜像可能不兼容新 schema，应优先修复前向兼容或手工处理数据库恢复。
 
 ## 排障备忘（2026-12-18 首次接入验证）

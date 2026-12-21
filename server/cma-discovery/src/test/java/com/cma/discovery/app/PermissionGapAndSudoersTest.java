@@ -84,6 +84,7 @@ class PermissionGapAndSudoersTest {
                 mock(MiddlewareDetectionService.class),
                 mock(ActiveProjectGuard.class),
                 mock(CredentialService.class),
+                mock(CredentialReleaseExecutor.class),
                 new ObjectMapper(),
                 Clock.fixed(now, ZoneOffset.UTC)
         );

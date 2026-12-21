@@ -3,6 +3,7 @@ package com.cma.discovery.app;
 import com.cma.common.BizException;
 import com.cma.common.CollectTaskStatus;
 import com.cma.common.ErrorCode;
+import com.cma.common.TenantContext;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskFailure;
 import com.cma.discovery.domain.CollectTaskOptions;
@@ -19,13 +20,20 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -35,8 +43,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -62,13 +73,22 @@ class CollectTaskReportServiceTest {
     private ActiveProjectGuard projectGuard;
     @Mock
     private CredentialService credentials;
+    @Mock
+    private CredentialReleaseExecutor releaseExecutor;
 
     private CollectTaskReportService service;
 
     @BeforeEach
     void setUp() {
-        service = new CollectTaskReportService(tasks, hosts, detection, projectGuard, credentials,
+        service = new CollectTaskReportService(tasks, hosts, detection, projectGuard, credentials, releaseExecutor,
                 new ObjectMapper(), Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private void runReleaseInline() {
+        doAnswer(invocation -> {
+            ((Runnable) invocation.getArgument(0)).run();
+            return null;
+        }).when(releaseExecutor).execute(any(Runnable.class));
     }
 
     private CollectTask task(CollectTaskStatus status) {
@@ -95,8 +115,13 @@ class CollectTaskReportServiceTest {
     }
 
     @Test
-    void terminalEventPersistsFailuresReleasesCredentialAndTruncatesLongFields() {
+    void completedEventPersistsFailuresReleasesCredentialAndTruncatesLongFields() {
         when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(task(CollectTaskStatus.RUNNING)));
+        when(credentials.releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh")).thenAnswer(invocation -> {
+            assertEquals(TENANT.toString(), TenantContext.tenantId(), "清理任务需在节点租户上下文中执行");
+            return true;
+        });
+        runReleaseInline();
         String longDetail = "x".repeat(1200);
 
         service.applyTaskEvent(TENANT, PROJECT, NODE, new TaskEventReport(TASK_ID.toString(), "completed", 150,
@@ -109,22 +134,96 @@ class CollectTaskReportServiceTest {
         assertEquals(NOW, updated.getValue().finishedAt());
         assertEquals(1, updated.getValue().failures().size());
         assertEquals(1000, updated.getValue().failures().get(0).detail().length());
+        verify(releaseExecutor).execute(any(Runnable.class));
         verify(credentials).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh");
+        assertNull(TenantContext.tenantId(), "清理任务结束后应恢复调用线程的租户上下文");
     }
 
     @Test
-    void autoDeleteFailureDoesNotBreakTerminalUpdate() {
+    void failedOrCancelledEventKeepsCredential() {
+        when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(task(CollectTaskStatus.RUNNING)));
+
+        service.applyTaskEvent(TENANT, PROJECT, NODE, new TaskEventReport(TASK_ID.toString(), "failed", 100,
+                List.of(new CollectTaskFailure("10.0.0.1", "network_unreachable", "unreachable"))));
+        service.applyTaskEvent(TENANT, PROJECT, NODE, new TaskEventReport(TASK_ID.toString(), "cancelled", 30,
+                List.of()));
+
+        verify(tasks, times(2)).updateRuntime(any(CollectTask.class));
+        verify(releaseExecutor, never()).execute(any(Runnable.class));
+        verify(credentials, never()).releaseAfterTask(any(), any(), any(), any());
+    }
+
+    @Test
+    void completedEventSchedulesReleaseOnlyAfterTransactionCommit() {
+        when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(task(CollectTaskStatus.RUNNING)));
+        List<Runnable> submitted = new ArrayList<>();
+        doAnswer(invocation -> {
+            submitted.add(invocation.getArgument(0));
+            return null;
+        }).when(releaseExecutor).execute(any(Runnable.class));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.applyTaskEvent(TENANT, PROJECT, NODE, new TaskEventReport(TASK_ID.toString(), "completed", 100,
+                    List.of()));
+
+            verify(credentials, never()).releaseAfterTask(any(), any(), any(), any());
+            assertTrue(submitted.isEmpty(), "任务成功状态提交前不得投递凭据删除");
+
+            for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+                synchronization.afterCommit();
+            }
+            assertEquals(1, submitted.size(), "事务提交后应投递一次凭据删除");
+            submitted.get(0).run();
+            verify(credentials).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void completedEventDoesNotBlockReportThreadOnSlowCredentialRelease() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            CredentialReleaseExecutor asyncExecutor = new CredentialReleaseExecutor(pool);
+            CollectTaskReportService asyncService = new CollectTaskReportService(tasks, hosts, detection,
+                    projectGuard, credentials, asyncExecutor, new ObjectMapper(), Clock.fixed(NOW, ZoneOffset.UTC));
+            when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(task(CollectTaskStatus.RUNNING)));
+            when(credentials.releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh")).thenAnswer(invocation -> {
+                entered.countDown();
+                assertTrue(release.await(2, TimeUnit.SECONDS));
+                return true;
+            });
+
+            asyncService.applyTaskEvent(TENANT, PROJECT, NODE,
+                    new TaskEventReport(TASK_ID.toString(), "completed", 100, List.of()));
+
+            assertTrue(entered.await(2, TimeUnit.SECONDS), "凭据删除应在独立线程执行");
+            verify(tasks).updateRuntime(any(CollectTask.class));
+            release.countDown();
+            verify(credentials, timeout(2000)).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void autoDeleteFailureDoesNotBreakCompletedUpdate() {
         when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(task(CollectTaskStatus.RUNNING)));
         when(credentials.releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh"))
                 .thenThrow(new BizException(ErrorCode.NODE_OFFLINE, "节点离线"));
+        runReleaseInline();
 
-        service.applyTaskEvent(TENANT, PROJECT, NODE, new TaskEventReport(TASK_ID.toString(), "cancelled", -5,
+        service.applyTaskEvent(TENANT, PROJECT, NODE, new TaskEventReport(TASK_ID.toString(), "completed", -5,
                 List.of()));
 
         ArgumentCaptor<CollectTask> updated = ArgumentCaptor.forClass(CollectTask.class);
         verify(tasks).updateRuntime(updated.capture());
-        assertEquals(CollectTaskStatus.CANCELLED, updated.getValue().status());
+        assertEquals(CollectTaskStatus.COMPLETED, updated.getValue().status());
         assertEquals(0, updated.getValue().percent(), "进度下限 0");
+        verify(credentials).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh");
     }
 
     @Test

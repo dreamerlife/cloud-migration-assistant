@@ -102,6 +102,8 @@
 
 ### 修复
 
+- Agent 一键安装命令地址与证书修复（T3-02，2026-12-21）：新增 `GET /api/v1/projects/{projectId}/agents/install-info` 返回 `{ serverAddr, consoleUrl, insecure }`，前端在 Agent 一键安装表单展示并提交「Agent 接入地址」与「控制台证书 跳过校验」，`consoleUrl` 始终取当前 `window.location.origin`；`AgentInstallService` 移除 `127.0.0.1:8443` / `http://127.0.0.1:8080` 静默默认值，请求与配置均缺失时返回 `40001`，新增 `cma.agent.default-insecure`（`CMA_AGENT_DEFAULT_INSECURE`）与请求 `insecure` 字段，`insecure=true` 时命令带 `curl -fsSL -k` 与 `--insecure`；节点侧 `agentInstallConsoleURL` 回退去掉 gRPC 端口（不再生成 `https://<host>:9090`），批量下发 `buildInstallCommand` 在 `insecure=true` 时为外层 `curl` 加 `-k`；`deploy/aws/deploy-app.sh` 在 `.env` 缺失时按 EC2 公网域名自动写入 `CMA_AGENT_DEFAULT_CONSOLE_URL`，compose/Helm/`.env.example` 同步 `CMA_AGENT_DEFAULT_INSECURE`；补 Java 单测/`AgentInstallIT`、Go 单测与文档（`docs/api/endpoints.md`、`docs/ops/configuration.md`、`docs/ops/deployment.md`、`deploy/aws/README.md`）
+- 凭据自动删除修复（T2-01、T2-07，2026-12-21）：`autoDelete` 凭据改为仅任务成功终态 `completed` 落库提交后删除，`failed` / `cancelled` 保留凭据；`CollectTaskReportService` 通过事务 `afterCommit` 将清理投递到独立线程 `CredentialReleaseExecutor`（显式建立节点租户上下文）执行 `releaseAfterTask`，修复此前在节点上报 gRPC `ConnectStream.onNext` 同步锁内等待节点 `CredentialResponse` 导致 5 秒超时、删除失败被吞掉、凭据仍出现在新建任务下拉的问题；补充单元测试（失败/取消不删除、事务提交后才投递、慢删除不阻塞上报线程、租户上下文）与 `CollectTaskIT`（成功异步删除后凭据列表不再返回、失败保留凭据）；同步 `docs/protocol/node-v1.md`、`docs/api/endpoints.md`、`docs/ops/configuration.md`
 - 迭代 3 收尾核验修复（2026-12-21）：
   - Agent 主机标识默认改为自动探测本机 IP（安装脚本自动探测并写 `--host-ip`，批量下发 IP 目标显式传入），修复默认使用 hostname 导致主机/指标无法按 `inet` 匹配入库与能力标记丢失；
   - 节点 `AgentServer.Report` 对同一流内的历史补采样本按分钟桶合并后统一 `Backfill` 一次，修复同一分钟多条 10 秒报告分次补报互相覆盖导致 avg/max 失真；

@@ -114,7 +114,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 - 状态词表（`collect_task.status`）：`pending` / `running` / `completed` / `failed` / `cancelled` / `stopped`，终态为 `completed` / `failed` / `cancelled` / `stopped`。节点 `TaskEvent` 仅上报 `running` / `completed` / `failed` / `cancelled`（部分主机失败时状态仍为 `completed`，失败主机见 `failures`）；项目归档把未结束的 `pending` / `running` 置为 `stopped`。
 - 重试失败主机：仅允许终态且 `failures` 非空的任务（`pending` / `running` / `stopped` 或无失败主机返回 `40901`），按 `failures` 中不重复的 `target` 创建新任务（新 `id`、`retryOf` 为原任务、沿用原任务选项），再下发到原节点；成功主机不重复采集。原凭据被自动删除时需先重新录入凭据。
 - 取消：仅允许 `pending` / `running` 任务（已结束返回 `40901`），向节点下发 `TaskControl{ task_id, action: "cancel" }` 成功后任务置为 `cancelled`；节点离线返回 `50301`。
-- 凭据自动删除：节点上报终态 `TaskEvent` 时，若任务凭据 `autoDelete=true`，调用 T2-01 的 `releaseAfterTask` 删除节点 vault 与元数据并写 `CREDENTIAL_USE`（`action=auto_delete`）。
+- 凭据自动删除：仅当节点上报任务成功终态 `completed` 且任务凭据 `autoDelete=true` 时，在任务状态事务提交后异步调用 T2-01 的 `releaseAfterTask` 删除节点 vault 与元数据并写 `CREDENTIAL_USE`（`action=auto_delete`）；`failed` / `cancelled` 保留凭据。删除完成后凭据列表不再返回该别名，新建任务下拉不可见。
 - 节点上报：`TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 由节点网关按 `(node_id, seq)` 幂等分发；`HostBatch` 写入 `host` 与 `host_snapshot` 并按 T2-08 规则做多来源合并（同项目按 IP、IP 为空按主机名；字段优先级 Agent > 无代理 > 云 API > 导入清单；`host.sources` / `host.field_sources` 记录来源；每个来源原始结果保存在 `host_snapshot`），`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
 - 进度推送为 `text/event-stream`：订阅时立即下发一次最近 200 个任务的 JSON 数组快照，之后每 2 秒比对、有变化才推送；无变化每 15 秒发 `: ping` 注释帧；单条连接最长 5 分钟，单个项目并发订阅上限默认 20（超出 `40901`）。客户端 `Accept` 须同时包含 `application/json`。
 - 归档项目上的写接口（创建、重试、取消）返回 `40302`；读接口与 SSE 仍可访问。非项目成员或权限不足返回 `40301`，任务不存在或跨项目访问返回 `40401`，未登录返回 `40101`。
@@ -133,7 +133,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 - 同一别名更新同一节点时覆盖节点 vault 中的凭据并保留 `createdAt`；已绑定到其他节点时返回 `40901`，需先删除旧凭据，避免旧节点残留加密副本。
 - 节点离线返回 `50301`，节点未确认/确认失败/超时返回 `50303`，均不写入元数据、不写审计；删除时节点未确认则保留元数据以便重试。
-- `autoDelete=true` 表示采集任务完成后自动删除：由 T2-07 在任务结束时调用 `CredentialService.releaseAfterTask`，从节点 vault 与控制台元数据一并删除并写审计。
+- `autoDelete=true` 表示采集任务成功完成后自动删除：由 T2-07 在任务 `completed` 状态落库提交后异步调用 `CredentialService.releaseAfterTask`，从节点 vault 与控制台元数据一并删除并写审计；任务 `failed` / `cancelled` 不删除凭据。
 - 归档项目上的 POST / DELETE 返回 `40302`，GET 仍可查看；审计动作 `CREDENTIAL_USE` 的 `detail` 记录 `action`（`store`/`delete`/`auto_delete`）、`alias`、`type`、`nodeId`、`autoDelete`，不记录任何敏感值。
 
 ## 主机与清单
@@ -169,6 +169,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
+| GET | `/projects/{projectId}/agents/install-info` | 一键安装命令默认参数（Agent 接入地址、控制台地址、是否跳过证书校验） | WORKBENCH | 已实现（T3-02） |
 | POST | `/projects/{projectId}/agents/install-tokens` | 生成 7 天安装令牌与一键安装命令 | TASK | 已实现（T3-02） |
 | POST | `/projects/{projectId}/agents/deploy` | 批量下发：经 SSH/WinRM 探测系统，自动跳过 3.2.2 不支持主机改走无代理并计数 | TASK | 已实现（T3-02） |
 | POST | `/projects/{projectId}/agents/control` | Agent 远程控制：`stop` 停止采集 / `uninstall` 卸载并清理服务、证书与工作目录（广播到项目在线采集节点，Agent 下次上报 Ack 返回） | TASK | 已实现（T3-01、T3-03） |
@@ -177,7 +178,8 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | GET | `/public/agents/bin/{artifact}.sha256` | Agent 二进制 SHA-256 校验和（`<hex>  cma-agent`） | 免认证 | 已实现（T3-02） |
 | GET | `/public/agents/ca.crt` | 控制台 CA 证书（PEM，仅公钥证书，T3-03） | 免认证 | 已实现（T3-03） |
 
-- 生成安装令牌请求体 `{ "nodeId"?, "maxUses"?, "serverAddr"?, "consoleUrl"? }`（`maxUses` 1~1000，默认 100），返回 `{ id, token, expiresAt, maxUses, serverAddr, installCommand }`；令牌明文只返回一次，仓储只保存 SHA-256 摘要，有效期 7 天；`installCommand` 形如 `curl -fsSL <console>/api/v1/public/agents/install.sh | sudo bash -s -- --token <令牌> --server <采集节点地址> --console <console>`。
+- 安装默认参数 `GET /projects/{projectId}/agents/install-info` 返回 `{ serverAddr, consoleUrl, insecure }`：取控制台配置 `CMA_AGENT_DEFAULT_SERVER_ADDR` / `CMA_AGENT_DEFAULT_CONSOLE_URL` / `CMA_AGENT_DEFAULT_INSECURE`，未配置时为空字符串与 `false`，页面据此预填「Agent 接入地址」与「跳过校验」，不再内置 `127.0.0.1` 默认值。
+- 生成安装令牌请求体 `{ "nodeId"?, "maxUses"?, "serverAddr"?, "consoleUrl"?, "insecure"? }`（`maxUses` 1~1000，默认 100；`serverAddr` / `consoleUrl` 至少由请求提供或控制台配置提供，缺失返回 `40001`；页面始终传当前 `window.location.origin` 作为 `consoleUrl`），返回 `{ id, token, expiresAt, maxUses, serverAddr, installCommand }`；令牌明文只返回一次，仓储只保存 SHA-256 摘要，有效期 7 天；`installCommand` 形如 `curl -fsSL [-k] <console>/api/v1/public/agents/install.sh | sudo bash -s -- --token <令牌> --server <采集节点地址> --console <console> [--insecure]`。
 - 批量下发请求体 `{ "nodeId", "method": "ssh"|"winrm", "targets", "credentialAlias", "jumpHosts"?, "concurrency"?, "fallbackToAgentless"? }`，返回 `{ deployTaskId, agentlessTaskId, tokenId, tokenExpiresAt, supportedTargets, unsupportedSkipped, unsupportedSkippedCount, agentlessFallbackCount, ebpfFallbackCount }`：已采集过的目标按 `host` 表 OS 信息预筛选 PRD 3.2.2 不支持系统（CentOS 6 及更早、RHEL 6 及更早、Windows Server 2008 R2 及更早、32 位），跳过安装并为这些目标创建无代理采集任务（`method = 请求 method`）；支持的目标创建 `method = agent` 任务并随 `CollectTask.install_token` 下发安装令牌。节点侧探测到的不支持系统经 `AgentInstallBatch` 上报后自动创建无代理回退任务。
 - 远程控制请求体 `{ "hostId", "action": "stop"|"uninstall" }`，返回 `{ hostId, hostIp, action }`：按主机当前 IP 经项目内在线的采集节点下发 `ConsoleMessage.agent_control_request`，无在线采集节点返回 `50301`，主机不存在或缺少 IP 返回 `40401`，参数非法 `40001`；写审计 `AGENT_CONTROL`（只记 hostId/hostIp/action）。
 - 归档项目写操作返回 `40302`；仅交付工程师（`TASK`）可调用；跨项目不可用（`40301`/`40401`）。

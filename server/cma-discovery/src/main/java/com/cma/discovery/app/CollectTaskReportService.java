@@ -3,6 +3,7 @@ package com.cma.discovery.app;
 import com.cma.common.BizException;
 import com.cma.common.CollectTaskStatus;
 import com.cma.common.ErrorCode;
+import com.cma.common.TenantContext;
 import com.cma.discovery.domain.AgentHostSupportRepository;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskFailure;
@@ -20,6 +21,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -45,6 +48,7 @@ public class CollectTaskReportService {
     private final MiddlewareDetectionService detection;
     private final ActiveProjectGuard projectGuard;
     private final CredentialService credentials;
+    private final CredentialReleaseExecutor credentialReleaseExecutor;
     private final ObjectMapper mapper;
     private AgentHostSupportRepository agentHostSupport;
     private CloudSyncService cloudSyncService;
@@ -52,12 +56,14 @@ public class CollectTaskReportService {
 
     public CollectTaskReportService(CollectTaskRepository tasks, HostReportRepository hosts,
                                     MiddlewareDetectionService detection, ActiveProjectGuard projectGuard,
-                                    CredentialService credentials, ObjectMapper mapper, Clock clock) {
+                                    CredentialService credentials, CredentialReleaseExecutor credentialReleaseExecutor,
+                                    ObjectMapper mapper, Clock clock) {
         this.tasks = tasks;
         this.hosts = hosts;
         this.detection = detection;
         this.projectGuard = projectGuard;
         this.credentials = credentials;
+        this.credentialReleaseExecutor = credentialReleaseExecutor;
         this.mapper = mapper;
         this.clock = clock;
     }
@@ -65,7 +71,8 @@ public class CollectTaskReportService {
     /**
      * 应用节点上报的任务状态与进度：仅接受 running / completed / failed / cancelled；
      * 任务不存在或不属于该节点时忽略（节点可能上报已删除任务），归档项目直接拒绝 40302。
-     * 进入终态时按凭据的 autoDelete 自动删除凭据（T2-01 的 releaseAfterTask）。
+     * 仅成功终态（completed）落库后按凭据的 autoDelete 异步删除凭据（T2-01 的 releaseAfterTask），
+     * failed / cancelled 保留凭据。
      */
     public void applyTaskEvent(UUID tenantId, UUID projectId, UUID nodeId, TaskEventReport report) {
         projectGuard.requireWritable(projectId);
@@ -102,8 +109,8 @@ public class CollectTaskReportService {
         }
         CollectTask updated = task.withReported(status, percent, failures, now);
         tasks.updateRuntime(updated);
-        if (status.terminal()) {
-            releaseCredential(updated);
+        if (status == CollectTaskStatus.COMPLETED) {
+            scheduleCredentialRelease(updated);
         }
     }
 
@@ -198,16 +205,44 @@ public class CollectTaskReportService {
         }
     }
 
-    private void releaseCredential(CollectTask task) {
+    /**
+     * 任务成功状态提交后再异步删除凭据：事务内先注册 afterCommit 回调，提交后投递到独立线程，
+     * 避免在节点上报流回调线程（持有连接流锁并同步等待 CredentialResponse）内删除导致超时。
+     */
+    private void scheduleCredentialRelease(CollectTask task) {
         String alias = task.options().credentialAlias();
         if (alias == null || alias.isBlank()) {
             return;
         }
-        try {
-            credentials.releaseAfterTask(task.tenantId(), task.projectId(), task.createdBy(), alias);
-        } catch (RuntimeException e) {
-            // 任务终态已落库；凭据自动删除失败不阻断状态回报，记录告警供后续重试
-            log.warn("failed to auto-delete credential {} after task {}: {}", alias, task.id(), e.getMessage());
+        UUID tenantId = task.tenantId();
+        UUID projectId = task.projectId();
+        UUID actor = task.createdBy();
+        UUID nodeId = task.nodeId();
+        Runnable cleanup = () -> TenantContext.runAs(tenantId.toString(), nodeId.toString(), () -> {
+            try {
+                credentials.releaseAfterTask(tenantId, projectId, actor, alias);
+            } catch (RuntimeException e) {
+                // 任务成功状态已落库；凭据自动删除失败不阻断状态回报，记录告警供排查
+                log.warn("failed to auto-delete credential {} after task {}: {}", alias, task.id(), e.getMessage());
+            }
+        });
+        Runnable dispatch = () -> {
+            try {
+                credentialReleaseExecutor.execute(cleanup);
+            } catch (RuntimeException e) {
+                log.warn("failed to schedule auto-delete credential {} after task {}: {}",
+                        alias, task.id(), e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatch.run();
+                }
+            });
+        } else {
+            dispatch.run();
         }
     }
 

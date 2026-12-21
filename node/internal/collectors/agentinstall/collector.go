@@ -253,7 +253,11 @@ func (c *Collector) buildInstallCommand(token, target string) (string, error) {
 		return "", fmt.Errorf("agentinstall: invalid server address %q", c.opts.ServerAddr)
 	}
 	scriptURL := console + "/api/v1/public/agents/install.sh"
-	cmd := "curl -fsSL " + shellQuote(scriptURL) + " | bash -s -- --token " + shellQuote(token) +
+	curlFlags := "-fsSL"
+	if c.opts.Insecure {
+		curlFlags += " -k"
+	}
+	cmd := "curl " + curlFlags + " " + shellQuote(scriptURL) + " | bash -s -- --token " + shellQuote(token) +
 		" --server " + shellQuote(server) + " --console " + shellQuote(console)
 	if ip := net.ParseIP(strings.TrimSpace(target)); ip != nil {
 		cmd += " --host-ip " + shellQuote(ip.String())

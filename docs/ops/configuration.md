@@ -42,8 +42,9 @@
 | `CMA_NODE_CA_KEY` | （空） | 内置节点 CA 私钥（PEM 文件路径）；**生产环境必须显式配置并备份**，丢失后已签发的节点证书无法续签 |
 | `CMA_NODE_CA_DIR` | `./data/ca` | 未显式配置 CA 时自动生成的存放目录（`ca.crt` / `ca.key`） |
 | `CMA_NODE_CA_AUTO_GENERATE` | `true`（`prod` 环境为 `false`） | 未显式配置 CA 时是否自动生成自签 CA（EC P-256，有效期 10 年）。`application-prod.yml` 已设为 `false`：生产环境缺失 CA 即启动失败，把「备份 CA 私钥」变成部署前置条件；环境变量优先级高于该文件，可显式覆盖 |
-| `CMA_AGENT_DEFAULT_SERVER_ADDR` | `127.0.0.1:8443` | Agent 一键安装命令中的默认采集节点地址 `host:8443`（T3-02，compose/Helm 已同步） |
-| `CMA_AGENT_DEFAULT_CONSOLE_URL` | `http://127.0.0.1:8080` | Agent 一键安装命令中的默认控制台地址（目标主机可达，T3-02，compose/Helm 已同步） |
+| `CMA_AGENT_DEFAULT_SERVER_ADDR` | （空） | Agent 一键安装命令的默认采集节点地址 `host:8443`（目标主机可达；未配置时页面要求工程师填写，T3-02，compose/Helm 已同步） |
+| `CMA_AGENT_DEFAULT_CONSOLE_URL` | （空） | Agent 一键安装命令的默认控制台地址（目标主机可达；页面优先传当前访问地址，未配置时 API 调用方必须显式传入，T3-02，compose/Helm 已同步） |
+| `CMA_AGENT_DEFAULT_INSECURE` | `false` | 生成一键安装命令时是否默认附带 `curl -k` 与 `--insecure`（仅自签证书私有化部署开启，T3-02，compose/Helm 已同步） |
 | `CMA_AGENT_DIST_DIR` | 沿用 `node-dist` | Agent 二进制目录（默认随控制台镜像 `/app/node-dist`，一般无需覆盖，T3-02） |
 
 ### 节点 CA 与信任根（T1-08，架构 7.3）
@@ -87,7 +88,7 @@ chmod 600 "$CA_DIR/ca.key"
 | `ssh_known_hosts` | （空） | 目标主机与跳板机的主机密钥校验文件（OpenSSH `known_hosts` 格式，T2-04）；**未配置且未显式跳过时默认拒绝未知主机密钥**。可用 `ssh-keyscan -p <端口> <主机> >> /etc/cma/known_hosts` 收集（非 22 端口条目形如 `[host]:port`） |
 | `ssh_insecure_ignore_host_key` | `false` | 显式跳过 SSH 主机密钥校验，**仅用于测试/临时环境**；启用时节点日志输出告警，生产环境不得开启 |
 | `agent_server_addr` | 由 `console` 推导 | Agent 批量安装时写入目标主机 `--server` 的采集节点地址 `host:8443`；留空时取 `console` 主机 + `:8443`（T3-02） |
-| `agent_install_console` | 由 `console` 推导 | 目标主机可达的控制台地址（Agent 安装脚本与二进制下载）；留空时取 `https://<console>`（T3-02） |
+| `agent_install_console` | 由 `console` 主机推导 | 目标主机可达的控制台地址（Agent 安装脚本与二进制下载）；留空时取 `https://<console 主机>`（不沿用 gRPC 端口 9090，T3-02） |
 | `agent_install_insecure` | `false` | 目标主机下载 Agent 时跳过控制台证书校验，**仅限自签证书的私有化部署**（T3-02） |
 | `agent_tls_cert` / `agent_tls_key` / `agent_tls_ca` | 沿用 `cert` / `key` / `ca` | AgentService（8443）服务端证书、私钥与校验 Agent 客户端证书的 CA；`agent_listen` 设为 `off` 可关闭监听（T3-03） |
 
@@ -204,7 +205,7 @@ cma-node register \
 
 ## 采集任务（T2-07）
 
-控制台创建采集任务（目标解析 IP / CIDR / 主机名并去重，展开去重后 ≤ 500；超过返回 `40002`）后经选中在线采集节点的 mTLS 长连接下发 `CollectTask`；节点离线返回 `50301` 且不保留任务记录。节点上报 `TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 按 `(node_id, seq)` 幂等落库；归档项目拒绝节点上报（`40302`）；任务进入终态时按凭据 `autoDelete` 自动删除凭据。
+控制台创建采集任务（目标解析 IP / CIDR / 主机名并去重，展开去重后 ≤ 500；超过返回 `40002`）后经选中在线采集节点的 mTLS 长连接下发 `CollectTask`；节点离线返回 `50301` 且不保留任务记录。节点上报 `TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 按 `(node_id, seq)` 幂等落库；归档项目拒绝节点上报（`40302`）；任务成功终态 `completed` 落库提交后按凭据 `autoDelete` 异步自动删除凭据，`failed` / `cancelled` 保留凭据。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
@@ -308,7 +309,7 @@ WantedBy=multi-user.target
 
 Agent 安装与分发（T3-02）：
 
-- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认 `127.0.0.1:8443`）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认 `http://127.0.0.1:8080`）用于生成一键安装命令，compose 与 Helm 已同步这两项；`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`，镜像内为 `/app/node-dist`）为 Agent 二进制目录，所述默认值即可工作。
+- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认空）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认空）用于生成一键安装命令的默认值，`cma.agent.default-insecure`（`CMA_AGENT_DEFAULT_INSECURE`，默认 `false`）控制是否默认附带 `curl -k` 与 `--insecure`，compose 与 Helm 已同步；页面生成命令时始终以当前 `window.location.origin` 作为控制台地址并可在表单确认/修改「Agent 接入地址」，控制台未配置任一地址时不会回退到 `127.0.0.1` 而是要求填写（`40001`）。`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`，镜像内为 `/app/node-dist`）为 Agent 二进制目录。AWS 部署示例：`CMA_AGENT_DEFAULT_SERVER_ADDR=<采集节点可达地址>:8443`、`CMA_AGENT_DEFAULT_CONSOLE_URL=https://<控制台公网域名>`、自签控制台设置 `CMA_AGENT_DEFAULT_INSECURE=true`。
 - 一键安装脚本 `GET /api/v1/public/agents/install.sh` 参数：`--token <安装令牌>`（必填，7 天有效）、`--server <采集节点 host:8443>`（必填）、`--console <控制台地址>`（必填）、`--host-ip <主机 IP>`（可选，缺省自动探测 `hostname -I` / `ip -4 addr` 首个全局 IP，探测失败要求显式指定）、`--work-dir`（默认 `/var/lib/cma-agent`）、`--config-dir`（默认 `/etc/cma-agent`）、`--proxy`、`--insecure`。脚本下载 `cma-agent-linux-<arch>` 并校验 SHA-256，安装到 `/usr/local/bin/cma-agent`，写入 `/etc/cma-agent/token`（0600）、`/etc/cma-agent/ca.crt`（控制台 CA，0644）与 `cma-agent.service`（`--collector`、`--tls --tls-ca /etc/cma-agent/ca.crt --tls-cert /etc/cma-agent/agent.crt --tls-key /etc/cma-agent/agent.key`、`--host-ip`、`--token-file`、`--work-dir`、`--config-dir`、`--service-unit`，`Restart=on-failure`）。
 - Agent 启动时若 `--tls` 且证书缺失或 7 天内过期，自动用 `--token-file` 中的安装令牌生成密钥与 CSR（CN=`agent:<host_ip>`），经采集节点 8443 `AgentService.Enroll` 转发控制台校验令牌并由**控制台内置 CA** 签发客户端证书（有效期 1 年；节点不持有 CA 私钥），校验证书链与密钥配对后写入 `--tls-cert`/`--tls-key`；失败按 5s→30s 退避重试。节点 `agent_listen`（默认 `:8443`）使用 `cert`/`key`/`ca`（或 `agent_tls_*` 覆盖）提供 TLS，`VerifyClientCertIfGiven`：Enroll 允许无客户端证书，Report 强制校验 `agent:<host_ip>` 客户端证书并拒绝无证/伪造/过期证书；Report 的主机配置与能力写入 `HostBatch(source=agent)`（回退时控制台写 `agent_mode/agent_fallback` 并追加「依赖不完整」标记），连接转 `ConnectionBatch`，指标交节点侧聚合器（T3-11，1 分钟桶 avg/max、≤5000 点/批）并经本地队列转发 `MetricBatch`（历史补采走 `Backfill`）。
 - 批量下发 `POST /projects/{projectId}/agents/deploy` 创建 `method=agent` 任务，节点按 vault 凭据类型经 SSH/WinRM 探测目标系统后执行同一安装脚本与 `cma-agent --capabilities`，结果经 `AgentInstallBatch` 回传：回退轮询的主机写 `host.agent_mode/agent_fallback` 并在 `flags` 追加「依赖不完整」；3.2.2 不支持或 Windows 原生 Agent 未实现的主机自动跳过并创建无代理回退任务（T3-02）。

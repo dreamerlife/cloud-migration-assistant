@@ -65,6 +65,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -340,6 +342,17 @@ class CollectTaskIT extends IntegrationTestBase {
         return count == null ? 0 : count;
     }
 
+    private void awaitTrue(BooleanSupplier condition, String message) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (condition.getAsBoolean()) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        assertTrue(condition.getAsBoolean(), message);
+    }
+
     @Test
     void createsResolvesTargetsDispatchesAndEnforcesPermissions() throws Exception {
         Account manager = account("create");
@@ -558,7 +571,7 @@ class CollectTaskIT extends IntegrationTestBase {
     }
 
     @Test
-    void autoDeletesCredentialWhenTaskReachesTerminalState() throws Exception {
+    void autoDeletesCredentialOnlyWhenTaskCompleted() throws Exception {
         Account manager = account("autodelete");
         String projectId = createProject(manager, "凭据自动删除项目");
         Account engineer = member(manager, projectId, "ENGINEER", "autodelete-engineer");
@@ -573,12 +586,49 @@ class CollectTaskIT extends IntegrationTestBase {
 
         accept(node, taskEvent(taskId, "completed", 100, 1, List.of()));
 
-        assertEquals(0, countRows("credential", "project_id = ? and alias = 'auto-ssh'",
-                UUID.fromString(projectId)), "任务结束后 autoDelete 凭据应删除");
-        assertTrue(node.deletedAliases.contains("auto-ssh"), "节点 vault 凭据也应删除");
-        assertEquals("auto_delete", jdbc.queryForObject(
-                "select detail->>'action' from audit_log where project_id = ? and action = 'CREDENTIAL_USE'"
-                        + " order by created_at desc limit 1", String.class, UUID.fromString(projectId)));
+        UUID projectUuid = UUID.fromString(projectId);
+        awaitTrue(() -> node.deletedAliases.contains("auto-ssh")
+                        && countRows("credential", "project_id = ? and alias = 'auto-ssh'", projectUuid) == 0
+                        && countRows("audit_log", "project_id = ? and action = 'CREDENTIAL_USE'"
+                        + " and detail->>'action' = 'auto_delete'", projectUuid) == 1,
+                "任务成功状态落库后应异步删除节点 vault 与控制台凭据元数据");
+        ResponseEntity<JsonNode> remaining = call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/credentials",
+                engineer.token(), null);
+        assertFalse(remaining.getBody().path("data").findValuesAsText("alias").contains("auto-ssh"),
+                "新建任务凭据下拉不应再出现已自动删除的凭据");
+    }
+
+    @Test
+    void failedTaskKeepsAutoDeleteCredential() throws Exception {
+        Account manager = account("autokeep");
+        String projectId = createProject(manager, "凭据失败保留项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "autokeep-engineer");
+        String nodeId = registerNode(projectId, engineer, "collect");
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "keep-ssh", true);
+
+        String taskId = createTask(projectId, engineer,
+                taskBody("失败保留任务", nodeId, "ssh", List.of("10.0.0.5"), "keep-ssh"))
+                .getBody().path("data").path("id").asText();
+
+        accept(node, taskEvent(taskId, "failed", 100, 1,
+                List.of(HostFailure.newBuilder().setTarget("10.0.0.5").setReason("network_unreachable")
+                        .setDetail("unreachable").build())));
+        Thread.sleep(300);
+
+        UUID projectUuid = UUID.fromString(projectId);
+        assertEquals("failed", call(HttpMethod.GET, tasksPath(projectId) + "/" + taskId, engineer.token(), null)
+                .getBody().path("data").path("status").asText());
+        assertEquals(1, countRows("credential", "project_id = ? and alias = 'keep-ssh'", projectUuid),
+                "任务失败不删除 autoDelete 凭据");
+        assertFalse(node.deletedAliases.contains("keep-ssh"), "节点 vault 不应收到删除请求");
+        assertEquals(0, countRows("audit_log", "project_id = ? and action = 'CREDENTIAL_USE'"
+                + " and detail->>'action' = 'auto_delete'", projectUuid));
+        ResponseEntity<JsonNode> remaining = call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/credentials",
+                engineer.token(), null);
+        assertTrue(remaining.getBody().path("data").findValuesAsText("alias").contains("keep-ssh"),
+                "失败任务后凭据仍可用于新建任务");
     }
 
     @Test

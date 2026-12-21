@@ -81,8 +81,9 @@ cma:
     collect-task-stream-interval-ms: ${CMA_COLLECT_TASK_STREAM_INTERVAL_MS:2000}  # 采集任务 SSE 推送比对周期
     collect-task-stream-max-subscribers: ${CMA_COLLECT_TASK_STREAM_MAX_SUBSCRIBERS:20} # 单个项目的采集任务 SSE 订阅上限
   agent:
-    default-server-addr: ${CMA_AGENT_DEFAULT_SERVER_ADDR:127.0.0.1:8443}      # Agent 默认上报的采集节点地址 host:8443（T3-02）
-    default-console-url: ${CMA_AGENT_DEFAULT_CONSOLE_URL:http://127.0.0.1:8080} # 生成一键安装命令的控制台地址（T3-02）
+    default-server-addr: ${CMA_AGENT_DEFAULT_SERVER_ADDR:}       # Agent 默认上报的采集节点地址 host:8443（T3-02；未配置由工程师在页面填写）
+    default-console-url: ${CMA_AGENT_DEFAULT_CONSOLE_URL:}       # 生成一键安装命令的控制台地址（T3-02；页面优先使用当前访问地址）
+    default-insecure: ${CMA_AGENT_DEFAULT_INSECURE:false}        # 生成一键安装命令时是否跳过控制台证书校验（自签证书私有化部署，T3-02）
     agent-dist-dir: ${CMA_AGENT_DIST_DIR:${cma.node-gateway.node-dist-dir:node-dist}} # Agent 安装包目录（随控制台镜像发布，与 cma-node 共用 node-dist）
   node-gateway:
     heartbeat-seconds: 30                 # Welcome 下发给节点的心跳间隔，控制台 90 秒未收到判定离线

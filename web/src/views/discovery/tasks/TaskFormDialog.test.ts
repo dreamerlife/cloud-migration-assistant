@@ -11,7 +11,7 @@ const taskApi = vi.hoisted(() => ({
   cancel: vi.fn()
 }))
 const credentialApi = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn() }))
-const agentApi = vi.hoisted(() => ({ createInstallToken: vi.fn(), deploy: vi.fn() }))
+const agentApi = vi.hoisted(() => ({ installInfo: vi.fn(), createInstallToken: vi.fn(), deploy: vi.fn() }))
 const cloudSyncApi = vi.hoisted(() => ({
   trigger: vi.fn(),
   listResources: vi.fn(),
@@ -150,6 +150,11 @@ describe('新建采集任务弹窗', () => {
       }
     ])
     taskApi.create.mockResolvedValue(CREATED)
+    agentApi.installInfo.mockResolvedValue({
+      serverAddr: '10.0.0.10:8443',
+      consoleUrl: '',
+      insecure: false
+    })
   })
 
   it('校验必填项与目标数量上限', async () => {
@@ -283,7 +288,12 @@ describe('新建采集任务弹窗', () => {
     await button(wrapper, '生成命令').trigger('click')
     await flushPromises()
 
-    expect(agentApi.createInstallToken).toHaveBeenCalledWith('p1', { maxUses: 100 })
+    expect(agentApi.createInstallToken).toHaveBeenCalledWith('p1', {
+      maxUses: 100,
+      serverAddr: '10.0.0.10:8443',
+      consoleUrl: window.location.origin,
+      insecure: false
+    })
     expect(message.success).toHaveBeenCalledWith('安装命令已生成')
     const commandArea = wrapper.find<HTMLTextAreaElement>('textarea[readonly]')
     expect(commandArea.element.value).toContain('--token plain-token')

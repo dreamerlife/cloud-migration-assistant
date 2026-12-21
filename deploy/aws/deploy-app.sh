@@ -136,7 +136,25 @@ ensure_node_tls() {
   echo "[cma] node mTLS enabled: grpc_addr=${grpc_addr:-none} sans=${san_items}"
 }
 
+# Agent 一键安装命令的默认控制台地址：未显式配置时按 EC2 公网域名（无则公网 IP）补齐，
+# 目标主机访问控制台走 HTTPS 443（证书 SAN 已覆盖公网域名/IP）。
+ensure_agent_defaults() {
+  local console_url public_dns public_ip host
+  console_url=$(env_get CMA_AGENT_DEFAULT_CONSOLE_URL)
+  if [ -n "$console_url" ]; then
+    return 0
+  fi
+  public_dns=$(imds public-hostname)
+  public_ip=$(imds public-ipv4)
+  host="${public_dns:-$public_ip}"
+  [ -n "$host" ] || return 0
+  console_url="https://${host}"
+  set_env CMA_AGENT_DEFAULT_CONSOLE_URL "$console_url"
+  echo "[cma] set CMA_AGENT_DEFAULT_CONSOLE_URL=${console_url}"
+}
+
 ensure_node_tls
+ensure_agent_defaults
 restore_previous() {
   if [ -n "${PREV_TAG:-}" ]; then
     set_tag "$PREV_TAG"

@@ -227,6 +227,18 @@ func TestBuildInstallCommandValidation(t *testing.T) {
 	if _, err := bad.buildInstallCommand("abcdefghijklmnop1234", "10.0.1.7"); err == nil {
 		t.Fatal("expected invalid server address error")
 	}
+	insecure := New(Options{
+		ConsoleURL: "https://console.example.com",
+		ServerAddr: "10.0.0.5:8443",
+		Insecure:   true,
+	})
+	insecureCmd, err := insecure.buildInstallCommand("abcdefghijklmnop1234", "10.0.1.7")
+	if err != nil {
+		t.Fatalf("buildInstallCommand insecure: %v", err)
+	}
+	if !strings.HasPrefix(insecureCmd, "curl -fsSL -k ") || !strings.Contains(insecureCmd, " --insecure") {
+		t.Fatalf("expected insecure curl and install flag: %s", insecureCmd)
+	}
 }
 
 func TestOpenUsesInjectedSession(t *testing.T) {

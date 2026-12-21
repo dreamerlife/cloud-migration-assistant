@@ -122,6 +122,16 @@
           <el-form-item label="最大使用次数" :error="fieldErrors.maxUses">
             <el-input-number v-model="form.maxUses" :min="1" :max="1000" :disabled="!!tokenResult" />
           </el-form-item>
+          <el-form-item label="Agent 接入地址" :error="fieldErrors.agentServerAddr">
+            <el-input
+              v-model="form.agentServerAddr"
+              placeholder="caiji-01:8443"
+              :disabled="!!tokenResult"
+            />
+          </el-form-item>
+          <el-form-item label="控制台证书">
+            <el-checkbox v-model="form.agentInsecure" :disabled="!!tokenResult">跳过校验</el-checkbox>
+          </el-form-item>
           <template v-if="tokenResult">
             <el-form-item label="安装命令">
               <el-input :model-value="tokenResult.installCommand ?? ''" type="textarea" :rows="4" readonly />
@@ -424,6 +434,8 @@
     agentMode: 'command' as AgentMode,
     agentDeployMethod: 'ssh' as CollectTaskCreateMethod,
     maxUses: 100,
+    agentServerAddr: '',
+    agentInsecure: false,
     fallbackToAgentless: true,
     cloudProvider: 'aliyun' as CloudProvider,
     cloudRegions: [] as string[],
@@ -485,6 +497,17 @@
     }
   }
 
+  async function loadAgentInstallInfo() {
+    if (!props.projectId) return
+    try {
+      const info = await agentApi.installInfo(props.projectId)
+      if (!form.agentServerAddr) form.agentServerAddr = info.serverAddr ?? ''
+      form.agentInsecure = info.insecure ?? false
+    } catch {
+      // 读取失败时保留默认值，由工程师手工填写接入地址
+    }
+  }
+
   function resetForm() {
     form.name = ''
     form.method = 'ssh'
@@ -498,6 +521,8 @@
     form.agentMode = 'command'
     form.agentDeployMethod = 'ssh'
     form.maxUses = 100
+    form.agentServerAddr = ''
+    form.agentInsecure = false
     form.fallbackToAgentless = true
     form.cloudProvider = 'aliyun'
     form.cloudRegions = []
@@ -525,6 +550,7 @@
       }
       resetForm()
       void loadCredentials()
+      void loadAgentInstallInfo()
     },
     { immediate: true }
   )
@@ -631,6 +657,7 @@
     }
     if (form.method === 'agent' && form.agentMode === 'command') {
       if (!form.maxUses || form.maxUses < 1 || form.maxUses > 1000) errors.maxUses = '范围为 1 ~ 1000'
+      if (!form.agentServerAddr.trim()) errors.agentServerAddr = '请填写 Agent 接入地址'
       return errors
     }
     if (form.method === 'agent') {
@@ -689,9 +716,13 @@
         visible.value = false
         emit('created', created)
       } else if (form.method === 'agent' && form.agentMode === 'command') {
+        const consoleUrl = typeof window === 'undefined' ? '' : window.location.origin
         tokenResult.value = await agentApi.createInstallToken(props.projectId, {
           ...(form.nodeId ? { nodeId: form.nodeId } : {}),
-          maxUses: form.maxUses
+          maxUses: form.maxUses,
+          serverAddr: form.agentServerAddr.trim(),
+          consoleUrl,
+          insecure: form.agentInsecure
         })
         ElMessage.success('安装命令已生成')
       } else if (form.method === 'agent') {

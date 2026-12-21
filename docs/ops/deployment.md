@@ -65,6 +65,7 @@ docker compose exec -T postgres sh /docker-entrypoint-initdb.d/01-app-role.sh
 - GitHub Environment `production` 配置变量 `AWS_ROLE_ARN`、`AWS_REGION`、`EC2_INSTANCE_ID`；分支策略限制 `main`。
 - `.github/workflows/deploy.yml` 在 `ci` 对 `main` 成功后触发，将 `docker-compose.app.yml` 与 `deploy-app.sh` 经 SSM 下发到应用主机 `/opt/cma` 执行；支持 `workflow_dispatch` 手动重试/指定 SHA。
 - 应用主机 `.env` 中 `DB_HOST`、`REDIS_HOST`、`MINIO_ENDPOINT` 指向中间件主机内网 IP；中间件主机 `.env` 设置 `CMA_MIDDLEWARE_BIND_IP`，端口只对应用主机安全组/内网开放，不暴露公网。
+- Agent 一键安装（`CMA_AGENT_*`）：`deploy-app.sh` 在 `CMA_AGENT_DEFAULT_CONSOLE_URL` 为空时按 EC2 公网域名（无则公网 IP）写入 `https://<host>`；采集节点可达地址写入 `CMA_AGENT_DEFAULT_SERVER_ADDR=<节点可达地址>:8443`（多节点或跨网络环境按实际组织，页面表单可修改）；控制台为自签证书时设置 `CMA_AGENT_DEFAULT_INSECURE=true`，生成命令附带 `curl -k` 与 `--insecure`。节点侧批量下发需在 `node.yaml` 配置 `agent_server_addr`、`agent_install_console` 与（自签时）`agent_install_insecure: true`。
 - 应用主机首次部署前需准备 `.env`、自签或正式 TLS 证书 `certs/tls.crt`/`tls.key` 与节点 CA `data/console/ca`；SSM 角色须附加 `AmazonSSMManagedInstanceCore`。
 - `deploy-app.sh` 每次部署用节点 CA 自动签发节点 gRPC 服务端证书到 `certs/node-tls/`（SAN 覆盖 `CMA_NODE_PUBLIC_GRPC_ADDR` 与 EC2 公/私网地址），并在 `.env` 启用 `GRPC_TLS_ENABLED=true`；节点连接报 `tls: first record does not look like a TLS handshake` 时先检查部署日志与 `certs/node-tls`（见 `deploy/aws/README.md`）。
 - 部署失败时 `deploy-app.sh` 自动恢复上一 `CMA_VERSION` 并重新启动；Flyway 已执行新迁移时回滚旧应用镜像可能不兼容新 schema，需按迁移兼容策略处理。
