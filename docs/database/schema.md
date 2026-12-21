@@ -426,6 +426,7 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | ts | `timestamptz` | not null | — |
 | avg | `double` | precision not null | — |
 | max | `double` | precision not null | — |
+| （索引） | `ux_metric_1m_tenant_host_metric_ts` | `unique (tenant_id, host_id, metric, ts)` | V16 唯一索引，支持 COPY + 幂等 upsert 与按租户/主机/指标/时间范围查询 |
 
 ### metric_stat
 
@@ -623,7 +624,7 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 |---|---|
 | `assessment_version_immutable` 触发器 | 禁止更新与删除定版快照；仅在会话参数 `cma.purge = on` 时允许（项目到期删除流程） |
 | 行级安全策略 `tenant_isolation` | 作用于全部业务表并启用 FORCE；`tenant`、`app_user`、`invitation`、`node_registration_token`、`node_directory`、`metric_1m`、`audit_log` 等原本就不启用 RLS 的表除外 |
-| 分区维护 | `metric_1m` 每天预建未来 3 天分区，采集周期结束 30 天后删除；`audit_log` 由 `AuditPartitionMaintainer` 每日 02:10 预建当月与下月分区，并删除上界早于「今天 − 180 天」的分区（T3-12、T1-06） |
+| 分区维护 | `metric_1m` 由 `MetricPartitionMaintainer` 在启动与每日 02:15 预建今天（UTC）起未来 3 天日分区（`metric_1m_yyyyMMdd`，属主与主表一致为 `cma_app`）；清理口径：当天及未来分区不删，非空分区逐租户建立 `TenantContext` 校验是否存在 `project.end_date + 30 天 >= 今天` 的有效数据，均已过期才删，空分区在上界 `<= 今天 - 30 天` 时删除；`audit_log` 由 `AuditPartitionMaintainer` 每日 02:10 预建当月与下月分区，并删除上界早于「今天 − 180 天」的分区（T3-12、T1-06） |
 
 ### 3.1 多租户隔离的执行方式（T1-02）
 

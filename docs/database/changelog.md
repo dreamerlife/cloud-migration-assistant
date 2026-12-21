@@ -19,3 +19,5 @@
 - **V14 (`V14__permission_incomplete.sql`, T3-08 / D-07)**：`host` 表新增 `permission_incomplete boolean not null default false` 与 `permission_gap_reason varchar(255)`，区分「Linux 只读权限不足」与「Agent 无 eBPF 回退」两种导致「依赖不完整」的原因；未新增表，不涉及 RLS 表清单变更。
 
 - **V15 (`V15__inventory_import.sql`, T3-09 / D-09)**：新增 `inventory_import`（导入暂存与四类比对结果）与 `inventory_adjustment`（字段冲突解决与调整记录），均启用并强制 `FORCE ROW LEVEL SECURITY`，已同步 `DatabaseIT`。
+
+- **V16 (`V16__metric_1m_constraints.sql`, T3-12 / P-01)**：为按天分区表 `metric_1m` 增加唯一索引 `ux_metric_1m_tenant_host_metric_ts (tenant_id, host_id, metric, ts)`，支持 PostgreSQL `COPY` 批量写入后的幂等 upsert 与按租户/主机/指标/时间范围查询；`metric_1m` 保持不启用 RLS，由仓储层显式校验并过滤 `tenant_id`；分区由 `MetricPartitionMaintainer` 在启动与每日 02:15 预建今天（UTC）起未来 3 天分区并按项目采集周期结束 30 天后清理。
