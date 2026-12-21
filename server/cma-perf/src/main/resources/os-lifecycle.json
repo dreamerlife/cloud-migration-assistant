@@ -1,0 +1,31 @@
+{
+  "version": "2026.12",
+  "checkedAt": "2026-12-20",
+  "source": "PRD 3.2.2 / vendor official lifecycle notices (endoflife.date verified)",
+  "entries": [
+    {"os": "centos", "version": "6", "eol": "2020-11-30"},
+    {"os": "centos", "version": "7", "eol": "2024-06-30"},
+    {"os": "centos", "version": "8", "eol": "2021-12-31"},
+    {"os": "rhel", "version": "6", "eol": "2020-11-30"},
+    {"os": "rhel", "version": "7", "eol": "2024-06-30"},
+    {"os": "rhel", "version": "8", "eol": "2029-05-31"},
+    {"os": "rhel", "version": "9", "eol": "2032-05-31"},
+    {"os": "ubuntu", "version": "18.04", "eol": "2023-05-31"},
+    {"os": "ubuntu", "version": "20.04", "eol": "2025-05-29"},
+    {"os": "ubuntu", "version": "22.04", "eol": "2027-04-01"},
+    {"os": "ubuntu", "version": "24.04", "eol": "2029-05-31"},
+    {"os": "debian", "version": "10", "eol": "2024-06-30"},
+    {"os": "debian", "version": "11", "eol": "2026-08-31"},
+    {"os": "debian", "version": "12", "eol": "2028-06-10"},
+    {"os": "windows server", "version": "2008 r2", "eol": "2020-01-14"},
+    {"os": "windows server", "version": "2012 r2", "eol": "2023-10-10"},
+    {"os": "windows server", "version": "2016", "eol": "2027-01-12"},
+    {"os": "windows server", "version": "2019", "eol": "2029-01-09"},
+    {"os": "windows server", "version": "2022", "eol": "2031-10-14"},
+    {"os": "openeuler", "version": "20.03", "eol": "2024-03-31"},
+    {"os": "openeuler", "version": "22.03", "eol": "2026-03-31"},
+    {"os": "openeuler", "version": "24.03", "eol": "2028-03-31"},
+    {"os": "kylin", "version": "v10", "eol": "2029-12-31"},
+    {"os": "uos", "version": "v20", "eol": "2029-12-31"}
+  ]
+}
