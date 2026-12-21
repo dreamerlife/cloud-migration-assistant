@@ -587,6 +587,74 @@ class CloudSyncIT extends IntegrationTestBase {
         assertEquals(2, supplements.getBody().path("data").size());
     }
 
+    @Test
+    void ctyunSyncTriggerAndIngestReusesCloudFramework() throws Exception {
+        Account manager = account("ctyun-sync");
+        String projectId = createProject(manager, "天翼云同步项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "ctyun-sync-engineer");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "ct-ro", "cloud_ak_sk", "CT-AK-MARKER", "CT-SK-MARKER");
+        UUID projectUuid = UUID.fromString(projectId);
+
+        ResponseEntity<JsonNode> triggered = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/cloud-sync",
+                engineer.token(), triggerBody(nodeId, "ctyun", List.of("200000001790"), "ct-ro", 14));
+        assertEquals(HttpStatus.OK, triggered.getStatusCode(), String.valueOf(triggered.getBody()));
+        JsonNode taskData = triggered.getBody().path("data");
+        assertEquals("cloud_api", taskData.path("method").asText());
+        assertEquals(List.of("ctyun:200000001790"), textList(taskData.path("targets")));
+        assertEquals(1, node.receivedTasks.size());
+        assertEquals(List.of("ctyun:200000001790"), node.receivedTasks.get(0).getTargetsList());
+        assertEquals(List.of("cloud_resources", "metrics"), node.receivedTasks.get(0).getItemsList());
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC'", projectUuid));
+
+        String payload = "{"
+                + "\"system\":{\"hostname\":\"ct-app-1\",\"os_name\":\"CentOS 7.9\"},"
+                + "\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592},"
+                + "\"cloud\":{\"provider\":\"ctyun\",\"region\":\"200000001790\",\"instance_id\":\"ct-ecs-1\"},"
+                + "\"cloud_resources\":{"
+                + "  \"disks\":[{\"id\":\"disk-ct-1\",\"name\":\"data\"}],"
+                + "  \"vpcs\":[{\"id\":\"vpc-ct-1\",\"name\":\"ct-vpc\"}]"
+                + "},"
+                + "\"supplements\":["
+                + "  {\"item\":\"对象存储桶对象数、容量\",\"reason\":\"ZOS 对象数/容量接口未确认\","
+                + "\"fallback\":\"customer_import\"},"
+                + "  {\"item\":\"内存/磁盘使用率监控\",\"reason\":\"依赖 UVP VMTools 或监控 Agent\","
+                + "\"fallback\":\"host_collect\"}"
+                + "]}";
+        sendHostBatch(node, 1, cloudRecord("10.40.0.10", "ct-app-1", payload));
+
+        Map<String, Object> host = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForMap(
+                "select hostname, os_name, vcpu, sources from host where project_id = ? and ip = '10.40.0.10'::inet",
+                projectUuid));
+        assertEquals("ct-app-1", host.get("hostname"));
+        assertEquals("CentOS 7.9", host.get("os_name"));
+        assertEquals(4, host.get("vcpu"));
+        assertTrue(String.valueOf(host.get("sources")).contains("cloud_api"));
+
+        assertEquals(2, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_resource", "project_id = ? and provider = 'ctyun'", projectUuid)));
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_sync_supplement",
+                        "project_id = ? and provider = 'ctyun' and fallback = 'customer_import'", projectUuid)));
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_sync_supplement",
+                        "project_id = ? and provider = 'ctyun' and fallback = 'host_collect'", projectUuid)));
+
+        ResponseEntity<JsonNode> resources = call(HttpMethod.GET,
+                "/api/v1/projects/" + projectId + "/cloud-resources?provider=ctyun&resourceKind=disk",
+                engineer.token(), null);
+        assertEquals(HttpStatus.OK, resources.getStatusCode(), String.valueOf(resources.getBody()));
+        assertEquals(1, resources.getBody().path("data").size());
+        assertEquals("disk-ct-1", resources.getBody().path("data").get(0).path("resourceId").asText());
+
+        ResponseEntity<JsonNode> supplements = call(HttpMethod.GET,
+                "/api/v1/projects/" + projectId + "/cloud-supplements?provider=ctyun", engineer.token(), null);
+        assertEquals(HttpStatus.OK, supplements.getStatusCode(), String.valueOf(supplements.getBody()));
+        assertEquals(2, supplements.getBody().path("data").size());
+    }
+
     private int countRows(String table, String where, Object... args) {
         Integer count = jdbc.queryForObject("select count(*) from " + table + " where " + where, Integer.class, args);
         return count == null ? 0 : count;
