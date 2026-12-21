@@ -32,16 +32,18 @@ type ProviderFactory func(creds Credentials, opts Options) (Provider, error)
 type SyncOptions struct {
 	Credentials CredentialLookup
 	Factories   map[ProviderKind]ProviderFactory
-	HTTPTimeout time.Duration
-	Logf        func(format string, args ...any)
+	// ProviderOptions 透传给各云 Provider 的选项（测试可注入 mock Transport/假时钟/重试策略；生产留空）。
+	ProviderOptions Options
+	Logf            func(format string, args ...any)
 }
 
 // SyncCollector 实现 executor.Collector，处理 CollectTask(method="cloud_api")。
 // Target 格式为 "<provider>:<region>"，例如 "aliyun:cn-hangzhou"。
 type SyncCollector struct {
-	creds     CredentialLookup
-	factories map[ProviderKind]ProviderFactory
-	logf      func(format string, args ...any)
+	creds           CredentialLookup
+	factories       map[ProviderKind]ProviderFactory
+	providerOptions Options
+	logf            func(format string, args ...any)
 }
 
 // NewSyncCollector 创建云 API 同步执行器。
@@ -55,9 +57,10 @@ func NewSyncCollector(opts SyncOptions) *SyncCollector {
 		logf = func(string, ...any) {}
 	}
 	return &SyncCollector{
-		creds:     opts.Credentials,
-		factories: factories,
-		logf:      logf,
+		creds:           opts.Credentials,
+		factories:       factories,
+		providerOptions: opts.ProviderOptions,
+		logf:            logf,
 	}
 }
 
@@ -119,9 +122,11 @@ func (c *SyncCollector) Collect(ctx context.Context, req executor.Request, _ exe
 		Region:    region,
 		ProjectID: cred.ProjectID,
 	}
-	prov, err := factory(creds, Options{Logf: func(format string, args ...any) {
+	providerOpts := c.providerOptions
+	providerOpts.Logf = func(format string, args ...any) {
 		c.logf("%s", Redact(fmt.Sprintf(format, args...)))
-	}})
+	}
+	prov, err := factory(creds, providerOpts)
 	if err != nil {
 		return executor.CollectResult{}, fmt.Errorf("cloud: init %s/%s: %s", providerKind, region, Redact(err.Error()))
 	}

@@ -455,6 +455,70 @@ class CloudSyncIT extends IntegrationTestBase {
                 "cloud_sync_supplement", "project_id = ? and region = 'cn-shanghai'", projectUuid)));
     }
 
+    @Test
+    void huaweiSyncTriggerAndIngestReusesCloudFramework() throws Exception {
+        Account manager = account("huawei-sync");
+        String projectId = createProject(manager, "华为云同步项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "huawei-sync-engineer");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "hw-ro", "cloud_ak_sk", "HW-AK-MARKER", "HW-SK-MARKER");
+        UUID projectUuid = UUID.fromString(projectId);
+
+        ResponseEntity<JsonNode> triggered = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/cloud-sync",
+                engineer.token(), triggerBody(nodeId, "huawei", List.of("cn-north-4"), "hw-ro", 14));
+        assertEquals(HttpStatus.OK, triggered.getStatusCode(), String.valueOf(triggered.getBody()));
+        JsonNode taskData = triggered.getBody().path("data");
+        assertEquals("cloud_api", taskData.path("method").asText());
+        assertEquals(List.of("huawei:cn-north-4"), textList(taskData.path("targets")));
+        assertEquals(1, node.receivedTasks.size());
+        assertEquals(List.of("huawei:cn-north-4"), node.receivedTasks.get(0).getTargetsList());
+        assertEquals(List.of("cloud_resources", "metrics"), node.receivedTasks.get(0).getItemsList());
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC'", projectUuid));
+
+        String payload = "{"
+                + "\"system\":{\"hostname\":\"hw-app-1\",\"os_name\":\"EulerOS 2.0\"},"
+                + "\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592},"
+                + "\"cloud\":{\"provider\":\"huawei\",\"region\":\"cn-north-4\",\"instance_id\":\"s-1\"},"
+                + "\"cloud_resources\":{"
+                + "  \"disks\":[{\"id\":\"vol-1\",\"name\":\"data\"}],"
+                + "  \"buckets\":[{\"name\":\"obs-hw-bucket\",\"object_count\":20,\"size_bytes\":2048}]"
+                + "},"
+                + "\"supplements\":[{\"item\":\"内存/磁盘使用率监控\",\"reason\":\"Telescope Agent 未安装\","
+                + "\"fallback\":\"host_collect\"}]"
+                + "}";
+        sendHostBatch(node, 1, cloudRecord("10.20.0.10", "hw-app-1", payload));
+
+        Map<String, Object> host = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForMap(
+                "select hostname, os_name, vcpu, sources from host where project_id = ? and ip = '10.20.0.10'::inet",
+                projectUuid));
+        assertEquals("hw-app-1", host.get("hostname"));
+        assertEquals("EulerOS 2.0", host.get("os_name"));
+        assertEquals(4, host.get("vcpu"));
+        assertTrue(String.valueOf(host.get("sources")).contains("cloud_api"));
+
+        assertEquals(2, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_resource", "project_id = ? and provider = 'huawei'", projectUuid)));
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_sync_supplement",
+                        "project_id = ? and provider = 'huawei' and fallback = 'host_collect'", projectUuid)));
+
+        ResponseEntity<JsonNode> resources = call(HttpMethod.GET,
+                "/api/v1/projects/" + projectId + "/cloud-resources?provider=huawei&resourceKind=bucket",
+                engineer.token(), null);
+        assertEquals(HttpStatus.OK, resources.getStatusCode(), String.valueOf(resources.getBody()));
+        assertEquals(1, resources.getBody().path("data").size());
+        assertEquals("obs-hw-bucket", resources.getBody().path("data").get(0).path("resourceId").asText());
+
+        ResponseEntity<JsonNode> supplements = call(HttpMethod.GET,
+                "/api/v1/projects/" + projectId + "/cloud-supplements?provider=huawei", engineer.token(), null);
+        assertEquals(HttpStatus.OK, supplements.getStatusCode(), String.valueOf(supplements.getBody()));
+        assertEquals(1, supplements.getBody().path("data").size());
+        assertEquals("host_collect", supplements.getBody().path("data").get(0).path("fallback").asText());
+        assertTrue(supplements.getBody().path("data").get(0).path("reason").asText().contains("Telescope"));
+    }
+
     private int countRows(String table, String where, Object... args) {
         Integer count = jdbc.queryForObject("select count(*) from " + table + " where " + where, Integer.class, args);
         return count == null ? 0 : count;
