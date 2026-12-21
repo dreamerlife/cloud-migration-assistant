@@ -428,6 +428,23 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | max | `double` | precision not null | — |
 | （索引） | `ux_metric_1m_tenant_host_metric_ts` | `unique (tenant_id, host_id, metric, ts)` | V16 唯一索引，支持 COPY + 幂等 upsert 与按租户/主机/指标/时间范围查询 |
 
+### metric_gap
+
+性能指标缺失时段（连续无数据 > 1 小时，P-03，V17）；启用并强制行级安全（`FORCE ROW LEVEL SECURITY`），供 T3-16 性能曲线在前端标灰渲染。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | — |
+| host_id | `uuid` | not null references host(id) | — |
+| start_ts | `timestamptz` | not null | 缺口起点（含最后一条连续样本时间） |
+| end_ts | `timestamptz` | not null | 缺口终点 |
+| created_at | `timestamptz` | not null default now() | — |
+| updated_at | `timestamptz` | not null default now() | — |
+| （约束） | `unique (tenant_id, host_id, start_ts)` | — | 幂等 upsert |
+| （索引） | `idx_metric_gap_tenant_host_range` | `(tenant_id, host_id, start_ts, end_ts)` | 按主机时间范围查询缺失时段 |
+
 ### metric_stat
 
 统计值：平均值、P95、峰值（P-02）

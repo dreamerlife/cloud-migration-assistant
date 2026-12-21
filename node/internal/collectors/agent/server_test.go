@@ -46,6 +46,18 @@ func (m *memMetricSink) Consume(_ string, pts []*nodev1.MetricPoint) {
 	m.mu.Unlock()
 }
 
+type backfillMetricSink struct {
+	memMetricSink
+	backfilled int
+}
+
+func (m *backfillMetricSink) Backfill(_ string, pts []*nodev1.MetricPoint) (int, int, error) {
+	m.mu.Lock()
+	m.backfilled += len(pts)
+	m.mu.Unlock()
+	return len(pts), 1, nil
+}
+
 type mapTokenValidator struct {
 	mu     sync.Mutex
 	tokens map[string]int
@@ -419,5 +431,78 @@ func TestAgentServer_MetricSinkOwnsEnqueueSkipsRawForward(t *testing.T) {
 	defer rep.mu.Unlock()
 	if len(rep.msgs) != 0 {
 		t.Fatalf("expected 0 raw metric messages forwarded when MetricSinkOwnsEnqueue=true, got %d", len(rep.msgs))
+	}
+}
+
+func TestAgentServer_RoutesHistoricalMetricsToBackfill(t *testing.T) {
+	ca, caKey, caPEM := makeTestCA(t)
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(caPEM)
+
+	serverCert := makeSignedCert(t, ca, caKey, "127.0.0.1", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), true)
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{serverCert},
+		ClientCAs:    pool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+	}
+
+	rep := &memReporter{}
+	sink := &backfillMetricSink{}
+	gs, _, lis, err := StartAgentGRPCServer("127.0.0.1:0", tlsCfg, AgentServerOptions{
+		Reporter:              rep,
+		MetricSink:            sink,
+		MetricSinkOwnsEnqueue: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gs.Stop()
+	go func() { _ = gs.Serve(lis) }()
+
+	clientCert := makeSignedCert(t, ca, caKey, "agent:10.0.1.21", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), false)
+	clientTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{clientCert}, RootCAs: pool, ServerName: "127.0.0.1"}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	stream, err := nodev1.NewAgentServiceClient(conn).Report(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTS := time.Now().Add(-50 * time.Minute).Unix()
+	if err := stream.Send(&nodev1.AgentReport{
+		HostIp:      "10.0.1.21",
+		Metrics:     []*nodev1.MetricPoint{{HostIp: "10.0.1.21", Metric: "cpu", Ts: oldTS, Avg: 10, Max: 10}},
+		CollectedAt: oldTS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	liveTS := time.Now().Unix()
+	if err := stream.Send(&nodev1.AgentReport{
+		HostIp:      "10.0.1.21",
+		Metrics:     []*nodev1.MetricPoint{{HostIp: "10.0.1.21", Metric: "cpu", Ts: liveTS, Avg: 20, Max: 20}},
+		CollectedAt: liveTS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.CloseAndRecv(); err != nil {
+		t.Fatal(err)
+	}
+
+	sink.mu.Lock()
+	consumed, backfilled := sink.count, sink.backfilled
+	sink.mu.Unlock()
+	if consumed != 1 || backfilled != 1 {
+		t.Fatalf("expected 1 live consumed and 1 historical backfilled, got consumed=%d backfilled=%d", consumed, backfilled)
+	}
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if len(rep.msgs) != 0 {
+		t.Fatalf("expected 0 raw metric messages forwarded, got %d", len(rep.msgs))
 	}
 }

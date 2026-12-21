@@ -492,3 +492,102 @@ func TestSplitMetricBatches_ClampsAbove5000(t *testing.T) {
 		t.Fatalf("expected clamp to 5000, got %d batches (%d, %d)", len(batches), len(batches[0]), len(batches[1]))
 	}
 }
+
+func TestAggregator_BackfillWithin90MinutesAndDropsOlder(t *testing.T) {
+	base := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	now := base.Add(65 * time.Minute) // 断网恢复并稍晚于最后采样点
+	enq := &memEnqueuer{}
+	agg := New(Options{
+		Enqueuer:        enq,
+		AllowedLateness: 30 * time.Second,
+		MaxLateDrop:     90 * time.Minute,
+		Now:             func() time.Time { return now },
+	})
+
+	// 先推进水位到 11:03，模拟正常窗口已经封口。
+	if _, _, err := agg.FlushExpired(now); err != nil {
+		t.Fatalf("flush expired: %v", err)
+	}
+
+	// 模拟 50 分钟断网补采（10:10..10:59 共 50 分钟），以及 1 條 2 小时前超期样本（09:00 前）。
+	var pts []*nodev1.MetricPoint
+	for m := 10; m < 60; m++ {
+		pts = append(pts, &nodev1.MetricPoint{
+			HostIp: "10.0.0.5",
+			Metric: MetricCPU,
+			Ts:     base.Add(time.Duration(m) * time.Minute).Unix(),
+			Avg:    float64(m),
+			Max:    float64(m + 5),
+		})
+	}
+	// 超出 90 分钟回溯上限（now - 100m）
+	pts = append(pts, &nodev1.MetricPoint{
+		HostIp: "10.0.0.5",
+		Metric: MetricCPU,
+		Ts:     now.Add(-100 * time.Minute).Unix(),
+		Avg:    99,
+		Max:    99,
+	})
+
+	flushed, batches, err := agg.Backfill("10.0.0.5", pts)
+	if err != nil {
+		t.Fatalf("backfill failed: %v", err)
+	}
+	if flushed != 50 || batches != 1 {
+		t.Fatalf("expected 50 backfilled points in 1 batch, got %d / %d", flushed, batches)
+	}
+	if agg.Stats().LateDropped != 1 {
+		t.Fatalf("expected 1 late-dropped (>90m), got %d", agg.Stats().LateDropped)
+	}
+	got := enq.allPoints()
+	if got[0].GetTs() != base.Add(10*time.Minute).Unix() || got[len(got)-1].GetTs() != base.Add(59*time.Minute).Unix() {
+		t.Fatalf("unexpected backfill timestamp range")
+	}
+}
+
+func TestAggregator_BackfillMergesOpenBucketAndEmitsSealed(t *testing.T) {
+	base := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	now := base.Add(30 * time.Second)
+	enq := &memEnqueuer{}
+	agg := New(Options{
+		Enqueuer:    enq,
+		MaxLateDrop: 90 * time.Minute,
+		Now:         func() time.Time { return now },
+	})
+
+	// 正常实时样本进入开放分钟桶。
+	agg.Add(Sample{HostIP: "10.0.0.6", Metric: MetricCPU, TS: base.Add(5 * time.Second).Unix(), Value: 10})
+	// 同分钟补采样本应合入开放桶，不立即入队也不产生重复点。
+	flushed, batches, err := agg.Backfill("10.0.0.6", []*nodev1.MetricPoint{{
+		HostIp: "10.0.0.6", Metric: MetricCPU, Ts: base.Add(20 * time.Second).Unix(), Avg: 30, Max: 30,
+	}})
+	if err != nil {
+		t.Fatalf("backfill open bucket: %v", err)
+	}
+	if flushed != 0 || batches != 0 || len(enq.allPoints()) != 0 {
+		t.Fatalf("expected open bucket merge without immediate enqueue, got %d/%d/%d",
+			flushed, batches, len(enq.allPoints()))
+	}
+	if _, _, err := agg.FlushExpired(base.Add(90 * time.Second)); err != nil {
+		t.Fatalf("flush open bucket: %v", err)
+	}
+	got := enq.allPoints()
+	if len(got) != 1 || !almostEqual(got[0].GetAvg(), 20, 1e-12) || got[0].GetMax() != 30 {
+		t.Fatalf("expected merged open bucket avg=20 max=30, got %+v", got)
+	}
+
+	// 水位已推进到 base 分钟；该分钟的迟到补采走封口桶直接补报。
+	now = base.Add(2 * time.Minute)
+	flushed, batches, err = agg.Backfill("10.0.0.6", []*nodev1.MetricPoint{{
+		HostIp: "10.0.0.6", Metric: MetricCPU, Ts: base.Add(30 * time.Second).Unix(), Avg: 50, Max: 55,
+	}})
+	if err != nil {
+		t.Fatalf("backfill sealed bucket: %v", err)
+	}
+	if flushed != 1 || batches != 1 {
+		t.Fatalf("expected sealed backfill point emitted, got %d/%d", flushed, batches)
+	}
+	if got := enq.allPoints(); len(got) != 2 || got[1].GetAvg() != 50 || got[1].GetMax() != 55 {
+		t.Fatalf("unexpected sealed backfill point: %+v", got)
+	}
+}

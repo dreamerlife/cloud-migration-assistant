@@ -45,6 +45,24 @@ func (q *BoundedQueue[T]) Push(v T) {
 	q.items = append(q.items, v)
 }
 
+// Prepend 将一批较旧元素按原顺序放回队首（失败重试时保持时间戳顺序），超出容量时丢弃最旧元素。
+func (q *BoundedQueue[T]) Prepend(items []T) {
+	if len(items) == 0 {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	combined := make([]T, 0, len(items)+len(q.items))
+	combined = append(combined, items...)
+	combined = append(combined, q.items...)
+	if len(combined) > q.maxSize {
+		drop := len(combined) - q.maxSize
+		combined = combined[drop:]
+		q.dropped += uint64(drop)
+	}
+	q.items = combined
+}
+
 // Drain 一次性取出并清空当前队列元素。
 func (q *BoundedQueue[T]) Drain() []T {
 	q.mu.Lock()

@@ -162,7 +162,7 @@ func (r *Reporter) dial(ctx context.Context) (*grpc.ClientConn, error) {
 }
 
 // FlushOnce 建立一次 AgentService.Report 客户端流发送所有缓冲批次（首次携带 capabilities）。
-// 失败时把未确认的批次放回队列，能力标记保持未发送，等待下一次重试。
+// 失败（建连、建流、发送或 Ack 失败）时把全部未确认批次按原顺序放回队列前端，等待下一次重试。
 func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 	batch := r.queue.Drain()
 	r.sentMu.Lock()
@@ -173,9 +173,7 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 	}
 
 	requeue := func(items []*nodev1.AgentReport) {
-		for _, b := range items {
-			r.queue.Push(b)
-		}
+		r.queue.Prepend(items)
 	}
 
 	conn, err := r.dial(ctx)
@@ -206,9 +204,9 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 		sentCount++
 	}
 
-	for i, b := range batch {
+	for _, b := range batch {
 		if err := stream.Send(b); err != nil {
-			requeue(batch[i:])
+			requeue(batch)
 			return err
 		}
 		sentCount++
@@ -216,6 +214,7 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 
 	ack, err := stream.CloseAndRecv()
 	if err != nil {
+		requeue(batch)
 		return err
 	}
 	if needCap {

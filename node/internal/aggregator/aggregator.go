@@ -35,7 +35,7 @@ const (
 	// DefaultAllowedLateness 分钟窗口结束后的默认等待宽限期（吸收轻微乱序/延迟）。
 	DefaultAllowedLateness = 30 * time.Second
 	// DefaultMaxLateDrop 未开始 flush 前允许接纳的最老样本回溯时长（防止异常历史时间戳占满内存）。
-	DefaultMaxLateDrop = 10 * time.Minute
+	DefaultMaxLateDrop = 90 * time.Minute
 	// DefaultMaxOpenBuckets 内存中允许同时保留的最大 (host_ip, metric, bucket_ts) 桶数量。
 	DefaultMaxOpenBuckets = 20000
 	// DefaultMaxPendingRetryPoints 入队失败后暂存内存等待重试的最大点数，防止持久失败时无界增长。
@@ -271,6 +271,84 @@ func (a *Aggregator) Consume(hostIP string, points []*nodev1.MetricPoint) {
 			a.logf("aggregator: flush evicted buckets failed: %v", err)
 		}
 	}
+}
+
+// Backfill 接纳断网重连后补报的历史样本（T3-14，P-03）：
+// 在 MaxLateDrop（默认 90 分钟）窗口内绕过已封口水位，按主机与 UTC 分钟桶聚合。
+// 已封口分钟桶直接以 ≤ MaxBatchPoints 分批写入本地持久队列（原始时间戳不变，控制台幂等 upsert）；
+// 仍处于开放窗口的分钟桶合并进活跃桶，避免与后续正常刷新产生同分钟重复点。
+func (a *Aggregator) Backfill(hostIP string, points []*nodev1.MetricPoint) (int, int, error) {
+	host := strings.TrimSpace(hostIP)
+	nowTS := a.opts.Now().UTC().Unix()
+	minAllowed := int64(0)
+	if a.opts.MaxLateDrop > 0 && nowTS > 0 {
+		minAllowed = AlignMinuteUTC(nowTS - int64(a.opts.MaxLateDrop/time.Second))
+	}
+
+	sealed := make(map[bucketKey]*accum)
+	var evicted []*nodev1.MetricPoint
+	var invalidDropped, lateDropped, accepted uint64
+
+	a.mu.Lock()
+	for _, p := range points {
+		if p == nil {
+			invalidDropped++
+			continue
+		}
+		h := host
+		if h == "" {
+			h = strings.TrimSpace(p.GetHostIp())
+		}
+		avgVal := p.GetAvg()
+		maxVal := p.GetMax()
+		if !isValidObservation(h, p.GetMetric(), p.GetTs(), avgVal, maxVal) {
+			invalidDropped++
+			continue
+		}
+		bucketTS := AlignMinuteUTC(p.GetTs())
+		if minAllowed > 0 && bucketTS < minAllowed {
+			lateDropped++
+			continue
+		}
+		key := bucketKey{hostIP: h, metric: p.GetMetric(), bucketTS: bucketTS}
+		if !a.hasWatermark || bucketTS > a.watermarkTS {
+			// 开放窗口：合入现有分钟桶，与正常 Consume 路径保持一致。
+			if acc, ok := a.buckets[key]; ok {
+				acc.add(avgVal, maxVal)
+				accepted++
+				continue
+			}
+			if len(a.buckets) >= a.opts.MaxOpenBuckets {
+				evicted = append(evicted, a.evictOldestBucketLocked()...)
+			}
+			acc := &accum{}
+			acc.add(avgVal, maxVal)
+			a.buckets[key] = acc
+			accepted++
+			continue
+		}
+		acc := sealed[key]
+		if acc == nil {
+			acc = &accum{}
+			sealed[key] = acc
+		}
+		acc.add(avgVal, maxVal)
+		accepted++
+	}
+	a.stats.InvalidDropped += invalidDropped
+	a.stats.LateDropped += lateDropped
+	a.stats.Accepted += accepted
+	a.mu.Unlock()
+
+	if len(sealed) == 0 && len(evicted) == 0 {
+		return 0, 0, nil
+	}
+	out := evicted
+	for k, acc := range sealed {
+		out = append(out, acc.toPoint(k))
+	}
+	sortPoints(out)
+	return a.enqueuePoints(out)
 }
 
 // Add 添加单条原始样本（Agent 10s 或无代理 60s 采样）。

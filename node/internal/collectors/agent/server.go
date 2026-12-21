@@ -32,6 +32,9 @@ const (
 	DefaultAgentListen = ":8443"
 	// DefaultAgentCertTTL Agent 客户端证书默认有效期（1 年）。
 	DefaultAgentCertTTL = 365 * 24 * time.Hour
+	// agentBackfillThreshold 上报样本时间早于当前时间超过该阈值时视为断网重连后的历史补采（T3-14）。
+	// 与聚合器 30 秒宽限期对齐：阈值内的样本仍由正常聚合路径处理。
+	agentBackfillThreshold = 30 * time.Second
 )
 
 var (
@@ -49,6 +52,11 @@ type EnqueueReporter interface {
 // MetricSink 指标接收端口（供 T3-11 聚合器接线，默认可为空）。
 type MetricSink interface {
 	Consume(hostIP string, points []*nodev1.MetricPoint)
+}
+
+// BackfillMetricSink 可选端口：支持将断网重连后的历史指标样本按原始时间戳补采聚合（T3-14）。
+type BackfillMetricSink interface {
+	Backfill(hostIP string, points []*nodev1.MetricPoint) (int, int, error)
 }
 
 // TokenValidator 校验并消费 Agent 安装令牌（严禁记录明文令牌）。
@@ -413,10 +421,21 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 			}
 		}
 
-		// 3) 指标 -> MetricSink（T3-11 聚合器）；当 MetricSinkOwnsEnqueue=true 时不再重复直发原始样本
+		// 3) 指标 -> MetricSink（T3-11 聚合器）；当 MetricSinkOwnsEnqueue=true 时不再重复直发原始样本。
+		// 断网重连后的历史补采报告（T3-14）走 Backfill，绕过已封口水位按原始时间戳聚合补报。
 		if metrics := report.GetMetrics(); len(metrics) > 0 {
 			if s.metricSink != nil {
-				s.metricSink.Consume(lastHostIP, metrics)
+				if s.metricSinkOwnsEnqueue && isBackfillMetrics(report, metrics, s.now()) {
+					if backfill, ok := s.metricSink.(BackfillMetricSink); ok {
+						if _, _, err := backfill.Backfill(lastHostIP, metrics); err != nil {
+							s.logf("agent server: backfill metrics for %s failed: %v", lastHostIP, err)
+						}
+					} else {
+						s.metricSink.Consume(lastHostIP, metrics)
+					}
+				} else {
+					s.metricSink.Consume(lastHostIP, metrics)
+				}
 			}
 			if (s.metricSink == nil || !s.metricSinkOwnsEnqueue) && s.reporter != nil {
 				msg := &nodev1.NodeMessage{
@@ -430,6 +449,27 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 			}
 		}
 	}
+}
+
+// isBackfillMetrics 判断上报的指标是否属于断网重连后的历史补采样本。
+// 以指标点最早时间戳（缺省取 collected_at）早于当前时间超过 agentBackfillThreshold 判定。
+func isBackfillMetrics(report *nodev1.AgentReport, metrics []*nodev1.MetricPoint, now time.Time) bool {
+	var oldest int64
+	for _, p := range metrics {
+		if p == nil || p.GetTs() <= 0 {
+			continue
+		}
+		if oldest == 0 || p.GetTs() < oldest {
+			oldest = p.GetTs()
+		}
+	}
+	if oldest == 0 && report != nil {
+		oldest = report.GetCollectedAt()
+	}
+	if oldest <= 0 {
+		return false
+	}
+	return now.Unix()-oldest > int64(agentBackfillThreshold/time.Second)
 }
 
 // enrichHostPayload 把 AgentCapabilities 与回退标记（依赖不完整）合入 HostRecord payload JSON。

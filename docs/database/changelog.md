@@ -21,3 +21,5 @@
 - **V15 (`V15__inventory_import.sql`, T3-09 / D-09)**：新增 `inventory_import`（导入暂存与四类比对结果）与 `inventory_adjustment`（字段冲突解决与调整记录），均启用并强制 `FORCE ROW LEVEL SECURITY`，已同步 `DatabaseIT`。
 
 - **V16 (`V16__metric_1m_constraints.sql`, T3-12 / P-01)**：为按天分区表 `metric_1m` 增加唯一索引 `ux_metric_1m_tenant_host_metric_ts (tenant_id, host_id, metric, ts)`，支持 PostgreSQL `COPY` 批量写入后的幂等 upsert 与按租户/主机/指标/时间范围查询；`metric_1m` 保持不启用 RLS，由仓储层显式校验并过滤 `tenant_id`；分区由 `MetricPartitionMaintainer` 在启动与每日 02:15 预建今天（UTC）起未来 3 天分区并按项目采集周期结束 30 天后清理。
+
+- **V17 (`V17__metric_gap.sql`, T3-14 / P-03)**：新增 `metric_gap` 表（`id`、`tenant_id`、`project_id`、`host_id`、`start_ts`、`end_ts`、`created_at`、`updated_at`），记录单台主机连续无数据超过 1 小时的缺失时段供 T3-16 性能曲线标灰渲染；`unique (tenant_id, host_id, start_ts)` 支持幂等替换，索引 `idx_metric_gap_tenant_host_range (tenant_id, host_id, start_ts, end_ts)` 支持按主机时间范围查询；启用并强制 `FORCE ROW LEVEL SECURITY`，策略为 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`，已同步 `DatabaseIT`。

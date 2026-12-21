@@ -82,7 +82,8 @@ Agent ── AgentReport(host_payload_json) ──► 采集节点（配置项�
 Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 ```
 
-- **有界缓冲**：Agent 侧内存队列默认 512 批（`--max-queue`），满时丢弃最旧批次并计数，保证内存 ≤ 100 MB；发送失败时未确认批次放回队列，能力标记保持未发送状态等待重试。
+- **有界缓冲**：Agent 侧内存队列默认 512 批（`--max-queue`），按 10 秒采样周期约可保留 85 分钟已采样未确认数据，满时丢弃最旧批次并计数，保证内存 ≤ 100 MB；建连、建流、发送或 Ack 失败时全部未确认批次按原顺序放回队列前端等待重试，能力标记保持未发送状态等待重试。
+- **断点补采（T3-14）**：断网恢复后 Agent 按原始时间戳顺序重发未确认的指标报告；采集节点对早于当前时间 30 秒以上的历史指标走聚合器 `Backfill`（回溯窗口 90 分钟），已封口分钟桶直接按原始时间戳补报 `MetricBatch`，仍处于开放窗口的分钟桶合并进活跃桶；超过 90 分钟或控制台侧连续无数据超过 1 小时的时段记入 `metric_gap` 供前端标灰。
 - **能力字段**：`AgentCapabilities` 随首次成功上报发送，包含系统/架构/内核、`mode`（`ebpf+poll` 或 `poll`）、`fallback` 与 `fallback_reason`、eBPF/sock_diag/proc_net 可用性及资源上限；控制台按 `fallback=true` 在主机标记「依赖不完整」（T3-03 落库）。
 - **指标**：`MetricPoint` 的 `metric` 取 `cpu` / `mem` / `disk_iops_r` / `disk_iops_w` / `disk_bps_r` / `disk_bps_w` / `disk_used` / `net_rx` / `net_tx`，Agent 10 秒采样一次、无代理 60 秒采样一次；原始样本上报时 `avg = max = 瞬时值`，由节点侧聚合器（T3-11，`node/internal/aggregator`）按主机与 UTC 分钟桶对齐计算 `avg` / `max` 后，经 `MetricBatch`（每批 ≤ 5000 点）通过本地队列以 `seq > 0` 上报。聚合器对乱序/迟到样本设置 30 秒宽限期、10 分钟最老回溯丢弃、活跃桶上限（默认 20000）淘汰与入队失败重试上限（默认 50000 点）；节点关闭时优雅刷新当前所有分钟桶。
 - **连接**：TCP（`/proc/net/tcp{,6}` + `sock_diag` + eBPF 短连接）与已连接状态的 UDP（`/proc/net/udp{,6}`）；`process` 为进程名、`process_args` 为 `/proc/<pid>/cmdline` 启动参数，`protocol` 为 `tcp` / `tcp6` / `udp` / `udp6`；进程信息由 eBPF 事件的进程 ID（tgid）或 socket inode 反查 `/proc/<pid>/fd` 得到。

@@ -18,6 +18,7 @@ type mockAgentServer struct {
 	nodev1.UnimplementedAgentServiceServer
 	received []*nodev1.AgentReport
 	action   string
+	ackErr   error
 }
 
 func (m *mockAgentServer) Report(stream nodev1.AgentService_ReportServer) error {
@@ -27,6 +28,9 @@ func (m *mockAgentServer) Report(stream nodev1.AgentService_ReportServer) error 
 			break
 		}
 		m.received = append(m.received, rep)
+	}
+	if m.ackErr != nil {
+		return m.ackErr
 	}
 	return stream.SendAndClose(&nodev1.AgentAck{Ok: true, ControlAction: m.action})
 }
@@ -109,6 +113,51 @@ func TestReporterFailedFlushKeepsQueueAndCapabilities(t *testing.T) {
 	}
 	if len(mock.received) != 2 || r.Sent() != 2 {
 		t.Fatalf("capabilities resent: received=%d sent=%d", len(mock.received), r.Sent())
+	}
+}
+
+func TestReporterAckFailureRequeuesAllUnconfirmedReportsInOrder(t *testing.T) {
+	lis := bufconn.Listen(1024 * 1024)
+	srv := grpc.NewServer()
+	mock := &mockAgentServer{ackErr: errors.New("ack lost")}
+	nodev1.RegisterAgentServiceServer(srv, mock)
+	go func() { _ = srv.Serve(lis) }()
+	defer srv.Stop()
+
+	r := NewReporter(ReporterConfig{HostIP: "10.0.0.10", MaxQueue: 10}, nil)
+	r.dialFn = func(ctx context.Context) (*grpc.ClientConn, error) {
+		return grpc.NewClient("passthrough:///bufnet",
+			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+		)
+	}
+	r.Enqueue(&nodev1.AgentReport{HostIp: "10.0.0.10", CollectedAt: 101})
+	r.Enqueue(&nodev1.AgentReport{HostIp: "10.0.0.10", CollectedAt: 102})
+	if err := r.FlushOnce(context.Background(), Capabilities{OS: "linux"}); err == nil {
+		t.Fatal("expected ack failure")
+	}
+	if r.QueueLen() != 2 || r.Sent() != 0 {
+		t.Fatalf("queue=%d sent=%d, want 2/0 after ack failure", r.QueueLen(), r.Sent())
+	}
+
+	// 失败重试期间新采样继续入队，重试应保持旧批次在前、新批次在后。
+	r.Enqueue(&nodev1.AgentReport{HostIp: "10.0.0.10", CollectedAt: 103})
+	mock.ackErr = nil
+	mock.received = nil
+	if err := r.FlushOnce(context.Background(), Capabilities{OS: "linux"}); err != nil {
+		t.Fatalf("retry FlushOnce: %v", err)
+	}
+	if r.QueueLen() != 0 || r.Sent() != 4 {
+		t.Fatalf("queue=%d sent=%d, want 0/4 (capabilities + 3 reports)", r.QueueLen(), r.Sent())
+	}
+	// 首个 received 为 capabilities 上报，其后按原时间顺序为 101/102/103。
+	if len(mock.received) != 4 {
+		t.Fatalf("received=%d, want 4", len(mock.received))
+	}
+	for i, want := range []int64{101, 102, 103} {
+		if got := mock.received[i+1].GetCollectedAt(); got != want {
+			t.Fatalf("report[%d] collected_at=%d, want %d", i+1, got, want)
+		}
 	}
 }
 
