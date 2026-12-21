@@ -5,6 +5,7 @@
 ## [未发布]
 
 ### 新增
+- **T3-07 云 API 同步：天翼云（D-02）**：在 `node/cmd/cma-node/main.go` 注册 `cloud.ProviderCtyun`（复用 T3-04 同步框架与 T0-10 `cloud/ctyun.Provider`，仅启用 `userAgentHook` 禁用官方 SDK 默认含 AK 日志的 hook，监控维度键 `uuid`，ZOS 桶统计标记 `Supplements(customer_import)`、UVP VMTools/监控 Agent 标记 `host_collect`）；新增 `node/internal/collectors/cloud/ctyun/sync_test.go` 端到端 mock Transport 测试覆盖 ZOS `RegionNotOrdered` 降级不中断其他资源、缺失项上报与 AK/SK 脱敏。
 - **T3-06 云 API 同步：腾讯云（D-02、ADR-13）核验收尾**：复用 T3-04 同步框架，在 `cma-node` 注册 `cloud.ProviderTencent`（`BaseCpuUsage` 免组件 CPU 指标、内存/磁盘 `MemUsage`/`CvmDiskUsage` 依赖监控组件以 `host_collect` 上报，COS 无直接桶统计 API 以 `customer_import` 上报供 T3-09 导入补齐）；`tencent/sync_test.go` 新增端到端同步测试（真实 `tencent.New` + mock Transport 覆盖 CVM/CBS/VPC/子网/安全组/CLB/EIP/COS 桶/Monitor 指标、`customer_import`/`host_collect` 缺失项、鉴权错误响应中签名与 AK/SK 脱敏不进入 payload/日志）；`CloudSyncIT` 新增腾讯云用例（触发 `tencent:ap-guangzhou` 任务、主机与云盘/COS 桶入库、COS `customer_import` 与监控 `host_collect` 缺失项查询）；同步 `docs/ops/configuration.md`、`docs/api/endpoints.md`、`CHANGELOG.md` 与附录 B。验证：Go `go vet ./...`、`go test ./...` 通过；完整 `mvn -B clean verify`（101 个集成测试）通过。
 
 

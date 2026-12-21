@@ -25,6 +25,7 @@ import (
 	"cma/node/internal/collectors/agentinstall"
 	"cma/node/internal/collectors/cloud"
 	"cma/node/internal/collectors/cloud/aliyun"
+	"cma/node/internal/collectors/cloud/ctyun"
 	"cma/node/internal/collectors/cloud/huawei"
 	"cma/node/internal/collectors/cloud/tencent"
 	"cma/node/internal/collectors/linux"
@@ -118,6 +119,9 @@ func runSession(args []string) {
 	collectorRouter.Register("cloud_api", cloud.NewSyncCollector(cloud.SyncOptions{
 		Credentials: cloudCredentialProvider{service: credentialService},
 		Factories: map[cloud.ProviderKind]cloud.ProviderFactory{
+			cloud.ProviderCtyun: func(creds cloud.Credentials, opts cloud.Options) (cloud.Provider, error) {
+				return ctyun.New(creds, opts)
+			},
 			cloud.ProviderTencent: func(creds cloud.Credentials, opts cloud.Options) (cloud.Provider, error) {
 				return tencent.New(creds, opts)
 			},
