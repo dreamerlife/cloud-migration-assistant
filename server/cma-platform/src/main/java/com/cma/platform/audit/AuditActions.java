@@ -35,6 +35,8 @@ public final class AuditActions {
     public static final String AGENT_INSTALL_TOKEN = "AGENT_INSTALL_TOKEN";
     /** Agent 批量下发（T3-02） */
     public static final String AGENT_DEPLOY = "AGENT_DEPLOY";
+    /** 云 API 同步（T3-04~T3-07） */
+    public static final String CLOUD_SYNC = "CLOUD_SYNC";
     /** 采集命令执行（T2-02） */
     public static final String COLLECT_COMMAND = "COLLECT_COMMAND";
     /** 人工调整（T4） */

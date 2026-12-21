@@ -23,6 +23,8 @@ import (
 	"cma/node/internal/buffer"
 	"cma/node/internal/collectors/agent"
 	"cma/node/internal/collectors/agentinstall"
+	"cma/node/internal/collectors/cloud"
+	"cma/node/internal/collectors/cloud/aliyun"
 	"cma/node/internal/collectors/linux"
 	"cma/node/internal/collectors/windows"
 	"cma/node/internal/config"
@@ -109,6 +111,16 @@ func runSession(args []string) {
 		SSHKnownHostsPath:        cfg.SSHKnownHosts,
 		SSHInsecureIgnoreHostKey: cfg.SSHInsecureIgnoreHostKey,
 		Logf:                     log.Printf,
+	}))
+	// 云 API 同步（T3-04）：复用 T0-10 aliyun.Provider（T3-05~T3-07 可继续注册 huawei/tencent/ctyun）
+	collectorRouter.Register("cloud_api", cloud.NewSyncCollector(cloud.SyncOptions{
+		Credentials: cloudCredentialProvider{service: credentialService},
+		Factories: map[cloud.ProviderKind]cloud.ProviderFactory{
+			cloud.ProviderAliyun: func(creds cloud.Credentials, opts cloud.Options) (cloud.Provider, error) {
+				return aliyun.New(creds, opts)
+			},
+		},
+		Logf: log.Printf,
 	}))
 	taskExecutor := executor.New(collectorRouter, queue, executor.Options{Checkpoints: queue, Logf: log.Printf})
 	taskManager := executor.NewManager(taskExecutor)
@@ -446,4 +458,21 @@ func runRegister(args []string) int {
 	fmt.Printf("请立即备份 %s 所在的数据目录，并启动节点：\n  cma-node --mode %s --config %s\n",
 		*dataDir, result.Mode, result.Config)
 	return 0
+}
+
+// cloudCredentialProvider 把节点 vault 中的凭据适配给云 API 同步执行器（T3-04）。
+type cloudCredentialProvider struct {
+	service *credentials.Service
+}
+
+func (p cloudCredentialProvider) Lookup(alias string) (cloud.Credential, error) {
+	cred, err := p.service.Lookup(alias)
+	if err != nil {
+		return cloud.Credential{}, err
+	}
+	return cloud.Credential{
+		Type:      cred.Type,
+		AccessKey: cred.Username,
+		SecretKey: string(cred.Secret),
+	}, nil
 }

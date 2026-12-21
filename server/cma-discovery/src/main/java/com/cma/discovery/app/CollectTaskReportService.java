@@ -47,6 +47,7 @@ public class CollectTaskReportService {
     private final CredentialService credentials;
     private final ObjectMapper mapper;
     private AgentHostSupportRepository agentHostSupport;
+    private CloudSyncService cloudSyncService;
     private final Clock clock;
 
     public CollectTaskReportService(CollectTaskRepository tasks, HostReportRepository hosts,
@@ -111,6 +112,11 @@ public class CollectTaskReportService {
         this.agentHostSupport = agentHostSupport;
     }
 
+    @Autowired(required = false)
+    public void setCloudSyncService(CloudSyncService cloudSyncService) {
+        this.cloudSyncService = cloudSyncService;
+    }
+
     /** 应用节点上报的主机采集结果（HostBatch）：校验来源枚举与 payload 后合并落库 */
     public void applyHostBatch(UUID tenantId, UUID projectId, UUID nodeId, String taskId, List<HostReport> reports) {
         projectGuard.requireWritable(projectId);
@@ -145,6 +151,9 @@ public class CollectTaskReportService {
                 detection.recompute(tenantId, projectId, hostId);
                 if (source == HostSource.AGENT) {
                     applyAgentCapabilities(tenantId, projectId, hostId, payload);
+                } else if (source == HostSource.CLOUD_API && cloudSyncService != null) {
+                    cloudSyncService.ingestFromHostPayload(tenantId, projectId, payload,
+                            report.collectedAt() == null ? now : report.collectedAt());
                 }
             }
         }

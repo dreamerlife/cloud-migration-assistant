@@ -272,3 +272,13 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | GET | `/projects/{projectId}/migration-sources/{hostId}/tree` | 目录树或库表树（?path=） | WORKBENCH | 计划 |
 | POST | `/projects/{projectId}/migration-tasks/estimate` | 耗时与出流量估算 | MIGRATION | 计划 |
 | GET | `/stream/projects/{projectId}/migration-tasks` | 进度推送（SSE） | WORKBENCH | 计划 |
+
+## 云 API 同步
+
+计划任务：T3-04 ~ T3-07
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| POST | `/projects/{projectId}/cloud-sync` | 触发云 API 同步（AK/SK 仅经内存 + 节点 mTLS 流传递） | TASK | 已实现（T3-04） |
+| GET | `/projects/{projectId}/cloud-resources` | 查询已同步云资源（支持 provider/resourceKind 筛选） | VIEW | 已实现（T3-04） |
+| GET | `/projects/{projectId}/cloud-supplements` | 查询 ADR-13 缺失项与补齐来源 | VIEW | 已实现（T3-04） |
