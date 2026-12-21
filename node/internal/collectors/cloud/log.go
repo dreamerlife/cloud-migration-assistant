@@ -19,6 +19,9 @@ var (
 		regexp.MustCompile(`(?i)(eop-authorization:\s*)[^\r\n]+`),
 		regexp.MustCompile(`(?i)(authorization:\s*)[^\r\n]+`),
 		regexp.MustCompile(`(?i)(x-amz-security-token:\s*)[^\r\n]+`),
+		regexp.MustCompile(`(?i)(x-auth-token:\s*)[^
+]+`),
+		regexp.MustCompile(`(?i)(x-auth-token=)[^&\s"\x27]+`),
 	}
 )
 
