@@ -37,6 +37,10 @@ public final class AuditActions {
     public static final String AGENT_DEPLOY = "AGENT_DEPLOY";
     /** 云 API 同步（T3-04~T3-07） */
     public static final String CLOUD_SYNC = "CLOUD_SYNC";
+    /** 资产清单导入比对（T3-09） */
+    public static final String INVENTORY_IMPORT = "INVENTORY_IMPORT";
+    /** 资产清单导入确认合并（T3-09） */
+    public static final String INVENTORY_IMPORT_APPLY = "INVENTORY_IMPORT_APPLY";
     /** 采集命令执行（T2-02） */
     public static final String COLLECT_COMMAND = "COLLECT_COMMAND";
     /** 人工调整（T4） */

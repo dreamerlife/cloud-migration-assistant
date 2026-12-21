@@ -17,3 +17,5 @@
 | V13__cloud_sync.sql | 迭代 3 / T3-04 | 2026-12-20 | 新增 `cloud_resource` 表（云盘、VPC、子网、安全组、SLB、EIP、对象存储桶等非主机云资源）与 `cloud_sync_supplement` 表（ADR-13 缺失项与补齐来源 `host_collect`/`customer_import`）；两张表均启用并强制行级安全 `FORCE ROW LEVEL SECURITY`，策略统一为 `nullif(current_setting('app.tenant_id', true), '')::uuid` |
 
 - **V14 (`V14__permission_incomplete.sql`, T3-08 / D-07)**：`host` 表新增 `permission_incomplete boolean not null default false` 与 `permission_gap_reason varchar(255)`，区分「Linux 只读权限不足」与「Agent 无 eBPF 回退」两种导致「依赖不完整」的原因；未新增表，不涉及 RLS 表清单变更。
+
+- **V15 (`V15__inventory_import.sql`, T3-09 / D-09)**：新增 `inventory_import`（导入暂存与四类比对结果）与 `inventory_adjustment`（字段冲突解决与调整记录），均启用并强制 `FORCE ROW LEVEL SECURITY`，已同步 `DatabaseIT`。

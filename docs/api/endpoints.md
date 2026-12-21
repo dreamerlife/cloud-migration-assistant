@@ -148,9 +148,9 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | GET | `/projects/{projectId}/hosts/filters` | 主机筛选项（应用、来源、标签） | VIEW | 已实现（T2-11） |
 | GET | `/projects/{projectId}/hosts/{hostId}/metrics` | 性能曲线 | VIEW | 计划 |
 | GET | `/projects/{projectId}/hosts/export` | 导出清单 | VIEW | 计划 |
-| GET | `/templates/inventory` | 清单模板下载 | — | 计划 |
-| POST | `/projects/{projectId}/inventory-imports` | 上传清单并比对 | TASK | 计划 |
-| POST | `/projects/{projectId}/inventory-imports/{importId}/apply` | 确认合并 | TASK | 计划 |
+| GET | `/templates/inventory` | 清单模板下载（PRD 3.2.4 + ADR-13 对象存储桶 sheet，`poi-ooxml`） | — | 已实现（T3-09） |
+| POST | `/projects/{projectId}/inventory-imports` | 上传清单并比对（xlsx/csv，≤2000 行，超限/非法 `40003`，归档 `40302`） | TASK | 已实现（T3-09） |
+| POST | `/projects/{projectId}/inventory-imports/{importId}/apply` | 确认合并与逐条冲突解决（写 `inventory_adjustment` 与审计） | TASK | 已实现（T3-09） |
 
 - 列表查询参数：通用分页 `page` / `size`（按 `updatedAt` 倒序，`size` ≤ 100）、`keyword`（主机名 / IP / 操作系统模糊匹配，忽略 `%`、`_` 通配）、`source`（`agent` / `ssh` / `winrm` / `cloud_api` / `import`，非法返回 `40001`）、`appId`、`tag`（主机 `flags` 标签）。列表项为 `{ id, projectId, ip, hostname, osName, osVersion, vcpu, memGb, appId, appName, sources, flags, roles, fieldSources, updatedAt }`。
 - 主机详情为 `{ host: 列表项, middleware: [{ type, version, instanceKey, evidence }], processes: [{ pid, user, comm, args }], ports: [{ protocol, address, port, process, pid }], disks: [{ name, type, model, sizeBytes, rotational, mountpoint }], partitions: [{ device, mountpoint, fstype, sizeBytes, usedBytes, availableBytes }] }`；`middleware` 来自 T2-09 识别结果（`host_middleware`），`processes`、`ports`、`disks`、`partitions` 取来源优先级最高的有效快照（`host_snapshot`，规则同 T2-09 识别）；`disks`/`partitions` 解析快照 `resources.disks`、`resources.partitions`（Linux `lsblk`/`df`，Windows `Win32_DiskDrive`/`Win32_LogicalDisk`）。
