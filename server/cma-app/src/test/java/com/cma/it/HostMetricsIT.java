@@ -20,6 +20,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -134,7 +135,8 @@ class HostMetricsIT extends IntegrationTestBase {
         Account outsider = user(manager.tenantId(), "metrics-outsider");
         UUID hostId = insertHost(manager.tenantId(), projectUuid, "10.60.0.1", "metrics-host");
 
-        Instant now = Instant.now();
+        // PostgreSQL timestamptz 精度为微秒，测试时间基准截断到微秒以保证期望值与入库回读一致
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         Instant t0 = now.minus(java.time.Duration.ofHours(3));
         Instant t1 = t0.plusSeconds(60);
         Instant t2 = t1.plusSeconds(60);
