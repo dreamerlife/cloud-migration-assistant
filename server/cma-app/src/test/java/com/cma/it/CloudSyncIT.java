@@ -519,6 +519,74 @@ class CloudSyncIT extends IntegrationTestBase {
         assertTrue(supplements.getBody().path("data").get(0).path("reason").asText().contains("Telescope"));
     }
 
+    @Test
+    void tencentSyncTriggerAndIngestReusesCloudFramework() throws Exception {
+        Account manager = account("tencent-sync");
+        String projectId = createProject(manager, "腾讯云同步项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "tencent-sync-engineer");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "tc-ro", "cloud_ak_sk", "AKID-TC-MARKER", "TC-SK-MARKER");
+        UUID projectUuid = UUID.fromString(projectId);
+
+        ResponseEntity<JsonNode> triggered = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/cloud-sync",
+                engineer.token(), triggerBody(nodeId, "tencent", List.of("ap-guangzhou"), "tc-ro", 14));
+        assertEquals(HttpStatus.OK, triggered.getStatusCode(), String.valueOf(triggered.getBody()));
+        JsonNode taskData = triggered.getBody().path("data");
+        assertEquals("cloud_api", taskData.path("method").asText());
+        assertEquals(List.of("tencent:ap-guangzhou"), textList(taskData.path("targets")));
+        assertEquals(1, node.receivedTasks.size());
+        assertEquals(List.of("tencent:ap-guangzhou"), node.receivedTasks.get(0).getTargetsList());
+        assertEquals(List.of("cloud_resources", "metrics"), node.receivedTasks.get(0).getItemsList());
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC'", projectUuid));
+
+        String payload = "{"
+                + "\"system\":{\"hostname\":\"tc-web-1\",\"os_name\":\"TencentOS Server 3.1\"},"
+                + "\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592},"
+                + "\"cloud\":{\"provider\":\"tencent\",\"region\":\"ap-guangzhou\",\"instance_id\":\"ins-tc-1\"},"
+                + "\"cloud_resources\":{"
+                + "  \"disks\":[{\"id\":\"disk-tc-1\",\"name\":\"sys\"}],"
+                + "  \"buckets\":[{\"name\":\"cos-tc-bucket-1250000\",\"notes\":[\"COS 无直接获取桶大小 API\"]}]"
+                + "},"
+                + "\"supplements\":["
+                + "  {\"item\":\"对象存储桶对象数、容量、存储类型\",\"reason\":\"COS 无直接获取桶大小的 API\","
+                + "\"fallback\":\"customer_import\"},"
+                + "  {\"item\":\"内存/磁盘使用率监控\",\"reason\":\"MemUsage/CvmDiskUsage 依赖 CVM 监控组件\","
+                + "\"fallback\":\"host_collect\"}"
+                + "]}";
+        sendHostBatch(node, 1, cloudRecord("10.30.0.5", "tc-web-1", payload));
+
+        Map<String, Object> host = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForMap(
+                "select hostname, os_name, vcpu, sources from host where project_id = ? and ip = '10.30.0.5'::inet",
+                projectUuid));
+        assertEquals("tc-web-1", host.get("hostname"));
+        assertEquals("TencentOS Server 3.1", host.get("os_name"));
+        assertEquals(4, host.get("vcpu"));
+        assertTrue(String.valueOf(host.get("sources")).contains("cloud_api"));
+
+        assertEquals(2, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_resource", "project_id = ? and provider = 'tencent'", projectUuid)));
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_sync_supplement",
+                        "project_id = ? and provider = 'tencent' and fallback = 'customer_import'", projectUuid)));
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> countRows("cloud_sync_supplement",
+                        "project_id = ? and provider = 'tencent' and fallback = 'host_collect'", projectUuid)));
+
+        ResponseEntity<JsonNode> resources = call(HttpMethod.GET,
+                "/api/v1/projects/" + projectId + "/cloud-resources?provider=tencent&resourceKind=bucket",
+                engineer.token(), null);
+        assertEquals(HttpStatus.OK, resources.getStatusCode(), String.valueOf(resources.getBody()));
+        assertEquals(1, resources.getBody().path("data").size());
+        assertEquals("cos-tc-bucket-1250000", resources.getBody().path("data").get(0).path("resourceId").asText());
+
+        ResponseEntity<JsonNode> supplements = call(HttpMethod.GET,
+                "/api/v1/projects/" + projectId + "/cloud-supplements?provider=tencent", engineer.token(), null);
+        assertEquals(HttpStatus.OK, supplements.getStatusCode(), String.valueOf(supplements.getBody()));
+        assertEquals(2, supplements.getBody().path("data").size());
+    }
+
     private int countRows(String table, String where, Object... args) {
         Integer count = jdbc.queryForObject("select count(*) from " + table + " where " + where, Integer.class, args);
         return count == null ? 0 : count;
