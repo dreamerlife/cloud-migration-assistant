@@ -22,4 +22,12 @@ public interface AgentHostSupportRepository {
 
     void recordCapabilities(UUID tenantId, UUID projectId, UUID hostId,
                             String mode, boolean fallback, String fallbackReason);
+
+    /**
+     * 记录或清除 Linux 只读权限不足状态（T3-08，D-07）。
+     * 仅当 agent_fallback 与 permission_incomplete 均已消除时才从 host.flags 移除「依赖不完整」。
+     */
+    default void recordPermissionGap(UUID tenantId, UUID projectId, UUID hostId,
+                                     boolean incomplete, String reason) {
+    }
 }

@@ -158,6 +158,8 @@ public class CollectTaskReportService {
                 detection.recompute(tenantId, projectId, hostId);
                 if (source == HostSource.AGENT) {
                     applyAgentCapabilities(tenantId, projectId, hostId, payload);
+                } else if (source == HostSource.SSH) {
+                    applyPermissionGaps(tenantId, projectId, hostId, payload);
                 }
             }
         }
@@ -225,6 +227,34 @@ public class CollectTaskReportService {
             agentHostSupport.recordCapabilities(tenantId, projectId, hostId, mode, fallback, reason);
         } catch (JsonProcessingException e) {
             log.debug("failed to parse agent_capabilities for host {}: {}", hostId, e.getMessage());
+        }
+    }
+
+
+    private void applyPermissionGaps(UUID tenantId, UUID projectId, UUID hostId, String payload) {
+        if (agentHostSupport == null) {
+            return;
+        }
+        try {
+            JsonNode gaps = mapper.readTree(payload).path("gaps");
+            if (!gaps.isArray()) {
+                return;
+            }
+            var reasons = new java.util.ArrayList<String>();
+            for (JsonNode gap : gaps) {
+                String item = gap.path("item").asText("");
+                if ("network_process".equals(item) || "process_cmdline".equals(item)) {
+                    String reason = gap.path("reason").asText("permission denied");
+                    reasons.add(item + ": " + reason);
+                }
+            }
+            if (!reasons.isEmpty()) {
+                agentHostSupport.recordPermissionGap(tenantId, projectId, hostId, true, String.join("; ", reasons));
+            } else {
+                agentHostSupport.recordPermissionGap(tenantId, projectId, hostId, false, null);
+            }
+        } catch (JsonProcessingException e) {
+            log.debug("failed to parse gaps for host {}: {}", hostId, e.getMessage());
         }
     }
 

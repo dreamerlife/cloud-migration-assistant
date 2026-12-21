@@ -15,3 +15,5 @@
 | V11__host_query_indexes.sql | 迭代 2 / T2-11 | 2026-12-18 | 资源清单查询索引：`host` 增加 `(tenant_id, project_id, updated_at desc, id desc)` 分页索引、`(tenant_id, project_id, app_id)` 部分索引与 `sources` / `flags` GIN 索引；不改变行级安全 |
 | V12__agent_install.sql | 迭代 3 / T3-02 | 2026-12-20 | 新增 `agent_install_token` 表（Agent 安装令牌，仅存 SHA-256 摘要，7 天有效期，启用并强制行级安全 `FORCE ROW LEVEL SECURITY`，策略与 V6/V10 一致：`nullif(current_setting('app.tenant_id', true), '')::uuid`）；`host` 增加 `agent_mode`、`agent_fallback`、`agent_fallback_reason` 字段用于统计回退系统 |
 | V13__cloud_sync.sql | 迭代 3 / T3-04 | 2026-12-20 | 新增 `cloud_resource` 表（云盘、VPC、子网、安全组、SLB、EIP、对象存储桶等非主机云资源）与 `cloud_sync_supplement` 表（ADR-13 缺失项与补齐来源 `host_collect`/`customer_import`）；两张表均启用并强制行级安全 `FORCE ROW LEVEL SECURITY`，策略统一为 `nullif(current_setting('app.tenant_id', true), '')::uuid` |
+
+- **V14 (`V14__permission_incomplete.sql`, T3-08 / D-07)**：`host` 表新增 `permission_incomplete boolean not null default false` 与 `permission_gap_reason varchar(255)`，区分「Linux 只读权限不足」与「Agent 无 eBPF 回退」两种导致「依赖不完整」的原因；未新增表，不涉及 RLS 表清单变更。

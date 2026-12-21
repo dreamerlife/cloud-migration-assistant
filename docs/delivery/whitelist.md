@@ -72,6 +72,8 @@ Agent 批量安装（`CollectTask.method = agent`）除上述只读探测命令�
 | `lsof -i -n -P` | 同上（补充） |
 | `cat /proc/*/cmdline` | 读取其他用户进程的启动参数 |
 
+控制台受权下载接口：`GET /api/v1/projects/{projectId}/hosts/sudoers`（权限 `VIEW`，返回 `cma-readonly.sudoers`，仅含上述 4 条命令，不含 shell 与写操作）。
+
 ## Windows（PowerShell，只读，精确整条匹配）
 
 Windows 命令按整条只读 PowerShell 精确匹配（允许管道与 `$` 变量语法，但任何未列入清单的脚本、写操作或前缀/后缀扩展一律拒绝）。采集器实际执行的命令（T2-05）与保留的只读命令：

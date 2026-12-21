@@ -95,11 +95,39 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
                     AgentOsSupport.FLAG_INCOMPLETE_DEPENDENCY, AgentOsSupport.FLAG_INCOMPLETE_DEPENDENCY,
                     tenantId, projectId, hostId);
         } else {
+            // 具备完整 eBPF 能力的 Agent 同时覆盖无 eBPF 回退与 Linux 只读权限不足（D-07）
             jdbc.update(
                     "update host set agent_mode = ?, agent_fallback = false, agent_fallback_reason = null,"
+                            + " permission_incomplete = false, permission_gap_reason = null,"
+                            + " flags = array_remove(flags, ?),"
                             + " updated_at = now()"
                             + " where tenant_id = ? and project_id = ? and id = ?",
-                    mode, tenantId, projectId, hostId);
+                    mode, AgentOsSupport.FLAG_INCOMPLETE_DEPENDENCY, tenantId, projectId, hostId);
+        }
+    }
+
+    @Override
+    public void recordPermissionGap(UUID tenantId, UUID projectId, UUID hostId,
+                                    boolean incomplete, String reason) {
+        String truncatedReason = reason != null && reason.length() > 255
+                ? reason.substring(0, 255) : reason;
+        if (incomplete) {
+            jdbc.update(
+                    "update host set permission_incomplete = true, permission_gap_reason = ?,"
+                            + " flags = case when ? = any(flags) then flags else array_append(flags, ?) end,"
+                            + " updated_at = now()"
+                            + " where tenant_id = ? and project_id = ? and id = ?",
+                    truncatedReason,
+                    AgentOsSupport.FLAG_INCOMPLETE_DEPENDENCY, AgentOsSupport.FLAG_INCOMPLETE_DEPENDENCY,
+                    tenantId, projectId, hostId);
+        } else {
+            jdbc.update(
+                    "update host set permission_incomplete = false, permission_gap_reason = null,"
+                            + " flags = case when agent_fallback then flags else array_remove(flags, ?) end,"
+                            + " updated_at = now()"
+                            + " where tenant_id = ? and project_id = ? and id = ?",
+                    AgentOsSupport.FLAG_INCOMPLETE_DEPENDENCY,
+                    tenantId, projectId, hostId);
         }
     }
 }

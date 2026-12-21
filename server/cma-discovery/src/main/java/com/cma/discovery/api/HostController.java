@@ -9,6 +9,10 @@ import com.cma.common.TenantAware;
 import com.cma.discovery.app.HostQueryService;
 import com.cma.discovery.domain.HostDetail;
 import com.cma.discovery.domain.HostSummary;
+import com.cma.discovery.domain.SudoersTemplate;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -58,5 +62,17 @@ public class HostController {
                                                        @PathVariable UUID projectId, @PathVariable UUID hostId) {
         HostDetail detail = hosts.detail(principal.tenantId(), projectId, hostId);
         return ApiResponse.ok(HostDtos.DetailResponse.of(detail));
+    }
+
+    /** 受权下载 PRD 3.2.3 只读 sudoers 配置片段（D-07，T3-08）。 */
+    @GetMapping(value = "/sudoers", produces = MediaType.TEXT_PLAIN_VALUE)
+    @RequirePerm(Permission.VIEW)
+    public ResponseEntity<String> downloadSudoers(@AuthenticationPrincipal TenantAware principal,
+                                                  @PathVariable UUID projectId) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("text/plain; charset=utf-8"))
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=" + "\"" + SudoersTemplate.FILENAME + "\"")
+                .body(SudoersTemplate.CONTENT);
     }
 }

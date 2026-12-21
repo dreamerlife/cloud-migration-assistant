@@ -464,31 +464,34 @@ func collectNetwork(s *collectState) error {
 	if ok(ssRes) {
 		listening, connections, missing = parseSS(string(ssRes.Stdout))
 		if missing {
-			sudoRes, err := s.run("ss -tunap", true)
+			sudoListening, sudoConnections, filled, err := trySudoNetworkProcess(s)
 			if err != nil {
 				return err
 			}
-			if ok(sudoRes) {
-				sudoListening, sudoConnections, sudoMissing := parseSS(string(sudoRes.Stdout))
-				if !sudoMissing || hasProcess(sudoListening, sudoConnections) {
-					listening, connections = sudoListening, sudoConnections
-				} else {
-					s.gap("network_process", "sudo unavailable or permission denied")
-				}
+			if filled {
+				listening, connections = sudoListening, sudoConnections
 			} else {
 				s.gap("network_process", "sudo unavailable or permission denied")
 			}
 		}
 	} else {
-		fallback, err := s.run("ss -tuln", false)
+		sudoListening, sudoConnections, filled, err := trySudoNetworkProcess(s)
 		if err != nil {
 			return err
 		}
-		if ok(fallback) {
-			listening, connections, _ = parseSS(string(fallback.Stdout))
-			s.gap("network_process", "ss -tunap unavailable")
+		if filled {
+			listening, connections = sudoListening, sudoConnections
 		} else {
-			s.gap("network_connections", "ss unavailable")
+			fallback, err := s.run("ss -tuln", false)
+			if err != nil {
+				return err
+			}
+			if ok(fallback) {
+				listening, connections, _ = parseSS(string(fallback.Stdout))
+				s.gap("network_process", "ss -tunap unavailable")
+			} else {
+				s.gap("network_connections", "ss unavailable")
+			}
 		}
 	}
 	s.payload.Network.ListeningPorts = listening
@@ -685,7 +688,11 @@ func collectSoftware(s *collectState) error {
 		return err
 	}
 	if ok(psRes) {
-		s.payload.Software.Processes = parsePS(string(psRes.Stdout))
+		procs := parsePS(string(psRes.Stdout))
+		if err := backfillProcessCmdline(s, procs); err != nil {
+			return err
+		}
+		s.payload.Software.Processes = procs
 	} else {
 		s.gap("processes", "ps failed")
 	}
