@@ -443,6 +443,8 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | peak | `double` | precision | — |
 | （约束） | `primary key (host_id, metric)` | — | — |
 
+统计口径（T3-13）：主键 `(host_id, metric)` 保存每台主机每指标最新一次窗口重算结果（覆盖写入，记录 `window_days` 为 7/14/30，默认 14）；`avg` 为窗口内 `metric_1m.avg` 的均值，`p95` 为 `percentile_cont(0.95) within group (order by metric_1m.avg)`，`peak` 为 `max(metric_1m.max)`；窗口为 `[now - window_days, now]`，空窗口不写入新行且保留历史统计值（`metric_1m` 分区过期删除后统计值长期保留）。
+
 ### connection
 
 去重后的网络连接（A-01）
