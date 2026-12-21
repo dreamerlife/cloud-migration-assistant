@@ -1,8 +1,8 @@
 // Package ctyun 实现天翼云只读 API 采集（PRD D-02）。
 //
-// EBS/VPC/子网/安全组使用官方 ctyun-sdk-go（ctebs/ctvpc）；ECS 列表因官方 ctecs v1.0.8 存在重复声明无法编译、
-// v1.0.6 响应映射缺失 VPC/子网/IP 字段，与官方 SDK 未覆盖的 ELB/EIP/云监控/ZOS OpenAPI 一并按官方 EOP 签名规范
-// 使用轻量 HTTP 客户端实现。
+// VPC/子网/安全组使用官方 ctyun-sdk-go（ctvpc）；ECS 列表因官方 ctecs v1.0.8 存在重复声明无法编译、
+// v1.0.6 响应映射缺失 VPC/子网/IP 字段，EBS 因官方 ctebs 将 provisionedIops 声明为 string 而实测返回数字，
+// 与官方 SDK 未覆盖的 ELB/EIP/云监控/ZOS OpenAPI 一并按官方 EOP 签名规范使用轻量 HTTP 客户端实现。
 // API 路径与版本：/v4/ecs/list-instances、/v4/ebs/list-ebs、/v4/vpc/new-list、/v4/vpc/new-list-subnet、
 // /v4/vpc/new-query-security-groups、/v4/elb/list-loadbalancer、/v4/eip/list、
 // /v4.2/monitor/query-history-metric-data、/v4/oss/list-buckets（OpenAPI 2022-09-09 / 2022-10-27）。
@@ -16,10 +16,10 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	ctyunsdk "github.com/ctyun-it/ctyun-sdk-go/ctyun-sdk-core"
-	ctebs "github.com/ctyun-it/ctyun-sdk-go/ctyun-sdk-endpoint/ctebs"
 	ctvpc "github.com/ctyun-it/ctyun-sdk-go/ctyun-sdk-endpoint/ctvpc"
 
 	"cma/node/internal/collectors/cloud"
@@ -111,7 +111,6 @@ type Provider struct {
 	secrets []string
 
 	cred      *ctyunsdk.Credential
-	ebsAPI    *ctebs.EbsListApi
 	vpcAPI    *ctvpc.VpcListApi
 	subnetAPI *ctvpc.SubnetListApi
 	sgAPI     *ctvpc.SecurityGroupQueryApi
@@ -166,7 +165,6 @@ func New(creds cloud.Credentials, opts cloud.Options) (*Provider, error) {
 			Url:          stripScheme(host),
 		})
 	}
-	register(ctebs.EndpointNameCtebs, endpoints[EndpointEBS])
 	register(ctvpc.EndpointNameCtvpc, endpoints[EndpointVPC])
 
 	p := &Provider{
@@ -177,7 +175,6 @@ func New(creds cloud.Credentials, opts cloud.Options) (*Provider, error) {
 		log:       cloud.NewCredentialsLogger(opts.Logf, creds),
 		secrets:   []string{creds.AccessKey, creds.SecretKey},
 		cred:      sdkCred,
-		ebsAPI:    ctebs.NewEbsListApi(client),
 		vpcAPI:    ctvpc.NewVpcListApi(client),
 		subnetAPI: ctvpc.NewSubnetListApi(client),
 		sgAPI:     ctvpc.NewSecurityGroupQueryApi(client),
@@ -328,32 +325,35 @@ func (p *Provider) ListInstances(ctx context.Context) ([]cloud.Instance, error) 
 	return out, nil
 }
 
-// ListDisks 查询云硬盘列表。
+// ListDisks 查询云硬盘列表（EOP OpenAPI，POST /v4/ebs/list-ebs）。
+// 官方 ctebs SDK 将 provisionedIops 声明为 string，实测 XSSD 盘返回数字（如 3000）会导致 JSON 反序列化失败，
+// 因此改为自实现 EOP 调用并忽略无需采集的 provisionedIops 字段。
 func (p *Provider) ListDisks(ctx context.Context) ([]cloud.Disk, error) {
-	pageSize := int64(50)
-	page := int64(1)
+	pageSize := 50
+	page := 1
 	out := make([]cloud.Disk, 0)
 	for {
-		var resp *ctebs.EbsListResponse
+		var ro struct {
+			DiskList     []ctyunEBSDisk `json:"diskList"`
+			CurrentCount flexInt        `json:"currentCount"`
+			TotalCount   flexInt        `json:"totalCount"`
+			TotalPage    flexInt        `json:"totalPage"`
+		}
+		body := map[string]any{
+			"regionID": p.region,
+			"pageNo":   page,
+			"pageSize": pageSize,
+		}
 		err := p.call(ctx, APIEbsList, func() error {
-			var callErr ctyunsdk.CtyunRequestError
-			resp, callErr = p.ebsAPI.Do(ctx, *p.cred, &ctebs.EbsListRequest{
-				RegionID: p.region,
-				PageNo:   page,
-				PageSize: pageSize,
-			})
-			if callErr != nil {
-				return callErr
-			}
-			return nil
+			return p.eop.do(ctx, APIEbsList, http.MethodPost, p.endpoints[EndpointEBS], "/v4/ebs/list-ebs", nil, body, &ro)
 		})
 		if err != nil {
 			return nil, err
 		}
-		if resp == nil || len(resp.DiskList) == 0 {
+		if len(ro.DiskList) == 0 {
 			break
 		}
-		for _, d := range resp.DiskList {
+		for _, d := range ro.DiskList {
 			disk := cloud.Disk{
 				Provider:   cloud.ProviderCtyun,
 				ID:         d.DiskID,
@@ -363,20 +363,33 @@ func (p *Provider) ListDisks(ctx context.Context) ([]cloud.Disk, error) {
 				Status:     d.DiskStatus,
 				Type:       d.DiskType,
 				InstanceID: d.InstanceID,
-				SizeGB:     d.DiskSize,
-				Encrypted:  d.IsEncrypt,
+				SizeGB:     int64(d.DiskSize),
+				Encrypted:  d.IsEncrypt.Bool(),
 			}
 			if d.CreateTime > 0 {
-				disk.CreatedAt = time.UnixMilli(d.CreateTime)
+				disk.CreatedAt = time.UnixMilli(int64(d.CreateTime))
 			}
 			out = append(out, disk)
 		}
-		if len(resp.DiskList) < int(pageSize) || (resp.TotalPage > 0 && page >= resp.TotalPage) {
+		if len(ro.DiskList) < pageSize || (ro.TotalPage.Int() > 0 && page >= ro.TotalPage.Int()) {
 			break
 		}
 		page++
 	}
 	return out, nil
+}
+
+// ctyunEBSDisk 云硬盘列表项（仅解析采集所需字段；provisionedIops 等字段类型不稳定，不声明）。
+type ctyunEBSDisk struct {
+	DiskID     string   `json:"diskID"`
+	DiskName   string   `json:"diskName"`
+	DiskSize   flexInt  `json:"diskSize"`
+	DiskType   string   `json:"diskType"`
+	DiskStatus string   `json:"diskStatus"`
+	CreateTime flexInt  `json:"createTime"`
+	IsEncrypt  flexBool `json:"isEncrypt"`
+	InstanceID string   `json:"instanceID"`
+	AzName     string   `json:"azName"`
 }
 
 // ListVPCs 查询 VPC 列表。
@@ -897,3 +910,19 @@ func (f *flexInt) UnmarshalJSON(b []byte) error {
 }
 
 func (f flexInt) Int() int { return int(f) }
+
+// flexBool 兼容 JSON 布尔值与字符串/数字形式（部分云接口字段类型不稳定）。
+type flexBool bool
+
+func (b *flexBool) UnmarshalJSON(data []byte) error {
+	s := strings.ToLower(strings.Trim(string(data), `"`))
+	switch s {
+	case "true", "1", "yes":
+		*b = true
+	default:
+		*b = false
+	}
+	return nil
+}
+
+func (b flexBool) Bool() bool { return bool(b) }

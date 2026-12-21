@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"cma/node/internal/collectors/cloud/ctyun"
 	"cma/node/internal/collectors/cloud/huawei"
 	"cma/node/internal/collectors/cloud/tencent"
+	"cma/node/internal/executor"
 )
 
 type opResult struct {
@@ -222,4 +224,115 @@ func TestRealReadOnlySmoke(t *testing.T) {
 	}
 	out, _ := json.MarshalIndent(results, "", "  ")
 	fmt.Printf("REAL_SMOKE %s\n", out)
+}
+
+type realCredLookup struct {
+	cred cloud.Credential
+}
+
+func (r realCredLookup) Lookup(string) (cloud.Credential, error) { return r.cred, nil }
+
+// TestRealSyncCollectorSmoke 用真实只读凭据运行 T3-04~T3-07 的 SyncCollector 端到端同步：
+// 产出 HostRecord(source=cloud_api)（含 cloud_resources/supplements/cloud_errors）、MetricPoint，
+// 并校验日志与主机 payload 不含 AK/SK。输出仅脱敏摘要。
+func TestRealSyncCollectorSmoke(t *testing.T) {
+	if os.Getenv("CMA_CLOUD_REAL_TEST") != "1" {
+		t.Skip("set CMA_CLOUD_REAL_TEST=1 and env credentials to run real sync smoke test")
+	}
+	type providerFactory func(cloud.Credentials, cloud.Options) (cloud.Provider, error)
+	cases := []struct {
+		kind    cloud.ProviderKind
+		factory providerFactory
+	}{
+		{cloud.ProviderAliyun, func(c cloud.Credentials, o cloud.Options) (cloud.Provider, error) { return aliyun.New(c, o) }},
+		{cloud.ProviderHuawei, func(c cloud.Credentials, o cloud.Options) (cloud.Provider, error) { return huawei.New(c, o) }},
+		{cloud.ProviderTencent, func(c cloud.Credentials, o cloud.Options) (cloud.Provider, error) { return tencent.New(c, o) }},
+		{cloud.ProviderCtyun, func(c cloud.Credentials, o cloud.Options) (cloud.Provider, error) { return ctyun.New(c, o) }},
+	}
+	filter := os.Getenv("CMA_CLOUD_REAL_PROVIDER")
+	var results []map[string]interface{}
+	for _, tc := range cases {
+		if filter != "" && string(tc.kind) != filter {
+			continue
+		}
+		creds, err := cloud.LoadCredentials(tc.kind)
+		if err != nil {
+			results = append(results, map[string]interface{}{"provider": tc.kind, "error": cloud.Redact(err.Error())})
+			continue
+		}
+		var logs []string
+		collector := cloud.NewSyncCollector(cloud.SyncOptions{
+			Credentials: realCredLookup{cred: cloud.Credential{
+				Type: "cloud_ak_sk", AccessKey: creds.AccessKey, SecretKey: creds.SecretKey, ProjectID: creds.ProjectID,
+			}},
+			Factories: map[cloud.ProviderKind]cloud.ProviderFactory{tc.kind: cloud.ProviderFactory(tc.factory)},
+			Logf:      func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
+		})
+		req := executor.Request{Target: string(tc.kind) + ":" + creds.Region, CredentialAlias: "real-ro", PerfDays: 14}
+		entry := map[string]interface{}{"provider": tc.kind, "region": creds.Region}
+		start := time.Now()
+		sess, err := collector.Open(context.Background(), req)
+		if err != nil {
+			entry["error"] = cloud.Redact(err.Error(), creds.AccessKey, creds.SecretKey)
+			results = append(results, entry)
+			continue
+		}
+		res, err := collector.Collect(context.Background(), req, sess, nil)
+		_ = sess.Close()
+		entry["ms"] = time.Since(start).Milliseconds()
+		if err != nil {
+			entry["error"] = cloud.Redact(err.Error(), creds.AccessKey, creds.SecretKey)
+			results = append(results, entry)
+			continue
+		}
+		entry["hosts"] = len(res.Hosts)
+		entry["metrics"] = len(res.Metrics)
+		leaked := false
+		resources := map[string]int{}
+		var supplements []string
+		var errorKinds []string
+		for _, h := range res.Hosts {
+			payload := string(h.PayloadJSON)
+			if strings.Contains(payload, creds.AccessKey) || strings.Contains(payload, creds.SecretKey) {
+				leaked = true
+			}
+			var doc map[string]any
+			if json.Unmarshal(h.PayloadJSON, &doc) == nil {
+				if cr, ok := doc["cloud_resources"].(map[string]any); ok {
+					for k, v := range cr {
+						if arr, ok := v.([]any); ok && len(arr) > 0 {
+							resources[k] = len(arr)
+						}
+					}
+				}
+				if supps, ok := doc["supplements"].([]any); ok && len(supplements) == 0 {
+					for _, raw := range supps {
+						if m, ok := raw.(map[string]any); ok {
+							supplements = append(supplements, fmt.Sprintf("%v", m["fallback"]))
+						}
+					}
+				}
+				if errs, ok := doc["cloud_errors"].(map[string]any); ok && len(errorKinds) == 0 {
+					for k := range errs {
+						errorKinds = append(errorKinds, k)
+					}
+				}
+			}
+		}
+		for _, l := range logs {
+			if strings.Contains(l, creds.AccessKey) || strings.Contains(l, creds.SecretKey) {
+				leaked = true
+			}
+		}
+		entry["resources"] = resources
+		entry["supplements"] = supplements
+		entry["cloud_errors"] = errorKinds
+		entry["secrets_leaked"] = leaked
+		if leaked {
+			t.Errorf("provider %s leaked credentials in payload or logs", tc.kind)
+		}
+		results = append(results, entry)
+	}
+	out, _ := json.MarshalIndent(results, "", "  ")
+	fmt.Printf("REAL_SYNC_SMOKE %s\n", out)
 }
