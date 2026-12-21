@@ -74,6 +74,25 @@ class InventoryImportTest {
 
         assertEquals("'=CMD()", InventoryFileParser.sanitizeFormula("=CMD()"));
         assertEquals("'@SUM(A1)", InventoryFileParser.sanitizeFormula("@SUM(A1)"));
+
+        // 表头只有列名、无数据行同样视为格式非法
+        BizException empty = assertThrows(BizException.class,
+                () -> InventoryFileParser.parse("empty.csv",
+                        "IP,主机名,所属应用,业务负责人,环境,备注\n".getBytes(StandardCharsets.UTF_8)));
+        assertEquals(40003, empty.code());
+
+        // CSV 公式注入防护：解析结果对 =/+/-/@ 开头的单元格加前导单引号
+        String formulaCsv = "IP,主机名,所属应用,业务负责人,环境,备注\n"
+                + "10.0.0.8,h8,app,owner,生产,=HYPERLINK(\"http://evil\",\"x\")\n";
+        ParsedInventory formulaParsed = InventoryFileParser.parse("formula.csv",
+                formulaCsv.getBytes(StandardCharsets.UTF_8));
+        assertTrue(formulaParsed.hostRows().get(0).remark().startsWith("'="),
+                "remark should be sanitized: " + formulaParsed.hostRows().get(0).remark());
+        String atCsv = "IP,主机名,所属应用,业务负责人,环境,备注\n"
+                + "10.0.0.9,h9,@app,owner,生产,-1+2\n";
+        ParsedInventory atParsed = InventoryFileParser.parse("at.csv", atCsv.getBytes(StandardCharsets.UTF_8));
+        assertEquals("'@app", atParsed.hostRows().get(0).appName());
+        assertEquals("'-1+2", atParsed.hostRows().get(0).remark());
     }
 
     @Test

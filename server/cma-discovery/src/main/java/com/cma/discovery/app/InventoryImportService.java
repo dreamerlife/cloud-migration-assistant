@@ -129,7 +129,7 @@ public class InventoryImportService {
                 toJson(diff), userId, now, null, null
         );
         imports.insertImport(record);
-        audit.record(tenantId, projectId, userId, AuditActions.INVENTORY_IMPORT, "inventory_import:" + importId,
+        audit.record(tenantId, userId, projectId, AuditActions.INVENTORY_IMPORT, "inventory_import:" + importId,
                 Map.of("filename", safeName, "rows", parsed.hostRows().size(),
                         "matched", diff.matched().size(), "uncollected", diff.uncollected().size(),
                         "extra", diff.extra().size(), "conflict", diff.conflicts().size(),
@@ -287,14 +287,14 @@ public class InventoryImportService {
                 if (!b.storageClass().isEmpty()) raw.put("storage_class", b.storageClass());
                 cloudResources.upsertResource(new CloudResource(
                         Ids.uuidv7(), tenantId, projectId, provider, region, "bucket",
-                        provider + ":" + region + ":" + b.bucketName(), b.bucketName(),
+                        b.bucketName(), b.bucketName(),
                         toJson(raw), now));
                 importedBuckets++;
             }
         }
 
         imports.markApplied(tenantId, projectId, importId, userId);
-        audit.record(tenantId, projectId, userId, AuditActions.INVENTORY_IMPORT_APPLY, "inventory_import:" + importId,
+        audit.record(tenantId, userId, projectId, AuditActions.INVENTORY_IMPORT_APPLY, "inventory_import:" + importId,
                 Map.of("createdHosts", createdHosts, "flaggedExtra", flaggedExtra,
                         "resolvedConflicts", resolvedConflicts, "importedBuckets", importedBuckets));
         return new ApplyResult(importId, "applied", createdHosts, flaggedExtra, resolvedConflicts, importedBuckets);

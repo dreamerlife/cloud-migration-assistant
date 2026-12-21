@@ -100,6 +100,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/inventory-imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/inventory-imports/{importId}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/credentials": {
         parameters: {
             query?: never;
@@ -302,6 +334,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["acceptInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/templates/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["downloadTemplate"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -735,6 +783,90 @@ export interface components {
             member?: components["schemas"]["MemberResponse"];
             inviteUrl?: string;
             mailSent?: boolean;
+        };
+        ApiResponseSummaryResult: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SummaryResult"];
+        };
+        DiffItem: {
+            key?: string;
+            category?: string;
+            /** Format: uuid */
+            hostId?: string;
+            ip?: string;
+            hostname?: string;
+            row?: components["schemas"]["InventoryRow"];
+            conflicts?: components["schemas"]["FieldConflict"][];
+        };
+        FieldConflict: {
+            field?: string;
+            collectedValue?: string;
+            importValue?: string;
+        };
+        InventoryRow: {
+            /** Format: int32 */
+            rowNumber?: number;
+            ip?: string;
+            hostname?: string;
+            appName?: string;
+            owner?: string;
+            env?: string;
+            remark?: string;
+        };
+        SummaryResult: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            projectId?: string;
+            filename?: string;
+            status?: string;
+            /** Format: int32 */
+            totalRows?: number;
+            /** Format: int32 */
+            matchedCount?: number;
+            /** Format: int32 */
+            uncollectedCount?: number;
+            /** Format: int32 */
+            extraCount?: number;
+            /** Format: int32 */
+            conflictCount?: number;
+            /** Format: int32 */
+            bucketRowCount?: number;
+            matched?: components["schemas"]["DiffItem"][];
+            uncollected?: components["schemas"]["DiffItem"][];
+            extra?: components["schemas"]["DiffItem"][];
+            conflicts?: components["schemas"]["DiffItem"][];
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        ApplyDecision: {
+            key?: string;
+            field?: string;
+            choice?: string;
+        };
+        ApplyRequest: {
+            decisions?: components["schemas"]["ApplyDecision"][];
+        };
+        ApiResponseApplyResult: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ApplyResult"];
+        };
+        ApplyResult: {
+            /** Format: uuid */
+            id?: string;
+            status?: string;
+            /** Format: int32 */
+            createdHosts?: number;
+            /** Format: int32 */
+            flaggedExtra?: number;
+            /** Format: int32 */
+            resolvedConflicts?: number;
+            /** Format: int32 */
+            importedBuckets?: number;
         };
         SaveRequest: {
             alias: string;
@@ -1479,6 +1611,62 @@ export interface operations {
             };
         };
     };
+    upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseSummaryResult"];
+                };
+            };
+        };
+    };
+    apply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                importId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseApplyResult"];
+                };
+            };
+        };
+    };
     list_2: {
         parameters: {
             query?: never;
@@ -1841,6 +2029,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseTokenResponse"];
+                };
+            };
+        };
+    };
+    downloadTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
                 };
             };
         };

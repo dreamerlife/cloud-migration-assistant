@@ -32,6 +32,8 @@
 | [`host_middleware`](#host_middleware) | 主机识别出的中间件与数据库实例（T2-09） | — |
 | [`cloud_resource`](#cloud_resource) | 云 API 同步的非主机云资源（云盘、VPC、子网、安全组、SLB、EIP、对象存储桶，T3-04） | — |
 | [`cloud_sync_supplement`](#cloud_sync_supplement) | 云 API 同步缺失项与补齐来源（ADR-13，T3-04） | — |
+| [`inventory_import`](#inventory_import) | 资产清单导入暂存与四类比对结果（D-09，T3-09） | — |
+| [`inventory_adjustment`](#inventory_adjustment) | 资产清单导入字段冲突解决与调整记录（D-09，T3-09） | — |
 | [`metric_1m`](#metric_1m) | 1 分钟粒度性能指标，按天分区（P-01） | range (ts) |
 | [`metric_stat`](#metric_stat) | 统计值：平均值、P95、峰值（P-02） | — |
 | [`connection`](#connection) | 去重后的网络连接（A-01） | — |
@@ -369,6 +371,48 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | updated_at | `timestamptz` | not null default now() | 最近同步时间 |
 | （约束） | `unique (project_id, provider, region, item)` | — | 同步 upsert 键 |
 | （索引） | `cloud_sync_supplement_project_idx` | `(tenant_id, project_id, provider)` | 按项目/厂商查询（V13，T3-04） |
+
+### inventory_import
+
+资产清单导入暂存与四类比对结果（T3-09，D-09）；启用并强制行级安全。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| filename | `varchar(255)` | not null | 上传文件名（脱敏保存） |
+| status | `varchar(32)` | not null default 'pending' | `pending` / `applied` |
+| total_rows | `int` | not null | 主机清单数据行数 |
+| matched_count | `int` | not null default 0 | 已匹配数量 |
+| uncollected_count | `int` | not null default 0 | 清单有未采集数量 |
+| extra_count | `int` | not null default 0 | 已采集清单无数量 |
+| conflict_count | `int` | not null default 0 | 字段冲突数量 |
+| diff_json | `jsonb` | not null | 四类比对明细与桶行（`DiffPayload`） |
+| created_by | `uuid` | not null | 上传人 |
+| created_at | `timestamptz` | not null default now() | — |
+| applied_at | `timestamptz` | — | 确认合并时间 |
+| applied_by | `uuid` | — | 确认合并人 |
+| （索引） | `inventory_import_project_idx` | `(tenant_id, project_id, created_at desc)` | 按项目查询导入批次（V15） |
+
+### inventory_adjustment
+
+资产清单导入字段冲突解决与调整记录（T3-09，D-09），只追加；启用并强制行级安全。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| import_id | `uuid` | not null references inventory_import(id) | 导入批次 |
+| host_id | `uuid` | references host(id) | 冲突主机 |
+| field_name | `varchar(64)` | not null | 冲突字段（`hostname` / `app_name`） |
+| collected_value | `text` | — | 采集值 |
+| import_value | `text` | — | 清单值 |
+| chosen_source | `varchar(16)` | not null | 最终选择：`collected` / `import` |
+| created_by | `uuid` | not null | 操作人 |
+| created_at | `timestamptz` | not null default now() | — |
+| （索引） | `inventory_adjustment_import_idx` | `(tenant_id, project_id, import_id)` | 按导入批次查询调整记录（V15） |
 
 ### metric_1m
 

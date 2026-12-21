@@ -7,6 +7,7 @@ import com.cma.discovery.api.CollectTaskStream;
 import com.cma.discovery.app.AgentInstallService;
 import com.cma.discovery.app.CloudSyncService;
 import com.cma.discovery.app.CollectTaskService;
+import com.cma.discovery.app.InventoryImportService;
 import com.cma.discovery.app.CredentialService;
 import com.cma.discovery.app.HostQueryService;
 import com.cma.platform.audit.AuditQueryService;
@@ -165,6 +166,11 @@ class OpenApiExportTest {
         @Bean
         CloudSyncService cloudSyncService() {
             return Mockito.mock(CloudSyncService.class);
+        }
+
+        @Bean
+        InventoryImportService inventoryImportService() {
+            return Mockito.mock(InventoryImportService.class);
         }
     }
 

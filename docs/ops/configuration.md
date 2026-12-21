@@ -210,6 +210,10 @@ cma-node register \
 
 推送内容与 `GET /api/v1/projects/{projectId}/collect-tasks` 条目同构（最近 200 个任务快照）；单条连接最长 5 分钟，无变化每 15 秒发 `: ping` 注释帧，到期由前端自动重连。
 
+## 资产清单导入（T3-09）
+
+控制台 `application.yml` 配置 `spring.servlet.multipart.max-file-size=10MB`、`max-request-size=12MB`（与 `InventoryFileParser.MAX_FILE_BYTES=10MB` 一致；超出由解析器返回 `40003`）；数据行上限 2000（`MAX_ROWS`，主机与对象存储桶合计），CSV/XLSX 单元格对 `=`/`+`/`-`/`@` 开头内容加前导单引号防公式注入；对象存储桶导入按 `provider + region + bucketName` upsert `cloud_resource`（`resource_kind=bucket`），与云 API 同步写入同一行。
+
 ## 节点网关 keepalive（T1-09）
 
 节点每 30 秒发送 HTTP/2 PING。net.devh 默认 `permit-keep-alive-time` 为 5 分钟，节点的 PING 会被判为 `too_many_pings` 并被 GOAWAY 断开，因此控制台必须显式放行：

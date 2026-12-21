@@ -316,6 +316,93 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/inventory-imports" : {
+      "post" : {
+        "tags" : [ "inventory-import-controller" ],
+        "operationId" : "upload",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "multipart/form-data" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "file" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  }
+                },
+                "required" : [ "file" ]
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseSummaryResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/inventory-imports/{importId}/apply" : {
+      "post" : {
+        "tags" : [ "inventory-import-controller" ],
+        "operationId" : "apply",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "importId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ApplyRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseApplyResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/credentials" : {
       "get" : {
         "tags" : [ "credential-controller" ],
@@ -795,6 +882,25 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResponseTokenResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/templates/inventory" : {
+      "get" : {
+        "tags" : [ "inventory-import-controller" ],
+        "operationId" : "downloadTemplate",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "byte"
                 }
               }
             }
@@ -1703,6 +1809,231 @@
           },
           "mailSent" : {
             "type" : "boolean"
+          }
+        }
+      },
+      "ApiResponseSummaryResult" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/SummaryResult"
+          }
+        }
+      },
+      "DiffItem" : {
+        "type" : "object",
+        "properties" : {
+          "key" : {
+            "type" : "string"
+          },
+          "category" : {
+            "type" : "string"
+          },
+          "hostId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "ip" : {
+            "type" : "string"
+          },
+          "hostname" : {
+            "type" : "string"
+          },
+          "row" : {
+            "$ref" : "#/components/schemas/InventoryRow"
+          },
+          "conflicts" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FieldConflict"
+            }
+          }
+        }
+      },
+      "FieldConflict" : {
+        "type" : "object",
+        "properties" : {
+          "field" : {
+            "type" : "string"
+          },
+          "collectedValue" : {
+            "type" : "string"
+          },
+          "importValue" : {
+            "type" : "string"
+          }
+        }
+      },
+      "InventoryRow" : {
+        "type" : "object",
+        "properties" : {
+          "rowNumber" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "ip" : {
+            "type" : "string"
+          },
+          "hostname" : {
+            "type" : "string"
+          },
+          "appName" : {
+            "type" : "string"
+          },
+          "owner" : {
+            "type" : "string"
+          },
+          "env" : {
+            "type" : "string"
+          },
+          "remark" : {
+            "type" : "string"
+          }
+        }
+      },
+      "SummaryResult" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "projectId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "filename" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "totalRows" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "matchedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "uncollectedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "extraCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "conflictCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "bucketRowCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "matched" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiffItem"
+            }
+          },
+          "uncollected" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiffItem"
+            }
+          },
+          "extra" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiffItem"
+            }
+          },
+          "conflicts" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DiffItem"
+            }
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApplyDecision" : {
+        "type" : "object",
+        "properties" : {
+          "key" : {
+            "type" : "string"
+          },
+          "field" : {
+            "type" : "string"
+          },
+          "choice" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApplyRequest" : {
+        "type" : "object",
+        "properties" : {
+          "decisions" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ApplyDecision"
+            }
+          }
+        }
+      },
+      "ApiResponseApplyResult" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ApplyResult"
+          }
+        }
+      },
+      "ApplyResult" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "createdHosts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "flaggedExtra" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "resolvedConflicts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "importedBuckets" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },

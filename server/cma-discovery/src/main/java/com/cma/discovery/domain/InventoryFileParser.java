@@ -58,9 +58,17 @@ public final class InventoryFileParser {
             throw invalid("CSV 文件为空");
         }
         if (isBucketHeader(rows.get(0))) {
-            return new ParsedInventory(List.of(), parseBucketRows(rows));
+            List<BucketImportRow> bucketRows = parseBucketRows(rows);
+            if (bucketRows.isEmpty()) {
+                throw invalid("未解析到有效数据行");
+            }
+            return new ParsedInventory(List.of(), bucketRows);
         }
-        return new ParsedInventory(parseHostRows(rows), List.of());
+        List<InventoryRow> hostRows = parseHostRows(rows);
+        if (hostRows.isEmpty()) {
+            throw invalid("未解析到有效数据行");
+        }
+        return new ParsedInventory(hostRows, List.of());
     }
 
     private static ParsedInventory parseXlsx(byte[] bytes) {
@@ -120,7 +128,7 @@ public final class InventoryFileParser {
             boolean any = false;
             for (int c = 0; c < Math.min(lastCell, 32); c++) {
                 Cell cell = row.getCell(c);
-                String val = cell == null ? "" : formatter.formatCellValue(cell).trim();
+                String val = cell == null ? "" : sanitizeFormula(formatter.formatCellValue(cell).trim());
                 if (!val.isEmpty()) {
                     any = true;
                 }
@@ -274,7 +282,7 @@ public final class InventoryFileParser {
         if (idx == null || idx < 0 || idx >= cols.size()) {
             return "";
         }
-        return cols.get(idx).trim();
+        return sanitizeFormula(cols.get(idx).trim());
     }
 
     private static List<List<String>> splitCsvLines(String text) {
