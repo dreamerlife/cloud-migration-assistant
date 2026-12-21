@@ -262,7 +262,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 ### 控制台侧采集任务流程（T2-07）
 
 - 控制台创建任务时解析并去重目标（IP / CIDR / 主机名，展开去重后 ≤ 500），写入 `collect_task`（初始 `pending`），随后经项目在线采集节点的 mTLS 长连接下发 `CollectTask`；`operator` 为创建任务的用户标识（UUID），用于 `AuditBatch` 命令审计。节点离线返回 `50301` 且不保留任务记录。
-- 节点上报 `TaskEvent`：控制台按 `(node_id, seq)` 幂等更新 `status` / `percent` / `failures` 与 `started_at` / `finished_at`；终态（`completed` / `failed` / `cancelled`）时按任务凭据的 `autoDelete` 自动删除凭据（T2-01）。
+- 节点上报 `TaskEvent`：控制台按 `(node_id, seq)` 幂等更新 `status` / `percent` / `failures` 与 `started_at` / `finished_at`；仅成功终态 `completed` 落库后，若任务凭据 `autoDelete=true`，在事务提交后异步删除凭据（T2-01）；`failed` / `cancelled` 保留凭据。
 - 重试失败主机：控制台按原任务 `failures` 中不重复的 `target` 创建新任务（新 `task_id`、`retryOf` 指向原任务），复用原选项下发；成功主机不重复采集。取消：控制台下发 `TaskControl{ task_id, action: "cancel" }` 并把任务置为 `cancelled`。
 - `HostBatch` / `ConnectionBatch` 按 `(node_id, seq)` 幂等落库并做多来源合并（T2-08，D-04）：同一项目内按 IP 合并，IP 为空（或非 IP 字面量）按主机名匹配；字段按来源优先级 `agent` > `ssh` / `winrm`（无代理）> `cloud_api` > `import` 取值，逐字段来源记录在 `host.field_sources`，贡献过的来源记录在 `host.sources`（按优先级排序）；每个来源的原始结果追加到 `host_snapshot`。`HostRecord.source` 必须是上述五种枚举之一，未知来源、非法 payload 或既无 IP 又无主机名的记录被忽略并记录日志；`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
 - 节点侧任务结果经本地队列入队（`seq > 0`）；在线期间入队即唤醒续传协程发送，断连期间缓存并在下次握手成功后按序号续传（收到 `Ack` 删除），控制台按 `(node_id, seq)` 幂等处理。

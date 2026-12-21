@@ -676,6 +676,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/agents/install-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["installInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/me": {
         parameters: {
             query?: never;
@@ -1013,6 +1029,7 @@ export interface components {
             maxUses?: number;
             serverAddr?: string;
             consoleUrl?: string;
+            insecure?: boolean;
         };
         ApiResponseInstallTokenResponse: {
             /** Format: int32 */
@@ -1454,6 +1471,17 @@ export interface components {
             page?: number;
             /** Format: int32 */
             size?: number;
+        };
+        ApiResponseInstallInfoResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["InstallInfoResponse"];
+        };
+        InstallInfoResponse: {
+            serverAddr?: string;
+            consoleUrl?: string;
+            insecure?: boolean;
         };
         ApiResponseUserResponse: {
             /** Format: int32 */
@@ -2610,6 +2638,28 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+        };
+    };
+    installInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseInstallInfoResponse"];
                 };
             };
         };

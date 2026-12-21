@@ -278,7 +278,17 @@ class AgentInstallIT extends IntegrationTestBase {
         String nodeId = registerNode(projectId, engineer, "collect");
 
         String path = "/api/v1/projects/" + projectId + "/agents/install-tokens";
-        Map<String, Object> body = Map.of("nodeId", nodeId, "maxUses", 50);
+        ResponseEntity<JsonNode> info = call(HttpMethod.GET,
+                "/api/v1/projects/" + projectId + "/agents/install-info", engineer.token(), null);
+        assertEquals(HttpStatus.OK, info.getStatusCode(), String.valueOf(info.getBody()));
+        assertTrue(info.getBody().path("data").has("serverAddr"));
+        assertTrue(info.getBody().path("data").has("consoleUrl"));
+        assertTrue(info.getBody().path("data").has("insecure"));
+
+        Map<String, Object> body = Map.of("nodeId", nodeId, "maxUses", 50,
+                "serverAddr", "172.31.39.182:8443",
+                "consoleUrl", "https://console.example.com",
+                "insecure", true);
         ResponseEntity<JsonNode> created = call(HttpMethod.POST, path, engineer.token(), body);
         assertEquals(HttpStatus.OK, created.getStatusCode(), String.valueOf(created.getBody()));
         JsonNode data = created.getBody().path("data");
@@ -289,10 +299,12 @@ class AgentInstallIT extends IntegrationTestBase {
         assertTrue(expiresAt.isAfter(Instant.now().plus(Duration.ofDays(6)).minusSeconds(60)));
         assertTrue(expiresAt.isBefore(Instant.now().plus(Duration.ofDays(7)).plusSeconds(60)));
         String installCommand = data.path("installCommand").asText();
-        assertTrue(installCommand.contains("/api/v1/public/agents/install.sh | sudo bash -s --"));
+        assertTrue(installCommand.startsWith(
+                "curl -fsSL -k https://console.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
         assertTrue(installCommand.contains("--token " + token));
-        assertTrue(installCommand.contains("--server 127.0.0.1:8443"));
-        assertTrue(installCommand.contains("--console http://127.0.0.1:8080"));
+        assertTrue(installCommand.contains("--server 172.31.39.182:8443"));
+        assertTrue(installCommand.contains("--console https://console.example.com"));
+        assertTrue(installCommand.endsWith("--insecure"));
 
         String storedHash = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
                 "select token_hash from agent_install_token where id = ?",
@@ -308,8 +320,10 @@ class AgentInstallIT extends IntegrationTestBase {
         }
         assertEquals(40101, call(HttpMethod.POST, path, null, body).getBody().path("code").asInt());
 
-        // 参数校验
+        // 参数校验：maxUses 范围与未提供/未配置的地址均返回 40001
         assertEquals(40001, call(HttpMethod.POST, path, engineer.token(), Map.of("maxUses", 0))
+                .getBody().path("code").asInt());
+        assertEquals(40001, call(HttpMethod.POST, path, engineer.token(), Map.of("maxUses", 1))
                 .getBody().path("code").asInt());
 
         // 跨项目不可用（其他项目成员调用返回 40301）
@@ -441,7 +455,8 @@ class AgentInstallIT extends IntegrationTestBase {
 
         String tokensPath = "/api/v1/projects/" + projectId + "/agents/install-tokens";
         ResponseEntity<JsonNode> created = call(HttpMethod.POST, tokensPath, engineer.token(),
-                Map.of("nodeId", nodeId, "maxUses", 1));
+                Map.of("nodeId", nodeId, "maxUses", 1, "serverAddr", "10.0.1.10:8443",
+                        "consoleUrl", "https://console.example.com"));
         assertEquals(HttpStatus.OK, created.getStatusCode(), String.valueOf(created.getBody()));
         String token = created.getBody().path("data").path("token").asText();
         String tokenId = created.getBody().path("data").path("id").asText();
@@ -474,7 +489,8 @@ class AgentInstallIT extends IntegrationTestBase {
 
         // 过期令牌被拒绝
         ResponseEntity<JsonNode> second = call(HttpMethod.POST, tokensPath, engineer.token(),
-                Map.of("nodeId", nodeId, "maxUses", 1));
+                Map.of("nodeId", nodeId, "maxUses", 1, "serverAddr", "10.0.1.10:8443",
+                        "consoleUrl", "https://console.example.com"));
         String expiredToken = second.getBody().path("data").path("token").asText();
         String expiredId = second.getBody().path("data").path("id").asText();
         TenantContext.runAs(manager.tenantId().toString(), null, () -> jdbc.update(
@@ -488,7 +504,8 @@ class AgentInstallIT extends IntegrationTestBase {
         Account otherEngineer = member(manager, otherProjectId, "ENGINEER", "agent-enroll-other");
         ResponseEntity<JsonNode> otherToken = call(HttpMethod.POST,
                 "/api/v1/projects/" + otherProjectId + "/agents/install-tokens", otherEngineer.token(),
-                Map.of("maxUses", 1));
+                Map.of("maxUses", 1, "serverAddr", "10.0.1.10:8443",
+                        "consoleUrl", "https://console.example.com"));
         resp = sendEnroll(node, "req-6", otherToken.getBody().path("data").path("token").asText(), csrPem, "10.0.1.4");
         assertFalse(resp.getOk());
     }

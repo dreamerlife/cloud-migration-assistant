@@ -19,7 +19,16 @@ public final class AgentDtos {
 
     private AgentDtos() {}
 
-    public record InstallTokenRequest(UUID nodeId, Integer maxUses, String serverAddr, String consoleUrl) {
+    public record InstallTokenRequest(UUID nodeId, Integer maxUses, String serverAddr, String consoleUrl,
+                                      Boolean insecure) {
+    }
+
+    /** 一键安装命令默认参数（控制台配置）：Agent 接入地址、控制台地址与是否跳过证书校验 */
+    public record InstallInfoResponse(String serverAddr, String consoleUrl, boolean insecure) {
+
+        public static InstallInfoResponse of(AgentInstallService.InstallInfo info) {
+            return new InstallInfoResponse(info.serverAddr(), info.consoleUrl(), info.insecure());
+        }
     }
 
     public record InstallTokenResponse(UUID id, String token, Instant expiresAt, int maxUses,

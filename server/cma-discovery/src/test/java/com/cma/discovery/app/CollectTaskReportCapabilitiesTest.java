@@ -38,7 +38,8 @@ class CollectTaskReportCapabilitiesTest {
         AgentHostSupportRepository agentSupport = mock(AgentHostSupportRepository.class);
 
         CollectTaskReportService service = new CollectTaskReportService(
-                tasks, hosts, detection, guard, creds, new ObjectMapper(), Clock.fixed(now, ZoneOffset.UTC));
+                tasks, hosts, detection, guard, creds, mock(CredentialReleaseExecutor.class), new ObjectMapper(),
+                Clock.fixed(now, ZoneOffset.UTC));
         service.setAgentHostSupport(agentSupport);
 
         when(hosts.saveHost(eq(tenantId), eq(projectId), eq("10.0.1.9"), eq("host-a"),

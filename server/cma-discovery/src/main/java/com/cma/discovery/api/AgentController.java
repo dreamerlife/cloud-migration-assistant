@@ -8,6 +8,7 @@ import com.cma.discovery.app.AgentInstallService;
 import com.cma.discovery.domain.CollectTaskJumpHost;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -31,6 +32,14 @@ public class AgentController {
         this.agentInstallService = agentInstallService;
     }
 
+    /** 一键安装命令默认参数：控制台未配置地址时返回空字符串，由工程师在表单填写 */
+    @GetMapping("/install-info")
+    @RequirePerm(Permission.WORKBENCH)
+    public ApiResponse<AgentDtos.InstallInfoResponse> installInfo(
+            @AuthenticationPrincipal TenantAware principal, @PathVariable UUID projectId) {
+        return ApiResponse.ok(AgentDtos.InstallInfoResponse.of(agentInstallService.installInfo()));
+    }
+
     @PostMapping("/install-tokens")
     @RequirePerm(Permission.TASK)
     public ApiResponse<AgentDtos.InstallTokenResponse> createInstallToken(
@@ -39,8 +48,8 @@ public class AgentController {
             @RequestBody(required = false) AgentDtos.InstallTokenRequest request) {
         AgentInstallService.CreateTokenCommand cmd = request == null
                 ? new AgentInstallService.CreateTokenCommand(null, null, null, null)
-                : new AgentInstallService.CreateTokenCommand(
-                        request.nodeId(), request.maxUses(), request.serverAddr(), request.consoleUrl());
+                : new AgentInstallService.CreateTokenCommand(request.nodeId(), request.maxUses(),
+                        request.serverAddr(), request.consoleUrl(), request.insecure());
         return ApiResponse.ok(AgentDtos.InstallTokenResponse.of(
                 agentInstallService.createInstallToken(principal.tenantId(), projectId, principal.userId(), cmd)));
     }

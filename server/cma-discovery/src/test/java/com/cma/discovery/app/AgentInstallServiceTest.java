@@ -33,6 +33,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -73,7 +74,7 @@ class AgentInstallServiceTest {
         guard = mock(ActiveProjectGuard.class);
         audit = mock(AuditService.class);
         service = new AgentInstallService(tokenRepo, hostRepo, taskRepo, credRepo, channel, guard, audit,
-                Clock.fixed(NOW, ZoneOffset.UTC), "10.0.0.10:8443", "https://cma.example.com");
+                Clock.fixed(NOW, ZoneOffset.UTC), "10.0.0.10:8443", "https://cma.example.com/", false);
     }
 
     @Test
@@ -203,6 +204,35 @@ class AgentInstallServiceTest {
                         "skipped_agentless", "不支持", "CentOS", "6.10", "x86_64", "", false, null, "")));
         verify(taskRepo, times(0)).insert(any(CollectTask.class));
         verify(channel, times(0)).dispatch(any(), any(), any(), any());
+    }
+
+    @Test
+    void installInfoExposesConfiguredDefaultsAndInsecureIsAppliedToCommand() {
+        assertEquals("10.0.0.10:8443", service.installInfo().serverAddr());
+        assertEquals("https://cma.example.com", service.installInfo().consoleUrl());
+        assertFalse(service.installInfo().insecure());
+
+        var created = service.createInstallToken(tenantId, projectId, actor,
+                new AgentInstallService.CreateTokenCommand(nodeId, 1, null, null, true));
+        assertTrue(created.installCommand().startsWith(
+                "curl -fsSL -k https://cma.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
+        assertTrue(created.installCommand().endsWith("--console https://cma.example.com --insecure"));
+    }
+
+    @Test
+    void createInstallTokenRejectsBlankAddressWhenDefaultsNotConfigured() {
+        AgentInstallService unconfigured = new AgentInstallService(tokenRepo, hostRepo, taskRepo, credRepo,
+                channel, guard, audit, Clock.fixed(NOW, ZoneOffset.UTC), "", "", false);
+        assertTrue(unconfigured.installInfo().serverAddr().isEmpty());
+        BizException noServer = assertThrows(BizException.class, () -> unconfigured.createInstallToken(
+                tenantId, projectId, actor, new AgentInstallService.CreateTokenCommand(nodeId, 1, null,
+                        "https://cma.example.com", null)));
+        assertEquals(ErrorCode.BAD_REQUEST, noServer.errorCode());
+        BizException noConsole = assertThrows(BizException.class, () -> unconfigured.createInstallToken(
+                tenantId, projectId, actor, new AgentInstallService.CreateTokenCommand(nodeId, 1,
+                        "10.0.0.10:8443", null, null)));
+        assertEquals(ErrorCode.BAD_REQUEST, noConsole.errorCode());
+        verify(tokenRepo, times(0)).insert(any(), any());
     }
 
     @Test

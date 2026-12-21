@@ -318,15 +318,27 @@ func (p agentInstallCredentialProvider) Lookup(alias string) (agentinstall.Crede
 	}, nil
 }
 
-// agentInstallConsoleURL 目标主机可达的控制台地址（配置显式指定优先，否则 https://<console>）。
+// agentInstallConsoleURL 目标主机可达的控制台地址（配置显式指定优先；否则取 console 主机 + https 默认 443，
+// 不沿用 gRPC 端口，避免生成 https://<host>:9090 这类不可访问地址）。
 func agentInstallConsoleURL(cfg *config.Config) string {
 	if strings.TrimSpace(cfg.AgentInstallConsole) != "" {
-		return strings.TrimSpace(cfg.AgentInstallConsole)
+		return strings.TrimRight(strings.TrimSpace(cfg.AgentInstallConsole), "/")
 	}
-	if strings.TrimSpace(cfg.ConsoleAddr) == "" {
+	addr := strings.TrimSpace(cfg.ConsoleAddr)
+	if addr == "" {
 		return ""
 	}
-	return "https://" + strings.TrimSpace(cfg.ConsoleAddr)
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
+	if host == "" {
+		return ""
+	}
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	return "https://" + host
 }
 
 // agentInstallServerAddr 目标主机可达的采集节点地址（配置显式指定优先，否则 console 主机 + :8443）。

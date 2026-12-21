@@ -67,6 +67,7 @@ public class AgentInstallService {
     private final Clock clock;
     private final String defaultServerAddr;
     private final String defaultConsoleUrl;
+    private final boolean defaultInsecure;
 
     public AgentInstallService(
             AgentInstallTokenRepository tokenRepository,
@@ -77,8 +78,9 @@ public class AgentInstallService {
             ActiveProjectGuard projectGuard,
             AuditService auditService,
             Clock clock,
-            @Value("${cma.agent.default-server-addr:127.0.0.1:8443}") String defaultServerAddr,
-            @Value("${cma.agent.default-console-url:http://127.0.0.1:8080}") String defaultConsoleUrl) {
+            @Value("${cma.agent.default-server-addr:}") String defaultServerAddr,
+            @Value("${cma.agent.default-console-url:}") String defaultConsoleUrl,
+            @Value("${cma.agent.default-insecure:false}") boolean defaultInsecure) {
         this.tokenRepository = tokenRepository;
         this.hostSupportRepository = hostSupportRepository;
         this.taskRepository = taskRepository;
@@ -87,11 +89,26 @@ public class AgentInstallService {
         this.projectGuard = projectGuard;
         this.auditService = auditService;
         this.clock = clock;
-        this.defaultServerAddr = blankOrDefault(defaultServerAddr, "127.0.0.1:8443");
-        this.defaultConsoleUrl = blankOrDefault(defaultConsoleUrl, "http://127.0.0.1:8080");
+        this.defaultServerAddr = blankOrDefault(defaultServerAddr, "");
+        this.defaultConsoleUrl = stripTrailingSlash(blankOrDefault(defaultConsoleUrl, ""));
+        this.defaultInsecure = defaultInsecure;
     }
 
-    public record CreateTokenCommand(UUID nodeId, Integer maxUses, String serverAddr, String consoleUrl) {
+    /** 一键安装命令的默认参数：Agent 接入地址与控制台地址均不再内置本机回环默认值 */
+    public record InstallInfo(String serverAddr, String consoleUrl, boolean insecure) {
+    }
+
+    public record CreateTokenCommand(UUID nodeId, Integer maxUses, String serverAddr, String consoleUrl,
+                                     Boolean insecure) {
+
+        public CreateTokenCommand(UUID nodeId, Integer maxUses, String serverAddr, String consoleUrl) {
+            this(nodeId, maxUses, serverAddr, consoleUrl, null);
+        }
+    }
+
+    /** 前端生成一键安装命令前读取的默认接入地址与控制台校验选项 */
+    public InstallInfo installInfo() {
+        return new InstallInfo(defaultServerAddr, defaultConsoleUrl, defaultInsecure);
     }
 
     public record CreatedInstallToken(UUID id, String token, Instant expiresAt, int maxUses,
@@ -135,12 +152,19 @@ public class AgentInstallService {
         String serverAddr = blankOrDefault(command == null ? null : command.serverAddr(), defaultServerAddr);
         String consoleUrl = stripTrailingSlash(
                 blankOrDefault(command == null ? null : command.consoleUrl(), defaultConsoleUrl));
+        if (serverAddr.isBlank()) {
+            throw invalid("serverAddr", "请填写或配置 Agent 接入地址");
+        }
         if (!SERVER_ADDR.matcher(serverAddr).matches()) {
             throw invalid("serverAddr", "格式不正确");
+        }
+        if (consoleUrl.isBlank()) {
+            throw invalid("consoleUrl", "请填写或配置控制台地址");
         }
         if (!CONSOLE_URL.matcher(consoleUrl).matches()) {
             throw invalid("consoleUrl", "格式不正确");
         }
+        boolean insecure = command == null || command.insecure() == null ? defaultInsecure : command.insecure();
         UUID nodeId = command == null ? null : command.nodeId();
 
         String plainToken = TokenDigests.randomToken();
@@ -150,9 +174,11 @@ public class AgentInstallService {
                 Ids.uuidv7(), tenantId, projectId, nodeId, maxUses, 0, expiresAt, actor, now);
         tokenRepository.insert(record, TokenDigests.sha256Hex(plainToken));
 
-        String installCommand = "curl -fsSL " + consoleUrl + "/api/v1/public/agents/install.sh"
+        String installCommand = "curl -fsSL " + (insecure ? "-k " : "") + consoleUrl
+                + "/api/v1/public/agents/install.sh"
                 + " | sudo bash -s -- --token " + plainToken
-                + " --server " + serverAddr + " --console " + consoleUrl;
+                + " --server " + serverAddr + " --console " + consoleUrl
+                + (insecure ? " --insecure" : "");
 
         auditService.record(tenantId, actor, projectId, AuditActions.AGENT_INSTALL_TOKEN,
                 record.id().toString(), Map.of(
