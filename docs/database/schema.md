@@ -289,6 +289,8 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | agent_mode | `varchar(32)` | — | Agent 采集模式：`ebpf+poll` / `poll`（T3-02） |
 | agent_fallback | `boolean` | not null default false | 是否因内核/BTF/权限原因回退轮询（T3-02，回退时 `flags` 追加「依赖不完整」） |
 | agent_fallback_reason | `varchar(255)` | — | Agent 回退原因摘要（T3-02） |
+| permission_incomplete | `boolean` | not null default false | Linux 只读账号无法读取其他用户进程与连接对应关系（D-07，T3-08）；与 `agent_fallback` 任一为 true 时 `flags` 保留「依赖不完整」 |
+| permission_gap_reason | `varchar(255)` | — | 权限不足原因摘要（如 `network_process`、`process_cmdline`，T3-08） |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |
 | （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |

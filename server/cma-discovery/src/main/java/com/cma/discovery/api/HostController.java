@@ -1,6 +1,7 @@
 package com.cma.discovery.api;
 
 import com.cma.common.ApiResponse;
+import com.cma.common.CustomerScope;
 import com.cma.common.PageQuery;
 import com.cma.common.PageResult;
 import com.cma.common.Permission;
@@ -69,6 +70,7 @@ public class HostController {
     @RequirePerm(Permission.VIEW)
     public ResponseEntity<String> downloadSudoers(@AuthenticationPrincipal TenantAware principal,
                                                   @PathVariable UUID projectId) {
+        CustomerScope.requireFrozen();
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("text/plain; charset=utf-8"))
                 .header(HttpHeaders.CONTENT_DISPOSITION,

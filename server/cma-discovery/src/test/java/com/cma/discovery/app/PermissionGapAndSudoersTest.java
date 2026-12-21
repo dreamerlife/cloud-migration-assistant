@@ -40,6 +40,12 @@ class PermissionGapAndSudoersTest {
         assertFalse(content.contains("/bin/bash"));
         assertFalse(content.contains("ALL=ALL"));
         assertTrue(content.contains("NOPASSWD: CMA_READONLY"));
+        // 覆盖 CentOS/RHEL 与 Ubuntu/openEuler 常见绝对路径
+        assertTrue(content.contains("/usr/sbin/ss -tunap"));
+        assertTrue(content.contains("/usr/bin/ss -tunap"));
+        assertTrue(content.contains("/usr/bin/netstat -tunap"));
+        assertTrue(content.contains("/usr/bin/lsof -i -n -P"));
+        assertTrue(content.contains("/usr/bin/cat /proc/*/cmdline"));
     }
 
     @Test

@@ -144,7 +144,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 |---|---|---|---|---|
 | GET | `/projects/{projectId}/hosts` | 主机列表（筛选、分页） | VIEW | 已实现（T2-11） |
 | GET | `/projects/{projectId}/hosts/{hostId}` | 主机详情 | VIEW | 已实现（T2-11） |
-| GET | `/projects/{projectId}/hosts/sudoers` | 下载 PRD 3.2.3 只读 sudoers 配置片段（`VIEW`，仅含 4 条只读命令） | — | 已实现（T3-08） |
+| GET | `/projects/{projectId}/hosts/sudoers` | 下载 PRD 3.2.3 只读 sudoers 配置片段（`VIEW`，仅含 4 条只读命令；客户角色 40303，非成员 40301，归档只读可访问） | — | 已实现（T3-08） |
 | GET | `/projects/{projectId}/hosts/filters` | 主机筛选项（应用、来源、标签） | VIEW | 已实现（T2-11） |
 | GET | `/projects/{projectId}/hosts/{hostId}/metrics` | 性能曲线 | VIEW | 计划 |
 | GET | `/projects/{projectId}/hosts/export` | 导出清单 | VIEW | 计划 |

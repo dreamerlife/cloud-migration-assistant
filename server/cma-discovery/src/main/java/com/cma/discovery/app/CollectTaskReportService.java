@@ -238,6 +238,8 @@ public class CollectTaskReportService {
         try {
             JsonNode gaps = mapper.readTree(payload).path("gaps");
             if (!gaps.isArray()) {
+                // 本次 SSH 采集没有权限相关 gap（含旧版/精简 payload）视为已补全
+                agentHostSupport.recordPermissionGap(tenantId, projectId, hostId, false, null);
                 return;
             }
             var reasons = new java.util.ArrayList<String>();
@@ -254,7 +256,7 @@ public class CollectTaskReportService {
                 agentHostSupport.recordPermissionGap(tenantId, projectId, hostId, false, null);
             }
         } catch (JsonProcessingException e) {
-            log.debug("failed to parse gaps for host {}: {}", hostId, e.getMessage());
+            log.debug("failed to parse permission gaps for host {}", hostId);
         }
     }
 

@@ -1116,6 +1116,33 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/hosts/sudoers" : {
+      "get" : {
+        "tags" : [ "host-controller" ],
+        "operationId" : "downloadSudoers",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/plain" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/hosts/filters" : {
       "get" : {
         "tags" : [ "host-controller" ],
