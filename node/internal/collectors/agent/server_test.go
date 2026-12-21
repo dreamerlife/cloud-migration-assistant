@@ -198,7 +198,7 @@ func TestAgentServer_MTLSRejectsInvalidCertsAndForwardsReports(t *testing.T) {
 	sendOnce := func(clientTLS *tls.Config) (*nodev1.AgentAck, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		conn, err := grpc.DialContext(ctx, lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)), grpc.WithBlock())
+		conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)))
 		if err != nil {
 			return nil, err
 		}
@@ -332,8 +332,8 @@ func TestAgentServer_EnrollAllowsNoClientCertAndReportRequiresCert(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	clientTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, ServerName: "127.0.0.1"}
-	conn, err := grpc.DialContext(ctx, lis.Addr().String(),
-		grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)), grpc.WithBlock())
+	conn, err := grpc.NewClient(lis.Addr().String(),
+		grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)))
 	if err != nil {
 		t.Fatalf("dial without client cert: %v", err)
 	}

@@ -168,7 +168,7 @@ func EnsureCertificate(ctx context.Context, cfg EnrollConfig) error {
 		return fmt.Errorf("unexpected certificate common name %q", cert.Subject.CommonName)
 	}
 	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	if !ok || pub.X.Cmp(key.PublicKey.X) != 0 || pub.Y.Cmp(key.PublicKey.Y) != 0 {
+	if !ok || !pub.Equal(&key.PublicKey) {
 		return errors.New("issued certificate does not match private key")
 	}
 	keyPEM, err := certkit.EncodeKey(key)

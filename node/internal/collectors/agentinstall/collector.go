@@ -178,7 +178,7 @@ func (c *Collector) collectLinux(ctx context.Context, req executor.Request, sess
 		return executor.CollectResult{Audits: audit}, fmt.Errorf("agentinstall: install failed: %s",
 			commandFailure(installRes, err))
 	}
-	capCmd := c.opts.AgentPath + " --capabilities"
+	capCmd := c.agentPath() + " --capabilities"
 	capRes, err := session.Exec(ctx, capCmd, false)
 	audit = append(audit, auditEntry(req, capCmd, capRes, err, now))
 	if err != nil || capRes.ExitCode != 0 {
