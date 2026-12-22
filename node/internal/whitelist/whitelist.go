@@ -66,6 +66,8 @@ var windowsCommands = []string{
 	`Import-Module WebAdministration; Get-ChildItem IIS:\SslBindings | Select-Object Host,Port,Thumbprint,Store | ConvertTo-Json -Compress`,
 	`Import-Module WebAdministration; Get-Website | Select-Object Name,State,PhysicalPath | ConvertTo-Json -Compress`,
 	`Get-ChildItem Cert:\LocalMachine\My | Select-Object Subject,Thumbprint,NotAfter,DnsNameList | ConvertTo-Json -Compress -Depth 4`,
+	// A-02 Windows 60 秒性能采样：单次受控 PowerShell 调用返回全部原始计数（与 windows.CmdPerfSample 保持一致）
+	`[pscustomobject]@{ cpu = @(Get-CimInstance Win32_PerfRawData_PerfOS_Processor -ErrorAction SilentlyContinue | Select-Object Name,PercentIdleTime,Timestamp_Sys100NS); mem = @(Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue | Select-Object TotalVisibleMemorySize,FreePhysicalMemory); disk = @(Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk -ErrorAction SilentlyContinue | Select-Object Name,DiskReadsPerSec,DiskWritesPerSec,DiskReadBytesPerSec,DiskWriteBytesPerSec); net = @(Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface -ErrorAction SilentlyContinue | Select-Object Name,BytesReceivedPerSec,BytesSentPerSec); volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction SilentlyContinue | Select-Object DeviceID,Size,FreeSpace) } | ConvertTo-Json -Compress -Depth 4`,
 }
 
 // 禁止在 Linux/sudo 命令中出现的 shell 元字符（引号内的字面量同样拒绝，避免绕过）；

@@ -108,6 +108,17 @@ Windows 命令按整条只读 PowerShell 精确匹配（允许管道与 `$` 变�
 | `Get-ChildItem Cert:\LocalMachine\My \| Select-Object Subject,Thumbprint,NotAfter,DnsNameList \| ConvertTo-Json -Compress -Depth 4` | 本机证书（匹配 IIS 绑定域名与到期时间） |
 | `Get-CimInstance Win32_OperatingSystem`、`Get-CimInstance Win32_Processor`、`Get-Counter '\Processor(_Total)\% Processor Time'`、`Get-Volume`、`Get-NetIPAddress`、`Get-NetTCPConnection`、`Get-Process`、`Get-Service`、`Get-ScheduledTask`、`Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*` | 保留的只读基础命令 |
 
+### Windows 性能采样命令（A-02）
+
+无代理 WinRM 60 秒性能采样使用单次受控 PowerShell 调用返回全部原始计数（单行 JSON），已加入 `windowsCommands` 白名单并精确匹配：
+
+```powershell
+[pscustomobject]@{ cpu = @(Get-CimInstance Win32_PerfRawData_PerfOS_Processor -ErrorAction SilentlyContinue | Select-Object Name,PercentIdleTime,Timestamp_Sys100NS); mem = @(Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue | Select-Object TotalVisibleMemorySize,FreePhysicalMemory); disk = @(Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk -ErrorAction SilentlyContinue | Select-Object Name,DiskReadsPerSec,DiskWritesPerSec,DiskReadBytesPerSec,DiskWriteBytesPerSec); net = @(Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface -ErrorAction SilentlyContinue | Select-Object Name,BytesReceivedPerSec,BytesSentPerSec); volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction SilentlyContinue | Select-Object DeviceID,Size,FreeSpace) } | ConvertTo-Json -Compress -Depth 4
+```
+
+- 仅查询 `Win32_PerfRawData_PerfOS_Processor`、`Win32_OperatingSystem`、`Win32_PerfRawData_PerfDisk_PhysicalDisk`、`Win32_PerfRawData_Tcpip_NetworkInterface`、`Win32_LogicalDisk` 的英文类名/属性名数值字段，避免中文系统 PDH 计数器名称本地化；不写目标磁盘、不修改配置。
+- 每轮仅执行这一条命令，经白名单精确校验并生成审计条目（`AuditEntry.sampling_id` 关联采样作业）；命令带额外参数、分号追加命令或换行均拒绝。
+
 ## 审计
 
 每条命令（含被拒绝的命令）生成 `AuditEntry(host, command, operator, ts, result)`，经 `AuditBatch` 上报控制台写入审计日志（动作 `COLLECT_COMMAND`）：

@@ -22,17 +22,10 @@ const (
 )
 
 // SamplingGap 采样缺失项：不补零、不插值，由调用方记录或上报原因。
-type SamplingGap struct {
-	Item   string `json:"item"`
-	Reason string `json:"reason"`
-}
+type SamplingGap = metrics.SamplingGap
 
 // SamplingRound 单台主机一轮 60 秒无代理采样的结果。
-type SamplingRound struct {
-	CollectedAt time.Time
-	Samples     []metrics.MetricSample
-	Gaps        []SamplingGap
-}
+type SamplingRound = metrics.SamplingRound
 
 // MetricSampler 维护单台主机的差分基线：首轮仅输出瞬时值（mem / disk_used），
 // 连续两次有效采样起按实际时间间隔计算 CPU、磁盘读写与网络速率；

@@ -18,6 +18,19 @@ type MetricSample struct {
 	Value  float64 `json:"value"`
 }
 
+// SamplingGap 采样缺失项：不补零、不插值，由调用方记录或上报原因。
+type SamplingGap struct {
+	Item   string `json:"item"`
+	Reason string `json:"reason"`
+}
+
+// SamplingRound 单台主机一轮 60 秒无代理采样的结果（Linux SSH 与 Windows WinRM 共用）。
+type SamplingRound struct {
+	CollectedAt time.Time
+	Samples     []MetricSample
+	Gaps        []SamplingGap
+}
+
 // 指标名称常量（对齐 V1__init.sql 与 node.proto）。
 const (
 	MetricCPU       = "cpu"
