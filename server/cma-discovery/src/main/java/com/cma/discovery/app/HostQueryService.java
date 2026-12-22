@@ -16,13 +16,17 @@ import com.cma.discovery.domain.HostInventory;
 import com.cma.discovery.domain.HostQueryRepository;
 import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.HostSummary;
+import com.cma.discovery.domain.PerfSampling;
+import com.cma.discovery.domain.PerfSamplingRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -41,6 +45,7 @@ public class HostQueryService {
     private final HostDetectionRepository detections;
     private final CloudResourceRepository cloudResources;
     private final ObjectMapper mapper;
+    private PerfSamplingRepository sampling;
 
     public HostQueryService(HostQueryRepository hosts, HostDetectionRepository detections,
                             CloudResourceRepository cloudResources, ObjectMapper mapper) {
@@ -57,6 +62,11 @@ public class HostQueryService {
         List<HostSummary> items = hosts.findPage(tenantId, projectId, filter, page.offset(), page.size());
         long total = hosts.count(tenantId, projectId, filter);
         return PageResult.of(items, total, page);
+    }
+
+    @Autowired(required = false)
+    public void setSamplingRepository(PerfSamplingRepository sampling) {
+        this.sampling = sampling;
     }
 
     public HostDetail detail(UUID tenantId, UUID projectId, UUID hostId) {
@@ -84,7 +94,26 @@ public class HostQueryService {
                 .map(partition -> new HostDetail.PartitionEntry(partition.device(), partition.mountpoint(),
                         partition.fstype(), partition.sizeBytes(), partition.usedBytes(), partition.availableBytes()))
                 .toList();
-        return new HostDetail(detail.host(), detail.middleware(), processes, ports, disks, partitions);
+        return new HostDetail(detail.host(), detail.middleware(), processes, ports, disks, partitions,
+                samplingEntry(tenantId, projectId, hostId));
+    }
+
+    private HostDetail.SamplingEntry samplingEntry(UUID tenantId, UUID projectId, UUID hostId) {
+        if (sampling == null) {
+            return null;
+        }
+        return sampling.findLatestByHost(tenantId, projectId, hostId)
+                .map(this::toSamplingEntry)
+                .orElse(null);
+    }
+
+    private HostDetail.SamplingEntry toSamplingEntry(PerfSampling job) {
+        return new HostDetail.SamplingEntry(
+                job.lifecycle().status().name().toLowerCase(Locale.ROOT), job.method(), job.lastSampledAt(),
+                job.lifecycle().expiresAt(), job.failureCount(), job.failureReason(),
+                job.lifecycle().stopReason() == null ? null
+                        : job.lifecycle().stopReason().name().toLowerCase(Locale.ROOT),
+                job.updatedAt());
     }
 
     public HostFilterOptions filters(UUID tenantId, UUID projectId) {

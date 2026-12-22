@@ -44,6 +44,11 @@ public class CredentialService {
         return repository.findByProject(tenantId, projectId);
     }
 
+    /** 凭据是否被未结束的采集任务或有效采样作业占用（A-04）。 */
+    public boolean inUse(UUID tenantId, UUID projectId, String alias) {
+        return repository.inUse(tenantId, projectId, alias);
+    }
+
     /**
      * 录入或更新凭据：先下发到选中节点 vault 并等待确认，成功后仅保存别名与元数据。
      * 同一别名已绑定其他节点时返回 40901，需先删除旧凭据，避免旧节点残留加密副本。

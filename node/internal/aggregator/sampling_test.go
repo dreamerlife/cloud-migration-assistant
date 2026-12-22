@@ -36,8 +36,8 @@ func TestAggregator_SamplingMetadataIsolatedByJobAndSource(t *testing.T) {
 			t.Fatalf("unexpected point: %+v", point)
 		}
 	}
-	if byKey["|"] != 10 {
-		t.Fatalf("agent avg = %v, want 10", byKey["|"])
+	if byKey["|agent"] != 10 {
+		t.Fatalf("agent avg = %v, want 10", byKey["|agent"])
 	}
 	if byKey["s1|ssh"] != 25 {
 		t.Fatalf("s1 avg = %v, want 25", byKey["s1|ssh"])

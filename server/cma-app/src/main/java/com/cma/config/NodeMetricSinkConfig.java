@@ -17,7 +17,8 @@ public class NodeMetricSinkConfig {
     public NodeMetricSink nodeMetricSink(MetricIngestService ingestService) {
         return (NodeRecord node, List<NodeMetricSink.MetricPointReport> points) -> {
             List<MetricSample> samples = points.stream()
-                    .map(p -> new MetricSample(p.hostIp(), p.metric(), p.ts(), p.avg(), p.max()))
+                    .map(p -> new MetricSample(p.hostIp(), p.metric(), p.ts(), p.avg(), p.max(),
+                            p.samplingId(), p.source()))
                     .toList();
             return ingestService.ingest(node.tenantId(), node.projectId(), node.id(), samples).written();
         };

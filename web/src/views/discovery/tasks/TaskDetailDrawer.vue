@@ -11,7 +11,21 @@
           <el-descriptions-item label="采集方式">{{ methodLabel(task.method) }}</el-descriptions-item>
           <el-descriptions-item label="采集节点">{{ nodeName(task.nodeId) }}</el-descriptions-item>
           <el-descriptions-item label="凭据">{{ task.options.credentialAlias || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="性能周期">{{ task.options.perfDays }} 天</el-descriptions-item>
+          <el-descriptions-item label="性能周期">
+            {{ task.options.samplingEnabled ? `${task.options.perfDays} 天` : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="task.sampling?.enabled" label="采样状态">
+            <el-tag v-if="task.sampling.status" :type="samplingTag(task.sampling.status)" size="small">
+              {{ samplingLabel(task.sampling.status) }}
+            </el-tag>
+            <span v-else>—</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="task.sampling?.enabled" label="采样周期">
+            {{ formatTime(task.sampling.startedAt) }} ~ {{ formatTime(task.sampling.expiresAt) }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="task.sampling?.enabled" label="采样主机">
+            {{ samplingSummary(task) }}
+          </el-descriptions-item>
           <el-descriptions-item label="并发">{{ task.options.concurrency }}</el-descriptions-item>
           <el-descriptions-item label="采集项">{{ itemsLabel(task.options.items) }}</el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ formatTime(task.createdAt) }}</el-descriptions-item>
@@ -33,7 +47,7 @@
         </div>
 
         <template v-if="task.failures.length">
-          <div class="section-title">失败主机 ({{ task.failures.length }})</div>
+          <div class="section-title">配置失败主机 ({{ task.failures.length }})</div>
           <el-table :data="task.failures" size="small">
             <el-table-column prop="target" label="目标" min-width="120" />
             <el-table-column label="原因" width="140">
@@ -43,6 +57,43 @@
             </el-table-column>
             <el-table-column prop="detail" label="详情" min-width="180" show-overflow-tooltip />
           </el-table>
+        </template>
+
+        <template v-if="task.sampling?.enabled">
+          <div class="section-title">性能采样主机 ({{ samplingTotal }})</div>
+          <el-table v-loading="samplingLoading" :data="samplingJobs" size="small">
+            <el-table-column prop="target" label="目标" min-width="120" />
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">
+                <el-tag :type="samplingTag(row.status)" size="small">{{ samplingLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="最近成功" width="150">
+              <template #default="{ row }">{{ formatTime(row.lastSampledAt) }}</template>
+            </el-table-column>
+            <el-table-column label="原因" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">
+                {{ samplingReason(row.failureReason || row.stopReason) }}
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-if="samplingTotal > samplingSize" class="pagination">
+            <el-pagination
+              :current-page="samplingPage"
+              :page-size="samplingSize"
+              :total="samplingTotal"
+              layout="prev, pager, next"
+              @current-change="onSamplingPageChange"
+            />
+          </div>
+          <template v-if="samplingSkips.length">
+            <div class="section-title">跳过主机 ({{ samplingSkips.length }})</div>
+            <div class="target-list">
+              <el-tag v-for="skip in samplingSkips" :key="`${skip.target}-${skip.reason}`" size="small" type="info">
+                {{ skip.target }} · {{ samplingReason(skip.reason) }}
+              </el-tag>
+            </div>
+          </template>
         </template>
       </template>
     </div>
@@ -61,6 +112,17 @@
         取消任务
       </el-button>
       <el-button
+        v-if="canStopSampling"
+        v-perm="'TASK'"
+        type="warning"
+        :loading="busy"
+        :disabled="!session.can('TASK')"
+        :title="session.can('TASK') ? '' : DENIED_TITLE"
+        @click="task && emit('stop-sampling', task)"
+      >
+        停止采样
+      </el-button>
+      <el-button
         v-if="canRetry"
         v-perm="'TASK'"
         type="primary"
@@ -76,17 +138,23 @@
 </template>
 
 <script setup lang="ts">
-  import { computed } from 'vue'
+  import { computed, ref, watch } from 'vue'
   import dayjs from 'dayjs'
   import type { NodeInfo } from '@/api/nodes'
   import {
     COLLECT_ITEM_LABEL,
     FAILURE_REASON_LABEL,
     METHOD_LABEL,
+    SAMPLING_REASON_LABEL,
+    SAMPLING_STATUS_LABEL,
+    SAMPLING_STATUS_TAG,
     TASK_STATUS_LABEL,
     TASK_STATUS_TAG,
     isTerminalStatus,
-    type CollectTask
+    taskApi,
+    type CollectTask,
+    type SamplingJob,
+    type SamplingSkip
   } from '@/api/collectTasks'
   import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
@@ -103,6 +171,7 @@
     (e: 'update:modelValue', value: boolean): void
     (e: 'retry', task: CollectTask): void
     (e: 'cancel', task: CollectTask): void
+    (e: 'stop-sampling', task: CollectTask): void
   }>()
 
   const session = useSession()
@@ -122,6 +191,77 @@
   const canCancel = computed(
     () => !!props.task && (props.task.status === 'pending' || props.task.status === 'running')
   )
+  const canStopSampling = computed(() => {
+    const sampling = props.task?.sampling
+    return !!sampling?.enabled && sampling.pending + sampling.running + sampling.degraded > 0
+  })
+
+  const samplingJobs = ref<SamplingJob[]>([])
+  const samplingSkips = ref<SamplingSkip[]>([])
+  const samplingTotal = ref(0)
+  const samplingPage = ref(1)
+  const samplingSize = 10
+  const samplingLoading = ref(false)
+
+  async function loadSampling() {
+    const task = props.task
+    if (!task || !task.sampling?.enabled || !task.projectId) {
+      samplingJobs.value = []
+      samplingSkips.value = []
+      samplingTotal.value = 0
+      return
+    }
+    samplingLoading.value = true
+    try {
+      const detail = await taskApi.sampling(task.projectId, task.id, {
+        page: samplingPage.value,
+        size: samplingSize
+      })
+      samplingJobs.value = detail.jobs.items ?? []
+      samplingTotal.value = detail.jobs.total ?? 0
+      samplingSkips.value = detail.skips ?? []
+    } catch {
+      samplingJobs.value = []
+      samplingSkips.value = []
+      samplingTotal.value = 0
+    } finally {
+      samplingLoading.value = false
+    }
+  }
+
+  function onSamplingPageChange(page: number) {
+    samplingPage.value = page
+    void loadSampling()
+  }
+
+  watch(
+    () => [props.modelValue, props.task?.id, props.task?.sampling?.status, props.task?.updatedAt],
+    ([open]) => {
+      if (!open) return
+      samplingPage.value = 1
+      void loadSampling()
+    },
+    { immediate: true }
+  )
+
+  function samplingLabel(status: string): string {
+    return SAMPLING_STATUS_LABEL[status] ?? status
+  }
+
+  function samplingTag(status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
+    return SAMPLING_STATUS_TAG[status] ?? 'info'
+  }
+
+  function samplingReason(reason: string | null): string {
+    if (!reason) return '—'
+    return SAMPLING_REASON_LABEL[reason] ?? reason
+  }
+
+  function samplingSummary(task: CollectTask): string {
+    const s = task.sampling
+    if (!s) return '—'
+    return `运行 ${s.running} · 异常 ${s.degraded} · 到期 ${s.completed} · 停止 ${s.stopped} · 失败 ${s.failed} · 跳过 ${s.skipped}`
+  }
 
   function statusLabel(status: string): string {
     return TASK_STATUS_LABEL[status] ?? status
@@ -148,7 +288,7 @@
     return props.nodes.find((node) => node.id === nodeId)?.name ?? nodeId.slice(0, 8)
   }
 
-  function formatTime(value: string | null): string {
+  function formatTime(value: string | null | undefined): string {
     if (!value) return '—'
     const date = dayjs(value)
     return date.isValid() ? date.format('YYYY-MM-DD HH:mm:ss') : value
@@ -173,5 +313,11 @@
     gap: 6px;
     max-height: 120px;
     overflow: auto;
+  }
+
+  .pagination {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
   }
 </style>

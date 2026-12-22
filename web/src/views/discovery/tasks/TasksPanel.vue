@@ -5,6 +5,7 @@
       <el-tag :type="stateTagType" size="small">{{ stateLabel }}</el-tag>
       <div class="flex-c gap-2">
         <el-button :loading="loading" @click="reload">刷新</el-button>
+        <el-button @click="credentialsVisible = true">管理凭据</el-button>
         <el-button @click="sudoersVisible = true">sudoers 片段</el-button>
         <el-button @click="cloudSupplementsVisible = true">
           云 API 缺失项 ({{ supplements.length }})
@@ -31,6 +32,22 @@
           <el-tag :type="statusTag(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="性能采样" width="112">
+        <template #default="{ row }">
+          <template v-if="row.sampling?.enabled">
+            <el-tag
+              v-if="row.sampling.status"
+              :type="samplingTag(row.sampling.status)"
+              size="small"
+              :title="samplingCounts(row)"
+            >
+              {{ samplingLabel(row.sampling.status) }}
+            </el-tag>
+            <span v-else>—</span>
+          </template>
+          <span v-else>—</span>
+        </template>
+      </el-table-column>
       <el-table-column label="进度" width="130">
         <template #default="{ row }">
           <div class="progress-cell">
@@ -48,9 +65,20 @@
       <el-table-column label="创建时间" width="160">
         <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="170" align="right">
+      <el-table-column label="操作" width="210" align="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+          <el-button
+            v-if="canStopSampling(row)"
+            v-perm="'TASK'"
+            link
+            type="warning"
+            :disabled="!session.can('TASK')"
+            :title="session.can('TASK') ? '' : DENIED_TITLE"
+            @click="stopSampling(row)"
+          >
+            停止采样
+          </el-button>
           <el-button
             v-if="canRetry(row)"
             v-perm="'TASK'"
@@ -108,6 +136,8 @@
       @customer-import="onCustomerImport"
     />
 
+    <CredentialsDrawer v-model="credentialsVisible" :project-id="session.projectId" :nodes="nodes" />
+
     <SudoersDialog v-model="sudoersVisible" :project-id="session.projectId" />
 
     <TaskDetailDrawer
@@ -118,6 +148,7 @@
       :busy="!!detail && busyTaskId === detail.id"
       @retry="retryTask"
       @cancel="cancelTask"
+      @stop-sampling="stopSampling"
     />
   </div>
 </template>
@@ -131,6 +162,8 @@
   import { nodeApi, type NodeInfo } from '@/api/nodes'
   import {
     METHOD_LABEL,
+    SAMPLING_STATUS_LABEL,
+    SAMPLING_STATUS_TAG,
     TASK_STATUS_LABEL,
     TASK_STATUS_TAG,
     isTerminalStatus,
@@ -141,6 +174,7 @@
   import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
   import CloudSupplementsDialog from './CloudSupplementsDialog.vue'
+  import CredentialsDrawer from './CredentialsDrawer.vue'
   import SudoersDialog from './SudoersDialog.vue'
   import TaskDetailDrawer from './TaskDetailDrawer.vue'
   import TaskFormDialog from './TaskFormDialog.vue'
@@ -290,6 +324,7 @@
   // ---------- 新建任务与扩展方式 ----------
   const taskDialogVisible = ref(false)
   const cloudSupplementsVisible = ref(false)
+  const credentialsVisible = ref(false)
   const sudoersVisible = ref(false)
 
   function onCreated() {
@@ -341,6 +376,46 @@
 
   function canCancel(task: CollectTask): boolean {
     return task.status === 'pending' || task.status === 'running'
+  }
+
+  function canStopSampling(task: CollectTask): boolean {
+    const sampling = task.sampling
+    return !!sampling?.enabled && sampling.pending + sampling.running + sampling.degraded > 0
+  }
+
+  function samplingLabel(status: string): string {
+    return SAMPLING_STATUS_LABEL[status] ?? status
+  }
+
+  function samplingTag(status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
+    return SAMPLING_STATUS_TAG[status] ?? 'info'
+  }
+
+  function samplingCounts(task: CollectTask): string {
+    const sampling = task.sampling
+    if (!sampling) return ''
+    return `运行 ${sampling.running} · 异常 ${sampling.degraded} · 到期 ${sampling.completed} · 停止 ${sampling.stopped} · 失败 ${sampling.failed} · 跳过 ${sampling.skipped}`
+  }
+
+  async function stopSampling(task: CollectTask) {
+    if (!session.projectId || !session.can('TASK') || busyTaskId.value) return
+    const confirmed = await ElMessageBox.confirm(`确认停止任务 ${task.name} 的性能采样？`, '停止采样', {
+      type: 'warning'
+    })
+      .then(() => true)
+      .catch(() => false)
+    if (!confirmed) return
+    busyTaskId.value = task.id
+    try {
+      const updated = await taskApi.stopSampling(session.projectId, task.id)
+      ElMessage.success('已提交停止采样')
+      if (detail.value?.id === task.id) detail.value = updated
+      await loadTasks()
+    } catch {
+      // 错误提示由请求层统一给出
+    } finally {
+      busyTaskId.value = ''
+    }
   }
 
   async function retryTask(task: CollectTask) {

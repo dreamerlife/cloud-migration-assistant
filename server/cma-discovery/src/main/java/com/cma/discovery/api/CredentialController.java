@@ -39,7 +39,8 @@ public class CredentialController {
     public ApiResponse<List<CredentialDtos.CredentialResponse>> list(
             @AuthenticationPrincipal TenantAware principal, @PathVariable UUID projectId) {
         return ApiResponse.ok(credentials.list(principal.tenantId(), projectId).stream()
-                .map(CredentialDtos.CredentialResponse::of)
+                .map(metadata -> CredentialDtos.CredentialResponse.of(metadata,
+                        credentials.inUse(principal.tenantId(), projectId, metadata.alias())))
                 .toList());
     }
 

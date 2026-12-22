@@ -273,6 +273,7 @@ func SnapshotToMetricPoints(snap *Snapshot) []*nodev1.MetricPoint {
 				Ts:     pt.Timestamp.Unix(),
 				Avg:    pt.Value,
 				Max:    pt.Value,
+				Source: "cloud_api",
 			})
 		}
 	}

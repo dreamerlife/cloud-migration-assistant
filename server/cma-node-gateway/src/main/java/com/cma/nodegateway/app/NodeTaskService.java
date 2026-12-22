@@ -88,6 +88,34 @@ public class NodeTaskService {
         }
     }
 
+    /** 下发逐主机采样控制（start_sampling | stop_sampling，A-04）。 */
+    public void samplingControl(UUID tenantId, UUID projectId, UUID nodeId, String taskId, String action,
+                                com.cma.node.v1.SamplingControl control) {
+        requireOnlineCollectNode(tenantId, projectId, nodeId);
+        ConsoleMessage message = ConsoleMessage.newBuilder()
+                .setTaskControl(TaskControl.newBuilder()
+                        .setTaskId(taskId == null ? "" : taskId)
+                        .setAction(action)
+                        .setSampling(control))
+                .build();
+        if (!sessions.send(nodeId.toString(), message)) {
+            throw new BizException(ErrorCode.NODE_OFFLINE, "节点离线");
+        }
+    }
+
+    /** 节点在线、为采集节点且已协商持续采样能力时返回 true。 */
+    public boolean samplingNodeOnline(UUID tenantId, UUID projectId, UUID nodeId) {
+        try {
+            requireOnlineCollectNode(tenantId, projectId, nodeId);
+        } catch (BizException e) {
+            return false;
+        }
+        return sessions.find(nodeId.toString())
+                .map(session -> !session.isExpired(clock.instant(), NodeOnlinePolicy.OFFLINE_AFTER)
+                        && session.isSamplingNegotiated())
+                .orElse(false);
+    }
+
     private void requireOnlineCollectNode(UUID tenantId, UUID projectId, UUID nodeId) {
         if (nodeId == null) {
             throw new BizException(ErrorCode.BAD_REQUEST, "节点标识不能为空");

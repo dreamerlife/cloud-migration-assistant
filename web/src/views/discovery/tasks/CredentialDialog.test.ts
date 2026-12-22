@@ -79,6 +79,22 @@ describe('录入凭据弹窗', () => {
     expect(wrapper.find<HTMLInputElement>('input[type="password"]').element.value).toBe('')
   })
 
+  it('持续采样模式关闭并置灰自动删除，提交 autoDelete=false', async () => {
+    const wrapper = mount(CredentialDialog, {
+      props: { modelValue: true, projectId: 'p1', nodeId: 'n1', method: 'ssh', sampling: true }
+    })
+    await flushPromises()
+    expect(wrapper.find('.el-switch').classes()).toContain('is-disabled')
+    await fillBasics(wrapper)
+    await wrapper.find('input[type="password"]').setValue('secret-password')
+    await button(wrapper, '保存').trigger('click')
+    await flushPromises()
+    expect(credentialApi.save).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ autoDelete: false, alias: 'prod-ssh' })
+    )
+  })
+
   it('SSH 私钥类型提交私钥与口令', async () => {
     const wrapper = mountDialog()
     await flushPromises()

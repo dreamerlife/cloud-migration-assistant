@@ -49,7 +49,49 @@ public class NodeTaskChannelConfig {
             public void broadcastAgentControl(UUID tenantId, UUID projectId, String hostIp, String action) {
                 tasks.agentControl(tenantId, projectId, hostIp, action);
             }
+
+            @Override
+            public void startSampling(UUID tenantId, UUID projectId, UUID nodeId, String taskId,
+                                      com.cma.discovery.domain.SamplingControlDispatch control) {
+                tasks.samplingControl(tenantId, projectId, nodeId, taskId, "start_sampling", samplingProto(control));
+            }
+
+            @Override
+            public void stopSampling(UUID tenantId, UUID projectId, UUID nodeId, String taskId,
+                                     com.cma.discovery.domain.SamplingControlDispatch control) {
+                tasks.samplingControl(tenantId, projectId, nodeId, taskId, "stop_sampling", samplingProto(control));
+            }
+
+            @Override
+            public boolean samplingNodeOnline(UUID tenantId, UUID projectId, UUID nodeId) {
+                return tasks.samplingNodeOnline(tenantId, projectId, nodeId);
+            }
         };
+    }
+
+    private static com.cma.node.v1.SamplingControl samplingProto(
+            com.cma.discovery.domain.SamplingControlDispatch control) {
+        var builder = com.cma.node.v1.SamplingControl.newBuilder()
+                .setSamplingId(empty(control.samplingId()))
+                .setRevision(control.revision())
+                .setProjectId(empty(control.projectId()))
+                .setHostId(empty(control.hostId()))
+                .setTarget(empty(control.target()))
+                .setMethod(empty(control.method()))
+                .setCredentialAlias(empty(control.credentialAlias()))
+                .putAllCredentialVersions(control.credentialVersions())
+                .setOperator(empty(control.operator()))
+                .setStartedAt(control.startedAt())
+                .setExpiresAt(control.expiresAt())
+                .setIssuedAt(control.issuedAt())
+                .setAuthorizedUntil(control.authorizedUntil())
+                .setStopReason(empty(control.stopReason()));
+        for (com.cma.discovery.domain.CollectTaskJumpHost jump : control.jumpHosts()) {
+            builder.addJumpHosts(JumpHost.newBuilder()
+                    .setAddress(empty(jump.address()))
+                    .setCredentialAlias(empty(jump.credentialAlias())));
+        }
+        return builder.build();
     }
 
     private static String empty(String value) {

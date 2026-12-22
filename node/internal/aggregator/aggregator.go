@@ -268,8 +268,13 @@ func (a *Aggregator) Consume(hostIP string, points []*nodev1.MetricPoint) {
 			a.stats.InvalidDropped++
 			continue
 		}
+		source := p.GetSource()
+		if source == "" {
+			// AgentReport 原始样本未显式携带来源：默认归属 Agent，供控制台来源优先级与接管判定使用。
+			source = "agent"
+		}
 		evicted = append(evicted, a.addLocked(h, p.GetMetric(), p.GetTs(), avgVal, maxVal, nowTS,
-			p.GetSamplingId(), p.GetSource())...)
+			p.GetSamplingId(), source)...)
 	}
 	a.mu.Unlock()
 
@@ -319,7 +324,7 @@ func (a *Aggregator) Backfill(hostIP string, points []*nodev1.MetricPoint) (int,
 			continue
 		}
 		key := bucketKey{hostIP: h, metric: p.GetMetric(), bucketTS: bucketTS,
-			samplingID: p.GetSamplingId(), source: p.GetSource()}
+			samplingID: p.GetSamplingId(), source: sourceOrDefault(p.GetSource())}
 		if !a.hasWatermark || bucketTS > a.watermarkTS {
 			// 开放窗口：合入现有分钟桶，与正常 Consume 路径保持一致。
 			if acc, ok := a.buckets[key]; ok {
@@ -409,6 +414,13 @@ func (a *Aggregator) AddBatch(samples []Sample) {
 	}
 }
 
+func sourceOrDefault(source string) string {
+	if source == "" {
+		return "agent"
+	}
+	return source
+}
+
 func isValidObservation(host, metric string, ts int64, avgVal, maxVal float64) bool {
 	if host == "" || !IsStandardMetric(metric) || ts <= 0 {
 		return false
@@ -437,7 +449,8 @@ func (a *Aggregator) addLocked(host, metric string, ts int64, avgVal, maxVal flo
 		}
 	}
 
-	key := bucketKey{hostIP: host, metric: metric, bucketTS: bucketTS, samplingID: samplingID, source: source}
+	key := bucketKey{hostIP: host, metric: metric, bucketTS: bucketTS, samplingID: samplingID,
+		source: sourceOrDefault(source)}
 	if acc, ok := a.buckets[key]; ok {
 		acc.add(avgVal, maxVal)
 		a.stats.Accepted++

@@ -89,21 +89,24 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 导出返回 `text/csv`（UTF-8 带 BOM）附件 `audit-logs.csv`，表头为「时间,操作人,动作,对象,详情」；导出动作本身写入一条 `EXPORT` 审计。归档项目仍可查询与导出。
 
-已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`、凭据使用 `CREDENTIAL_USE`（T2-01）、采集命令 `COLLECT_COMMAND`（T2-02）、Agent 安装令牌 `AGENT_INSTALL_TOKEN`（T3-02）、Agent 批量下发 `AGENT_DEPLOY`（T3-02）、Agent 远程控制 `AGENT_CONTROL`（T3-01、T3-03）、云 API 同步 `CLOUD_SYNC`（T3-04）、资产清单导入 `INVENTORY_IMPORT` / `INVENTORY_IMPORT_APPLY`（T3-09）；人工调整、定版、模型调用在对应任务落地时接入（`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
+已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`、凭据使用 `CREDENTIAL_USE`（T2-01）、采集命令 `COLLECT_COMMAND`（T2-02）、Agent 安装令牌 `AGENT_INSTALL_TOKEN`（T3-02）、Agent 批量下发 `AGENT_DEPLOY`（T3-02）、Agent 远程控制 `AGENT_CONTROL`（T3-01、T3-03）、云 API 同步 `CLOUD_SYNC`（T3-04）、资产清单导入 `INVENTORY_IMPORT` / `INVENTORY_IMPORT_APPLY`（T3-09）、无代理采样 `SAMPLING_START` / `SAMPLING_RENEW` / `SAMPLING_STOP` / `SAMPLING_FAILED` / `SAMPLING_TAKEOVER`（A-04）；人工调整、定版、模型调用在对应任务落地时接入（`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
 
 ## 采集任务
 
-A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要。当前节点未提供持续采样，控制台尚未装配作业处理器。未完成双向能力协商时拒绝开启，不降级成单次任务。
+A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要；A-03 节点调度与 A-04 控制台作业处理器、在线复核续期、归档撤销、Agent 接管与指标入库校验已接线。未完成双向能力协商时拒绝开启，不降级成单次任务。
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
 | GET | `/projects/{projectId}/collect-tasks` | 任务列表（分页） | WORKBENCH | 已实现（T2-07、A-00） |
 | POST | `/projects/{projectId}/collect-tasks` | 创建任务并下发到在线采集节点 | TASK | 已实现（T2-07、A-00） |
 | GET | `/projects/{projectId}/collect-tasks/{taskId}` | 任务详情与失败明细 | WORKBENCH | 已实现（T2-07、A-00） |
+| GET | `/projects/{projectId}/collect-tasks/{taskId}/sampling` | 任务下逐主机采样作业分页与跳过原因 | WORKBENCH | 已实现（A-04） |
 | POST | `/projects/{projectId}/collect-tasks/{taskId}/retry` | 重试失败主机（仅失败目标创建新任务） | TASK | 已实现（T2-07、A-00） |
 | POST | `/projects/{projectId}/collect-tasks/{taskId}/cancel` | 取消（下发 `TaskControl`） | TASK | 已实现（T2-07、A-00） |
 | GET | `/stream/projects/{projectId}/collect-tasks` | 进度推送（SSE），含采样摘要 | WORKBENCH | 已实现（T2-07、A-00） |
-| POST | `/projects/{projectId}/collect-tasks/{taskId}/stop-sampling` | 仅停止该任务的采样，保留配置结果 | TASK | 计划（A-04） |
+| POST | `/projects/{projectId}/collect-tasks/{taskId}/stop-sampling` | 仅停止该任务的采样，保留配置结果；重复停止幂等 | TASK | 已实现（A-04） |
+
+采样作业分页响应：`jobs` 为分页结果，条目为 `{ id, taskId, hostId, target, method, status, revision, startedAt, expiresAt, issuedAt, authorizedUntil, lastSampledAt, failureCount, failureReason, stopReason, updatedAt }`（不返回凭据别名与版本）；`skips` 为 `[{ target, reason }]`，原因取 `binding_missing` / `already_sampling` / `agent_takeover`。停止采样接口只停止该任务下仍有效的作业，返回更新后的任务详情；配置结果、失败明细与其他任务作业不变。持续采样完成后不自动删除凭据，仅释放使用关系。
 
 创建请求体 `{ "name", "nodeId", "method": "ssh" | "winrm", "targets": ["IP" | "CIDR" | "主机名"], "credentialAlias", "jumpHosts"?: [{ "address", "credentialAlias" }], "items"?: ["system", ...], "samplingEnabled"?: boolean, "perfDays"?: 7 | 14 | 30, "concurrency"?: 1 ~ 200 }`：
 
@@ -153,7 +156,7 @@ A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要。当前
 | POST | `/projects/{projectId}/credentials` | 录入/更新凭据（经选中在线采集节点 vault 保存，控制台只存别名与元数据） | TASK | 已实现（T2-01、A-00） |
 | DELETE | `/projects/{projectId}/credentials/{alias}` | 删除（先删除节点 vault 中的凭据） | TASK | 已实现（T2-01、A-00） |
 
-录入请求体 `{ "alias", "nodeId", "type": "ssh_password" | "ssh_key" | "winrm_password" | "cloud_ak_sk", "username", "secret", "passphrase"?, "autoDelete": true|false }`（`cloud_ak_sk` 时 `username` 为只读 AccessKey、`secret` 为 SecretKey，T3-04）：`secret` 为密码或私钥（私钥口令为可选 `passphrase`），只在请求内存中经节点 mTLS 长连接下发到选中的在线采集节点（`mode=collect`），由节点 vault 以 AES-256-GCM 加密保存（主密钥 0600），节点确认后控制台才写入元数据。控制台不保存 `username`、`secret`、`passphrase`，不写日志，响应不回显明文；列表项为 `{ alias, type, nodeId, autoDelete, createdAt, updatedAt, cleanupStatus }`。
+录入请求体 `{ "alias", "nodeId", "type": "ssh_password" | "ssh_key" | "winrm_password" | "cloud_ak_sk", "username", "secret", "passphrase"?, "autoDelete": true|false }`（`cloud_ak_sk` 时 `username` 为只读 AccessKey、`secret` 为 SecretKey，T3-04）：`secret` 为密码或私钥（私钥口令为可选 `passphrase`），只在请求内存中经节点 mTLS 长连接下发到选中的在线采集节点（`mode=collect`），由节点 vault 以 AES-256-GCM 加密保存（主密钥 0600），节点确认后控制台才写入元数据。控制台不保存 `username`、`secret`、`passphrase`，不写日志，响应不回显明文；列表项为 `{ alias, type, nodeId, autoDelete, createdAt, updatedAt, cleanupStatus, inUse }`，`inUse` 表示仍被未结束采集任务或有效采样作业占用（A-04）。
 
 - 同一别名更新同一节点时覆盖节点 vault 中的凭据并保留 `createdAt`；已绑定到其他节点时返回 `40901`，需先删除旧凭据，避免旧节点残留加密副本。
 - 节点离线返回 `50301`，节点未确认或超时返回 `50303`。保存失败不写入新元数据。删除先登记 `cleanupStatus=deleting`，节点确认后按相同版本删除元数据。失败保留 `failed` 状态并记录审计，允许再次手动删除，默认可用状态为 `ready`。

@@ -18,6 +18,9 @@ public interface NodeTaskReportSink {
     /** Agent 安装结果（AgentInstallBatch，T3-02） */
     void agentInstallBatch(NodeRecord node, List<AgentInstallReport> reports);
 
+    /** 逐主机采样状态上报（SamplingReport，A-04） */
+    void samplingReport(NodeRecord node, SamplingReportReport report);
+
     /** 任务状态与进度（TaskEvent） */
     record TaskEventReport(String taskId, String status, int percent, List<HostFailureReport> failures) {
 
@@ -45,4 +48,8 @@ public interface NodeTaskReportSink {
     record AgentInstallReport(String taskId, String target, String action, String reason,
                               String osName, String osVersion, String arch,
                               String mode, boolean fallback, String fallbackReason, String agentVersion) {}
+
+    /** 逐主机采样状态（SamplingReport，A-04） */
+    record SamplingReportReport(String samplingId, long revision, String status, Instant lastSampledAt,
+                                int failureCount, String failureReason) {}
 }

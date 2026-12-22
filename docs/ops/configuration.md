@@ -119,6 +119,7 @@ Windows WinRM 采集器（T2-05）：使用节点 vault 中的 `winrm_password` 
 - 排查可用 `sqlite3 /var/lib/cma/upload.db 'select count(*), min(seq), max(seq) from upload_queue'`。
 - 任务检查点（T2-06）：同一 `upload.db` 中的 `task_checkpoint` 表保存未完成任务已成功主机列表（`task_id`、`completed` 主机、`updated_at`），用于任务中断后从中断处续跑并跳过已成功主机；任务取消时保留，任务完成/失败后删除；排查可用 `sqlite3 /var/lib/cma/upload.db 'select task_id, updated_at from task_checkpoint'`。
 - 无代理采样作业（A-03）：同一 `upload.db` 中的 `perf_sampler_job` 表按 `sampling_id` 保存逐主机采样作业（目标、方法、主凭据与跳板别名及版本、周期与授权截止、版本、状态、下次执行时间、最近成功时间、失败次数与待补发回执标记，**不含任何凭据明文**）；节点重启后自动恢复未到期作业，终态记录保留 7 天后清理。调度默认并发 20、周期 60 秒按 `sampling_id` 错峰、单轮硬超时 30 秒、可恢复失败退避 60 秒/5 分钟/15 分钟、活动作业上限 500（超限返回 `failed/capacity_exceeded`）。参数当前为节点内置默认值，无需配置；排查可用 `sqlite3 /var/lib/cma/upload.db 'select sampling_id, updated_at from perf_sampler_job'`。
+- 控制台采样调度（A-04）：`SamplingScheduler` 每 `cma.discovery.sampling-tick-ms`（默认 30000 毫秒）逐租户推进到期/授权耗尽、在线复核续期（签发满 30 分钟、凭据版本与保留型校验）并补发未确认的 `start_sampling` / `stop_sampling`；采样相关新增配置仅此内部调度间隔，未新增部署环境变量。
 
 ### 凭据保险箱（T2-01）
 

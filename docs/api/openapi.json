@@ -534,6 +534,41 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/collect-tasks/{taskId}/stop-sampling" : {
+      "post" : {
+        "tags" : [ "sampling-controller" ],
+        "operationId" : "stopSampling",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "taskId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseTaskResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/collect-tasks/{taskId}/retry" : {
       "post" : {
         "tags" : [ "collect-task-controller" ],
@@ -1398,6 +1433,48 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/collect-tasks/{taskId}/sampling" : {
+      "get" : {
+        "tags" : [ "sampling-controller" ],
+        "operationId" : "jobs",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "taskId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/PageQuery"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseDetailResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/cloud-supplements" : {
       "get" : {
         "tags" : [ "cloud-sync-controller" ],
@@ -2231,6 +2308,9 @@
           },
           "cleanupStatus" : {
             "type" : "string"
+          },
+          "inUse" : {
+            "type" : "boolean"
           }
         }
       },
@@ -3245,6 +3325,9 @@
             "items" : {
               "$ref" : "#/components/schemas/PartitionResponse"
             }
+          },
+          "sampling" : {
+            "$ref" : "#/components/schemas/SamplingResponse"
           }
         }
       },
@@ -3353,6 +3436,39 @@
           },
           "args" : {
             "type" : "string"
+          }
+        }
+      },
+      "SamplingResponse" : {
+        "type" : "object",
+        "properties" : {
+          "status" : {
+            "type" : "string"
+          },
+          "method" : {
+            "type" : "string"
+          },
+          "lastSampledAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "failureCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failureReason" : {
+            "type" : "string"
+          },
+          "stopReason" : {
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },

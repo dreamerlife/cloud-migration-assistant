@@ -25,4 +25,10 @@ public interface CollectTaskRepository {
     boolean updateRuntime(CollectTask task);
 
     boolean delete(UUID tenantId, UUID projectId, UUID taskId);
+
+    /** 读取配置任务完成后的采样跳过原因（A-04）。 */
+    List<SamplingSkip> findSamplingSkips(UUID tenantId, UUID projectId, UUID taskId);
+
+    /** 追加去重后的采样跳过原因（A-04，幂等）。 */
+    void appendSamplingSkips(UUID tenantId, UUID projectId, UUID taskId, List<SamplingSkip> skips);
 }

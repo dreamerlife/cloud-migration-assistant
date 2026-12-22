@@ -70,12 +70,43 @@ class JdbcMetricRepositoryTest {
         verify(statement).execute("truncate table _metric_1m_stage");
         ArgumentCaptor<Reader> reader = ArgumentCaptor.forClass(Reader.class);
         verify(copyManager).copyIn(eq(
-                "copy _metric_1m_stage (tenant_id, host_id, metric, ts, avg, max) from stdin with (format csv)"),
+                "copy _metric_1m_stage (tenant_id, host_id, metric, ts, avg, max, source) from stdin with (format csv)"),
                 reader.capture());
         String csv = readAll(reader.getValue());
         List<String> lines = csv.lines().toList();
         assertEquals(1, lines.size());
-        assertTrue(lines.get(0).contains(tenant + "," + host + ",cpu," + ts + ",30.0,40.0"));
+        assertTrue(lines.get(0).contains(tenant + "," + host + ",cpu," + ts + ",30.0,40.0,"));
+    }
+
+    @Test
+    void sameBatchConflictKeepsHigherPrioritySource() throws Exception {
+        Connection connection = mock(Connection.class);
+        Statement statement = mock(Statement.class);
+        PGConnection pgConnection = mock(PGConnection.class);
+        CopyManager copyManager = mock(CopyManager.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.createStatement()).thenReturn(statement);
+        when(connection.unwrap(PGConnection.class)).thenReturn(pgConnection);
+        when(pgConnection.getCopyAPI()).thenReturn(copyManager);
+        when(statement.executeUpdate(contains("insert into metric_1m"))).thenReturn(1);
+
+        UUID tenant = UUID.randomUUID();
+        UUID host = UUID.randomUUID();
+        Instant ts = Instant.parse("2026-12-20T10:00:00Z");
+        List<MetricRow> rows = List.of(
+                new MetricRow(tenant, host, "cpu", ts, 10.0, 20.0, "agent"),
+                new MetricRow(tenant, host, "cpu", ts, 30.0, 40.0, "ssh"),
+                new MetricRow(tenant, host, "cpu", ts, 50.0, 60.0, "cloud_api"));
+
+        JdbcMetricRepository repository = new JdbcMetricRepository(dataSource);
+        assertEquals(1, repository.copyUpsert(rows));
+
+        ArgumentCaptor<Reader> reader = ArgumentCaptor.forClass(Reader.class);
+        verify(copyManager).copyIn(anyString(), reader.capture());
+        String csv = readAll(reader.getValue());
+        List<String> lines = csv.lines().toList();
+        assertEquals(1, lines.size());
+        assertTrue(lines.get(0).contains(",10.0,20.0,\"agent\""), lines.get(0));
     }
 
     @Test

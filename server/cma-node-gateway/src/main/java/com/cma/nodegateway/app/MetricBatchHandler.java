@@ -45,7 +45,8 @@ public class MetricBatchHandler implements NodeReportHandler {
         for (MetricPoint point : raw) {
             Instant ts = point.getTs() > 0 ? Instant.ofEpochSecond(point.getTs()) : null;
             items.add(new NodeMetricSink.MetricPointReport(
-                    point.getHostIp(), point.getMetric(), ts, point.getAvg(), point.getMax()));
+                    point.getHostIp(), point.getMetric(), ts, point.getAvg(), point.getMax(),
+                    point.getSamplingId(), point.getSource()));
         }
         sink.metricBatch(node, items);
     }

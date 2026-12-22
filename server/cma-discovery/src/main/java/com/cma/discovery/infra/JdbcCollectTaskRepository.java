@@ -9,6 +9,7 @@ import com.cma.discovery.domain.CollectTaskOptions;
 import com.cma.discovery.domain.CollectTaskRepository;
 import com.cma.discovery.domain.CredentialMetadata;
 import com.cma.discovery.domain.CredentialRepository;
+import com.cma.discovery.domain.SamplingSkip;
 import com.cma.discovery.domain.SamplingSummary;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -59,6 +60,7 @@ public class JdbcCollectTaskRepository implements CollectTaskRepository {
 
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {};
     private static final TypeReference<List<CollectTaskFailure>> FAILURE_LIST = new TypeReference<>() {};
+    private static final TypeReference<List<SamplingSkip>> SKIP_LIST = new TypeReference<>() {};
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
@@ -154,6 +156,37 @@ public class JdbcCollectTaskRepository implements CollectTaskRepository {
     public boolean delete(UUID tenantId, UUID projectId, UUID taskId) {
         return jdbc.update("delete from collect_task where tenant_id = ? and project_id = ? and id = ?",
                 tenantId, projectId, taskId) > 0;
+    }
+
+    @Override
+    public List<SamplingSkip> findSamplingSkips(UUID tenantId, UUID projectId, UUID taskId) {
+        List<String> rows = jdbc.queryForList("select sampling_skips::text from collect_task"
+                + " where tenant_id = ? and project_id = ? and id = ?", String.class, tenantId, projectId, taskId);
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        return readList(rows.get(0), SKIP_LIST);
+    }
+
+    @Override
+    public void appendSamplingSkips(UUID tenantId, UUID projectId, UUID taskId, List<SamplingSkip> skips) {
+        if (skips == null || skips.isEmpty()) {
+            return;
+        }
+        String json;
+        try {
+            json = mapper.writeValueAsString(skips);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("failed to serialize sampling skips", e);
+        }
+        jdbc.update("""
+                update collect_task
+                set sampling_skips = (
+                    select coalesce(jsonb_agg(distinct elem), '[]'::jsonb)
+                    from jsonb_array_elements(sampling_skips || ?::jsonb) elem
+                )
+                where tenant_id = ? and project_id = ? and id = ?
+                """, json, tenantId, projectId, taskId);
     }
 
     private RowMapper<CollectTask> mapper() {

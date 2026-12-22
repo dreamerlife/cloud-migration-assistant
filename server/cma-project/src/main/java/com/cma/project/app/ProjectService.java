@@ -14,6 +14,8 @@ import com.cma.project.domain.Cloud;
 import com.cma.project.domain.Project;
 import com.cma.project.domain.ProjectMemberRepository;
 import com.cma.project.domain.ProjectRepository;
+import com.cma.project.domain.ProjectSamplingStopper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +40,12 @@ public class ProjectService {
     private final ActiveTaskStopper taskStopper;
     private final AuditService auditService;
     private final Clock clock;
+    private ProjectSamplingStopper samplingStopper;
+
+    @Autowired(required = false)
+    public void setSamplingStopper(ProjectSamplingStopper samplingStopper) {
+        this.samplingStopper = samplingStopper;
+    }
 
     public ProjectService(ProjectRepository projects, ProjectMemberRepository members,
                           ProjectRoleResolver roleResolver, ActiveTaskStopper taskStopper,
@@ -97,8 +105,10 @@ public class ProjectService {
         Project archived = get(projectId).archive(clock.instant());
         projects.update(archived);
         int stopped = taskStopper.stopActiveTasks(projectId);
+        int stoppedSampling = samplingStopper == null ? 0
+                : samplingStopper.stopProjectSampling(archived.tenantId(), projectId);
         auditService.record(projectId, AuditActions.PROJECT_ARCHIVE, archived.name(),
-                Map.of("stoppedTasks", stopped));
+                Map.of("stoppedTasks", stopped, "stoppedSampling", stoppedSampling));
         return archived;
     }
 

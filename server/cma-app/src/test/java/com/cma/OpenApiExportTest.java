@@ -8,6 +8,7 @@ import com.cma.discovery.app.AgentInstallService;
 import com.cma.discovery.app.CloudSyncService;
 import com.cma.discovery.app.CollectTaskService;
 import com.cma.discovery.app.InventoryImportService;
+import com.cma.discovery.app.SamplingService;
 import com.cma.discovery.app.CredentialService;
 import com.cma.discovery.app.HostQueryService;
 import com.cma.platform.audit.AuditQueryService;
@@ -177,6 +178,11 @@ class OpenApiExportTest {
         @Bean
         HostMetricsQueryService hostMetricsQueryService() {
             return Mockito.mock(HostMetricsQueryService.class);
+        }
+
+        @Bean
+        SamplingService samplingService() {
+            return Mockito.mock(SamplingService.class);
         }
     }
 
