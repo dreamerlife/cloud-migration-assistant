@@ -6,6 +6,8 @@ import com.cma.common.PageQuery;
 import com.cma.common.PageResult;
 import com.cma.common.ProjectRoleContext;
 import com.cma.common.Role;
+import com.cma.discovery.domain.CloudResource;
+import com.cma.discovery.domain.CloudResourceRepository;
 import com.cma.discovery.domain.HostDetail;
 import com.cma.discovery.domain.HostDetectionRepository;
 import com.cma.discovery.domain.HostFilter;
@@ -51,12 +53,14 @@ class HostQueryServiceTest {
     private HostQueryRepository repository;
     @Mock
     private HostDetectionRepository detections;
+    @Mock
+    private CloudResourceRepository cloudResources;
 
     private HostQueryService service;
 
     @BeforeEach
     void setUp() {
-        service = new HostQueryService(repository, detections, new ObjectMapper());
+        service = new HostQueryService(repository, detections, cloudResources, new ObjectMapper());
     }
 
     @AfterEach
@@ -164,6 +168,57 @@ class HostQueryServiceTest {
         when(repository.findDetail(TENANT, PROJECT, missing)).thenReturn(Optional.empty());
         assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
                 () -> service.detail(TENANT, PROJECT, missing)).errorCode());
+    }
+
+    @Test
+    void detailFallsBackToCloudDisksWhenSnapshotHasNoOsDisks() {
+        when(repository.findDetail(TENANT, PROJECT, HOST))
+                .thenReturn(Optional.of(new HostDetail(summary(), List.of(), List.of(), List.of(), List.of(),
+                        List.of())));
+        String cloudPayload = "{\"system\":{\"hostname\":\"ecs-01\"},\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592},"
+                + "\"cloud\":{\"provider\":\"ctyun\",\"region\":\"200000002401\",\"instance_id\":\"inst-1\"}}";
+        when(detections.findPayloadsByPriority(TENANT, PROJECT, HOST)).thenReturn(List.of(cloudPayload));
+        when(cloudResources.findResources(TENANT, PROJECT, "ctyun", "disk")).thenReturn(List.of(
+                new CloudResource(UUID.randomUUID(), TENANT, PROJECT, "ctyun", "200000002401", "disk", "disk-a",
+                        "系统盘", "{\"id\":\"disk-a\",\"name\":\"sys-disk\",\"type\":\"SSD\","
+                        + "\"instance_id\":\"inst-1\",\"size_gb\":100}", NOW),
+                new CloudResource(UUID.randomUUID(), TENANT, PROJECT, "ctyun", "200000002401", "disk", "disk-b",
+                        "其他实例盘", "{\"id\":\"disk-b\",\"name\":\"other-disk\",\"type\":\"SSD\","
+                        + "\"instance_id\":\"inst-2\",\"size_gb\":200}", NOW),
+                new CloudResource(UUID.randomUUID(), TENANT, PROJECT, "ctyun", "other-region", "disk", "disk-c",
+                        "其他地域盘", "{\"id\":\"disk-c\",\"name\":\"region-disk\",\"type\":\"SSD\","
+                        + "\"instance_id\":\"inst-1\",\"size_gb\":50}", NOW)));
+
+        HostDetail detail = service.detail(TENANT, PROJECT, HOST);
+
+        assertEquals(1, detail.disks().size());
+        HostDetail.DiskEntry disk = detail.disks().get(0);
+        assertEquals("sys-disk", disk.name());
+        assertEquals("SSD", disk.type());
+        assertEquals("disk-a", disk.model());
+        assertEquals(100L * 1024L * 1024L * 1024L, disk.sizeBytes());
+        assertNull(disk.rotational());
+        assertNull(disk.mountpoint());
+        assertTrue(detail.partitions().isEmpty());
+    }
+
+    @Test
+    void detailKeepsOsDisksWithoutQueryingCloudResourcesWhenPresent() {
+        when(repository.findDetail(TENANT, PROJECT, HOST))
+                .thenReturn(Optional.of(new HostDetail(summary(), List.of(), List.of(), List.of(), List.of(),
+                        List.of())));
+        String sshPayload = "{\"resources\":{\"disks\":[{\"name\":\"sda\",\"type\":\"disk\","
+                + "\"model\":\"Virtual Disk\",\"size_bytes\":42949672960,\"rotational\":true,\"mountpoint\":null}]}}";
+        String cloudPayload = "{\"cloud\":{\"provider\":\"ctyun\",\"region\":\"200000002401\","
+                + "\"instance_id\":\"inst-1\"}}";
+        when(detections.findPayloadsByPriority(TENANT, PROJECT, HOST))
+                .thenReturn(List.of(sshPayload, cloudPayload));
+
+        HostDetail detail = service.detail(TENANT, PROJECT, HOST);
+
+        assertEquals(1, detail.disks().size());
+        assertEquals("sda", detail.disks().get(0).name());
+        verify(cloudResources, org.mockito.Mockito.never()).findResources(any(), any(), any(), any());
     }
 
     @Test

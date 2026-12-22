@@ -6,6 +6,8 @@ import com.cma.common.ErrorCode;
 import com.cma.common.FieldViolation;
 import com.cma.common.PageQuery;
 import com.cma.common.PageResult;
+import com.cma.discovery.domain.CloudResource;
+import com.cma.discovery.domain.CloudResourceRepository;
 import com.cma.discovery.domain.HostDetail;
 import com.cma.discovery.domain.HostDetectionRepository;
 import com.cma.discovery.domain.HostFilter;
@@ -14,10 +16,14 @@ import com.cma.discovery.domain.HostInventory;
 import com.cma.discovery.domain.HostQueryRepository;
 import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.HostSummary;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -27,13 +33,20 @@ import java.util.UUID;
 @Service
 public class HostQueryService {
 
+    private static final long GIB = 1024L * 1024L * 1024L;
+    private static final String CLOUD_DISK_KIND = "disk";
+    private static final String DEFAULT_CLOUD_DISK_TYPE = "cloud_disk";
+
     private final HostQueryRepository hosts;
     private final HostDetectionRepository detections;
+    private final CloudResourceRepository cloudResources;
     private final ObjectMapper mapper;
 
-    public HostQueryService(HostQueryRepository hosts, HostDetectionRepository detections, ObjectMapper mapper) {
+    public HostQueryService(HostQueryRepository hosts, HostDetectionRepository detections,
+                            CloudResourceRepository cloudResources, ObjectMapper mapper) {
         this.hosts = hosts;
         this.detections = detections;
+        this.cloudResources = cloudResources;
         this.mapper = mapper;
     }
 
@@ -64,6 +77,9 @@ public class HostQueryService {
                 .map(disk -> new HostDetail.DiskEntry(disk.name(), disk.type(), disk.model(), disk.sizeBytes(),
                         disk.rotational(), disk.mountpoint()))
                 .toList();
+        if (disks.isEmpty()) {
+            disks = findCloudDisks(tenantId, projectId, payloads);
+        }
         List<HostDetail.PartitionEntry> partitions = inventory.partitions().stream()
                 .map(partition -> new HostDetail.PartitionEntry(partition.device(), partition.mountpoint(),
                         partition.fstype(), partition.sizeBytes(), partition.usedBytes(), partition.availableBytes()))
@@ -93,6 +109,110 @@ public class HostQueryService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private List<HostDetail.DiskEntry> findCloudDisks(UUID tenantId, UUID projectId, List<String> payloads) {
+        Optional<CloudRef> refOpt = extractCloudRef(payloads);
+        if (refOpt.isEmpty()) {
+            return List.of();
+        }
+        CloudRef ref = refOpt.get();
+        List<CloudResource> resources = cloudResources.findResources(tenantId, projectId, ref.provider(),
+                CLOUD_DISK_KIND);
+        if (resources == null || resources.isEmpty()) {
+            return List.of();
+        }
+        List<HostDetail.DiskEntry> result = new ArrayList<>();
+        for (CloudResource resource : resources) {
+            if (ref.region() != null && resource.region() != null && !ref.region().equals(resource.region())) {
+                continue;
+            }
+            JsonNode root = readJsonObject(resource.payloadJson());
+            if (root == null) {
+                continue;
+            }
+            String instanceId = text(root, "instance_id");
+            if (!ref.instanceId().equals(instanceId)) {
+                continue;
+            }
+            String name = firstNonBlank(text(root, "name"), trimToNull(resource.name()),
+                    trimToNull(resource.resourceId()));
+            if (name == null) {
+                continue;
+            }
+            String type = firstNonBlank(text(root, "type"), DEFAULT_CLOUD_DISK_TYPE);
+            String model = trimToNull(resource.resourceId());
+            long sizeBytes = sizeGbToBytes(root.get("size_gb"));
+            result.add(new HostDetail.DiskEntry(name, type, model, sizeBytes, null, null));
+        }
+        return result;
+    }
+
+    private Optional<CloudRef> extractCloudRef(List<String> payloads) {
+        if (payloads == null) {
+            return Optional.empty();
+        }
+        for (String payload : payloads) {
+            JsonNode root = readJsonObject(payload);
+            if (root == null) {
+                continue;
+            }
+            JsonNode cloud = root.path("cloud");
+            String instanceId = text(cloud, "instance_id");
+            if (instanceId == null) {
+                continue;
+            }
+            String provider = text(cloud, "provider");
+            String region = text(cloud, "region");
+            return Optional.of(new CloudRef(provider, region, instanceId));
+        }
+        return Optional.empty();
+    }
+
+    private JsonNode readJsonObject(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = mapper.readTree(json);
+            return node != null && node.isObject() ? node : null;
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    private static long sizeGbToBytes(JsonNode node) {
+        if (node == null || node.isNull() || !node.isNumber()) {
+            return 0L;
+        }
+        long gb = node.asLong();
+        if (gb <= 0L) {
+            return 0L;
+        }
+        return gb > Long.MAX_VALUE / GIB ? Long.MAX_VALUE : gb * GIB;
+    }
+
+    private static String text(JsonNode node, String field) {
+        if (node == null || !node.isObject()) {
+            return null;
+        }
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull() || !value.isTextual()) {
+            return null;
+        }
+        return trimToNull(value.asText());
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private record CloudRef(String provider, String region, String instanceId) {
     }
 
     private static BizException invalid(String field, String message) {
