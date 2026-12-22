@@ -55,6 +55,12 @@ CREATE TABLE IF NOT EXISTS task_checkpoint (
     payload    BLOB    NOT NULL,
     updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS perf_sampler_job (
+    sampling_id TEXT    PRIMARY KEY,
+    payload     BLOB    NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_perf_sampler_job_updated_at ON perf_sampler_job (updated_at);
 `
 
 // Options 队列参数；零值使用默认值。

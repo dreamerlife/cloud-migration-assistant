@@ -410,7 +410,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 
 ### SamplingControl / SamplingReport（A-00）
 
-A-00 定义消息格式与生命周期规则。节点调度及控制台状态处理分别在 A-03、A-04 接线。当前节点不声明能力，当前控制台在缺少上报处理器时不协商成功。未协商时照常接收单次配置任务，持续采样下发返回 `40901`。未经协商或缺少正序号的采样报告和带采样 ID 的指标在入账前拒绝。
+A-00 定义消息格式与生命周期规则；A-03 实现节点调度、持久化与状态上报，并在 `Hello.supports_sampling` 声明能力；控制台状态处理由 A-04 接线，缺少上报处理器时不协商成功。未协商时照常接收单次配置任务，持续采样下发返回 `40901`。未经协商或缺少正序号的采样报告和带采样 ID 的指标在入账前拒绝。
 
 | 消息 | 字段及编号 | 含义 |
 |---|---|---|
@@ -428,6 +428,8 @@ A-00 定义消息格式与生命周期规则。节点调度及控制台状态处
 **Linux SSH 采样执行（A-01）**：复用 `cat /proc/stat`、`cat /proc/meminfo`、`cat /proc/diskstats`、`cat /proc/net/dev`、`df -PT` 五条既有白名单命令，每轮逐条经受控命令执行器运行并生成审计条目（关联任务与 `sampling_id`）。首轮仅上报可获取的瞬时值 `mem`、`disk_used`；连续两次有效采样起按实际时间间隔计算 `cpu`、`disk_iops_r` / `disk_iops_w`、`disk_bps_r` / `disk_bps_w`、`net_rx` / `net_tx`。命令缺失或输出非法时跳过对应指标并记录原因，不补零、不插值；计数器回退或非正时间间隔时重建受影响组件基线并跳过本轮差分值。支持直连与多级 SSH 跳板，单轮正常执行目标 ≤ 10 秒。
 
 **Windows WinRM 采样执行（A-02）**：每轮仅执行一条已加入白名单的受控 PowerShell 命令，返回包含 CPU、内存、磁盘、网络与固定卷原始计数的单行 JSON；仅使用英文 CIM 类名/属性名的数值字段，兼容中文 Windows Server 2012 R2 / 2016 / 2019 / 2022。首轮仅上报瞬时值 `mem`、`disk_used`（内存取 `Win32_OperatingSystem`，磁盘使用率默认系统盘 `C:`）；连续两次有效采样起按实际时间间隔计算 `cpu`（`Win32_PerfRawData_PerfOS_Processor` 空闲时间与时间戳差分）、`disk_iops_r` / `disk_iops_w`、`disk_bps_r` / `disk_bps_w`（`Win32_PerfRawData_PerfDisk_PhysicalDisk`）与 `net_rx` / `net_tx`（`Win32_PerfRawData_Tcpip_NetworkInterface` 汇总非回环网卡）。优先使用 `_Total` 实例，缺失时按可用实例聚合；计数器缺失、输出非法、回退或非正时间间隔时跳过对应指标并记录原因，不补零、不插值。单轮正常执行目标 ≤ 15 秒。
+
+**节点调度、持久化与恢复（A-03）**：节点在 `upload.db` 的 `perf_sampler_job` 表按 `sampling_id` 持久化作业（目标、方法、主凭据与跳板别名及版本、固定起止时间、签发与授权截止、版本、期望/实际状态、下次执行时间、最近成功时间、连续失败次数、失败原因与待补发回执标记，不含凭据明文），重启后恢复未到期作业；终态记录保留 7 天后清理。节点校验 `start_sampling` 字段、凭据版本与固定窗口：首次签发后 `expires_at` / `started_at` 不可被续期延长，`authorized_until` 强制不超过 `issued_at + 5400s` 且不超过 `expires_at`；满 30 分钟后才接受更高版本续期，重发同版本仅补发既有状态，低版本或停止后的启动指令忽略。`stop_sampling` 需递增版本，节点立即取消在途执行、关闭连接、停止调度并回执 `stopped`，同版本重放补发回执。节点按 `sampling_id` 在 60 秒周期内错峰调度，初始并发 20、单轮硬超时 30 秒、同主机不重叠，可恢复失败按 60 秒/5 分钟/15 分钟退避并在成功后重置；`credential_invalid` / `os_unsupported` 等不可恢复失败进入 `failed`；活动作业超过上限（默认 500）返回 `failed/capacity_exceeded` 不落库。授权耗尽但周期未到时进入 `degraded/authorization_expired` 并暂停连接，周期到期进入 `completed`。采样样本经共享聚合器按 `(sampling_id, source)` 与 Agent/云 API 样本隔离分钟桶后写入 `MetricBatch`（携带 `sampling_id` 与 `source`），审计条目携带 `task_id` 与 `sampling_id`；`SamplingReport`、`AuditBatch` 与 `MetricBatch` 均经本地队列入队（`seq > 0`），回执入队失败保留待补发标记并在下一调度周期重试。节点仅 `mode=collect` 启动采样调度与共享聚合器，关闭 Agent 8443 服务时无代理采样仍可聚合与上报；停机先停止新调度并取消/收束在途工作，再执行聚合器 `FlushAll` 后关闭队列。
 
 ### AgentReport
 

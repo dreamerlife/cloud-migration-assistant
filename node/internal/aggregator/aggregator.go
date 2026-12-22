@@ -78,11 +78,14 @@ func StandardMetrics() []string {
 }
 
 // Sample 单条原始指标样本（来自 Agent 10s 或无代理 60s 采集）。
+// SamplingID / Source 标识无代理采样作业与来源，Agent/云 API 样本留空以保持既有行为。
 type Sample struct {
-	HostIP string
-	Metric string
-	TS     int64 // Unix 秒
-	Value  float64
+	HostIP     string
+	Metric     string
+	TS         int64 // Unix 秒
+	Value      float64
+	SamplingID string
+	Source     string
 }
 
 // Enqueuer 本地持久上报队列出口（*buffer.Queue 满足该接口，自动分配 seq > 0）。
@@ -155,9 +158,11 @@ type Stats struct {
 }
 
 type bucketKey struct {
-	hostIP   string
-	metric   string
-	bucketTS int64
+	hostIP     string
+	metric     string
+	bucketTS   int64
+	samplingID string
+	source     string
 }
 
 type accum struct {
@@ -185,11 +190,13 @@ func (a *accum) add(avgVal, maxVal float64) {
 
 func (a accum) toPoint(key bucketKey) *nodev1.MetricPoint {
 	return &nodev1.MetricPoint{
-		HostIp: key.hostIP,
-		Metric: key.metric,
-		Ts:     key.bucketTS,
-		Avg:    a.sum / float64(a.count),
-		Max:    a.max,
+		HostIp:     key.hostIP,
+		Metric:     key.metric,
+		Ts:         key.bucketTS,
+		Avg:        a.sum / float64(a.count),
+		Max:        a.max,
+		SamplingId: key.samplingID,
+		Source:     key.source,
 	}
 }
 
@@ -261,7 +268,8 @@ func (a *Aggregator) Consume(hostIP string, points []*nodev1.MetricPoint) {
 			a.stats.InvalidDropped++
 			continue
 		}
-		evicted = append(evicted, a.addLocked(h, p.GetMetric(), p.GetTs(), avgVal, maxVal, nowTS)...)
+		evicted = append(evicted, a.addLocked(h, p.GetMetric(), p.GetTs(), avgVal, maxVal, nowTS,
+			p.GetSamplingId(), p.GetSource())...)
 	}
 	a.mu.Unlock()
 
@@ -310,7 +318,8 @@ func (a *Aggregator) Backfill(hostIP string, points []*nodev1.MetricPoint) (int,
 			lateDropped++
 			continue
 		}
-		key := bucketKey{hostIP: h, metric: p.GetMetric(), bucketTS: bucketTS}
+		key := bucketKey{hostIP: h, metric: p.GetMetric(), bucketTS: bucketTS,
+			samplingID: p.GetSamplingId(), source: p.GetSource()}
 		if !a.hasWatermark || bucketTS > a.watermarkTS {
 			// 开放窗口：合入现有分钟桶，与正常 Consume 路径保持一致。
 			if acc, ok := a.buckets[key]; ok {
@@ -363,7 +372,8 @@ func (a *Aggregator) Add(sample Sample) {
 
 	a.mu.Lock()
 	nowTS := a.opts.Now().UTC().Unix()
-	evicted := a.addLocked(host, sample.Metric, sample.TS, sample.Value, sample.Value, nowTS)
+	evicted := a.addLocked(host, sample.Metric, sample.TS, sample.Value, sample.Value, nowTS,
+		sample.SamplingID, sample.Source)
 	a.mu.Unlock()
 
 	if len(evicted) > 0 {
@@ -386,7 +396,8 @@ func (a *Aggregator) AddBatch(samples []Sample) {
 			a.stats.InvalidDropped++
 			continue
 		}
-		evicted = append(evicted, a.addLocked(host, s.Metric, s.TS, s.Value, s.Value, nowTS)...)
+		evicted = append(evicted, a.addLocked(host, s.Metric, s.TS, s.Value, s.Value, nowTS,
+			s.SamplingID, s.Source)...)
 	}
 	a.mu.Unlock()
 
@@ -408,7 +419,8 @@ func isValidObservation(host, metric string, ts int64, avgVal, maxVal float64) b
 	return true
 }
 
-func (a *Aggregator) addLocked(host, metric string, ts int64, avgVal, maxVal float64, nowTS int64) []*nodev1.MetricPoint {
+func (a *Aggregator) addLocked(host, metric string, ts int64, avgVal, maxVal float64, nowTS int64,
+	samplingID, source string) []*nodev1.MetricPoint {
 	bucketTS := AlignMinuteUTC(ts)
 
 	// 拒绝已封口窗口的迟到样本，防止重复上报或内存被历史窗口重新撑开。
@@ -425,7 +437,7 @@ func (a *Aggregator) addLocked(host, metric string, ts int64, avgVal, maxVal flo
 		}
 	}
 
-	key := bucketKey{hostIP: host, metric: metric, bucketTS: bucketTS}
+	key := bucketKey{hostIP: host, metric: metric, bucketTS: bucketTS, samplingID: samplingID, source: source}
 	if acc, ok := a.buckets[key]; ok {
 		acc.add(avgVal, maxVal)
 		a.stats.Accepted++
@@ -632,6 +644,12 @@ func sortPoints(points []*nodev1.MetricPoint) {
 		if points[i].GetHostIp() != points[j].GetHostIp() {
 			return points[i].GetHostIp() < points[j].GetHostIp()
 		}
-		return points[i].GetMetric() < points[j].GetMetric()
+		if points[i].GetMetric() != points[j].GetMetric() {
+			return points[i].GetMetric() < points[j].GetMetric()
+		}
+		if points[i].GetSamplingId() != points[j].GetSamplingId() {
+			return points[i].GetSamplingId() < points[j].GetSamplingId()
+		}
+		return points[i].GetSource() < points[j].GetSource()
 	})
 }

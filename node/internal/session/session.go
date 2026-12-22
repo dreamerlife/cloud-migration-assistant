@@ -62,6 +62,8 @@ type Options struct {
 	HandshakeTimeout time.Duration
 	// SeqSource 分配上报序号；为 nil 时使用进程内实现。T1-10 接入本地队列后由持久实现替换。
 	SeqSource SeqSource
+	// SupportsSampling 在 Hello 中声明支持逐主机授权采样（A-03），由控制台决定是否协商成功。
+	SupportsSampling bool
 	// DisableCertRenewal 关闭证书续签；仅用于测试。生产节点必须保持开启。
 	DisableCertRenewal bool
 	// OnReady 收到 Welcome 并完成协议协商后回调。
@@ -289,10 +291,11 @@ func (s *Session) runOnce() (bool, error) {
 	s.setStream(stream)
 	defer s.setStream(nil)
 	hello := &nodev1.NodeMessage{Body: &nodev1.NodeMessage_Hello{Hello: &nodev1.Hello{
-		NodeId:    s.opts.NodeID,
-		Mode:      nodeMode(s.mode),
-		Version:   s.opts.Version,
-		Protocols: s.opts.Protocols,
+		NodeId:           s.opts.NodeID,
+		Mode:             nodeMode(s.mode),
+		Version:          s.opts.Version,
+		Protocols:        s.opts.Protocols,
+		SupportsSampling: s.opts.SupportsSampling,
 	}}}
 	if err := stream.Send(hello); err != nil {
 		return false, fmt.Errorf("send hello: %w", err)
