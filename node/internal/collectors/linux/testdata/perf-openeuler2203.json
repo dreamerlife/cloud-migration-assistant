@@ -1,0 +1,54 @@
+{
+  "distro": "openeuler2203",
+  "rounds": [
+    {
+      "commands": {
+        "cat /proc/stat": {
+          "stdout": "cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 50 0 25 400 25 0 0 0 0 0\ncpu1 50 0 25 400 25 0 0 0 0 0\n"
+        },
+        "cat /proc/meminfo": {
+          "stdout": "MemTotal:        8192000 kB\nMemFree:          500000 kB\nMemAvailable:    2048000 kB\nBuffers:          100000 kB\nCached:           500000 kB\n"
+        },
+        "cat /proc/diskstats": {
+          "stdout": "   8       0 sda 100 0 2000 100 50 0 1000 50 0 0 0\n   7       0 loop0 999 0 9999 0 999 0 9999 0 0 0 0\n"
+        },
+        "cat /proc/net/dev": {
+          "stdout": "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n    lo: 9999999     100    0    0    0     0          0         0  9999999     100    0    0    0     0       0          0\n  eth0: 1000000    1000    0    0    0     0          0         0   500000     500    0    0    0     0       0          0\n"
+        },
+        "df -PT": {
+          "stdout": "Filesystem     Type     1024-blocks    Used Available Capacity Mounted on\n/dev/sda2      xfs       40894464 10223616  30670848      25% /\n/dev/sda1      xfs        1038336   180224    858112      18% /boot\ntmpfs          tmpfs      8158204        0   8158204       0% /run\n"
+        }
+      }
+    },
+    {
+      "commands": {
+        "cat /proc/stat": {
+          "stdout": "cpu  190 0 80 860 70 0 0 0 0 0\ncpu0 95 0 40 430 35 0 0 0 0 0\ncpu1 95 0 40 430 35 0 0 0 0 0\n"
+        },
+        "cat /proc/meminfo": {
+          "stdout": "MemTotal:        8192000 kB\nMemFree:          500000 kB\nMemAvailable:    2048000 kB\nBuffers:          100000 kB\nCached:           500000 kB\n"
+        },
+        "cat /proc/diskstats": {
+          "stdout": "   8       0 sda 160 0 3200 120 80 0 1600 60 0 0 0\n   7       0 loop0 1000 0 10000 0 1000 0 10000 0 0 0 0\n"
+        },
+        "cat /proc/net/dev": {
+          "stdout": "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n    lo: 99999999     1000    0    0    0     0          0         0  99999999     1000    0    0    0     0       0          0\n  eth0: 1060000    1060    0    0    0     0          0         0   530000     530    0    0    0     0       0          0\n"
+        },
+        "df -PT": {
+          "stdout": "Filesystem     Type     1024-blocks    Used Available Capacity Mounted on\n/dev/sda2      xfs       40894464 10223616  30670848      25% /\n/dev/sda1      xfs        1038336   180224    858112      18% /boot\ntmpfs          tmpfs      8158204        0   8158204       0% /run\n"
+        }
+      }
+    }
+  ],
+  "expected": {
+    "cpu": 60.0,
+    "mem": 75.0,
+    "disk_iops_r": 1.0,
+    "disk_iops_w": 0.5,
+    "disk_bps_r": 10240.0,
+    "disk_bps_w": 5120.0,
+    "net_rx": 1000.0,
+    "net_tx": 500.0,
+    "disk_used": 25.0
+  }
+}

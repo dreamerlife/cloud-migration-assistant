@@ -51,6 +51,8 @@
 | `openssl x509 -in /* -noout -subject -enddate -ext subjectAltName` | 读取证书主题、到期时间与 SAN（T2-03） |
 | `openssl x509 -in /* -noout -subject -enddate` | 老系统 openssl 不支持 `-ext` 时回退（T2-03） |
 
+`cat /proc/stat`、`cat /proc/meminfo`、`cat /proc/diskstats`、`cat /proc/net/dev`、`df -PT` 同时用于无代理 SSH 60 秒性能采样（A-01）：每轮仅执行这 5 条只读命令，逐条经白名单精确校验并生成审计条目（`AuditEntry.sampling_id` 关联采样作业），不新增写操作或 shell 命令。
+
 ## Agent 安装动作（T3-02）
 
 Agent 批量安装（`CollectTask.method = agent`）除上述只读探测命令（`uname -a`、`cat /etc/os-release`、`cat /etc/redhat-release`，Windows 为 `Win32_OperatingSystem` 查询）外，还需在目标主机执行两类受控动作：

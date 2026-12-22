@@ -425,6 +425,8 @@ A-00 定义消息格式与生命周期规则。节点调度及控制台状态处
 
 首次 `start_sampling` 对应 pending，实际运行后上报 running，可恢复故障为 degraded，不可恢复为 failed。停止时递增版本并进入 stopping，控制台停止续期，节点收到指令立即停采。未收到指令的离线节点最晚在已有授权截止时暂停。仅匹配当前版本的 stopped 确认可结束占用。旧版本忽略，超前版本拒绝。确认超时保持 stopping，重连重发同版本停止，不能把发送成功、离线或归档拒绝当作停止确认。归档需要先持久化撤销意图，重连先同步控制状态，业务写入仍遵守归档只读与原序号规则。
 
+**Linux SSH 采样执行（A-01）**：复用 `cat /proc/stat`、`cat /proc/meminfo`、`cat /proc/diskstats`、`cat /proc/net/dev`、`df -PT` 五条既有白名单命令，每轮逐条经受控命令执行器运行并生成审计条目（关联任务与 `sampling_id`）。首轮仅上报可获取的瞬时值 `mem`、`disk_used`；连续两次有效采样起按实际时间间隔计算 `cpu`、`disk_iops_r` / `disk_iops_w`、`disk_bps_r` / `disk_bps_w`、`net_rx` / `net_tx`。命令缺失或输出非法时跳过对应指标并记录原因，不补零、不插值；计数器回退或非正时间间隔时重建受影响组件基线并跳过本轮差分值。支持直连与多级 SSH 跳板，单轮正常执行目标 ≤ 10 秒。
+
 ### AgentReport
 
 | 字段 | 类型 | 编号 | 说明 |
