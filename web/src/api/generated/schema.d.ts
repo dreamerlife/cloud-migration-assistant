@@ -942,6 +942,7 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            cleanupStatus?: string;
         };
         CreateRequest: {
             name: string;
@@ -956,6 +957,7 @@ export interface components {
             perfDays?: number;
             /** Format: int32 */
             concurrency?: number;
+            samplingEnabled?: boolean;
         };
         JumpHostRequest: {
             address: string;
@@ -984,6 +986,35 @@ export interface components {
             perfDays?: number;
             /** Format: int32 */
             concurrency?: number;
+            samplingEnabled?: boolean;
+        };
+        SamplingSummary: {
+            enabled?: boolean;
+            /** Format: int32 */
+            days?: number;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** Format: int32 */
+            pending?: number;
+            /** Format: int32 */
+            running?: number;
+            /** Format: int32 */
+            degraded?: number;
+            /** Format: int32 */
+            stopping?: number;
+            /** Format: int32 */
+            completed?: number;
+            /** Format: int32 */
+            stopped?: number;
+            /** Format: int32 */
+            failed?: number;
+            /** Format: int32 */
+            skipped?: number;
+            /** Format: int32 */
+            total?: number;
+            status?: string;
         };
         TaskResponse: {
             /** Format: uuid */
@@ -1012,6 +1043,7 @@ export interface components {
             startedAt?: string;
             /** Format: date-time */
             finishedAt?: string;
+            sampling?: components["schemas"]["SamplingSummary"];
         };
         TriggerRequest: {
             /** Format: uuid */

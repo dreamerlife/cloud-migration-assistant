@@ -62,15 +62,18 @@
 控制台不保存凭据明文。录入或删除凭据时，控制台在请求内存中通过已建立的 mTLS 流下发：
 
 ```
-控制台 ── CredentialStoreRequest(request_id, alias, type, username, secret, passphrase, auto_delete) ──► 节点
-控制台 ◄── CredentialResponse(request_id, alias, action="store", ok, error) ── 节点（seq = 0）
-控制台 ── CredentialDeleteRequest(request_id, alias) ──► 节点
+控制台 ── CredentialStoreRequest(request_id, alias, type, username, secret, passphrase, auto_delete, credential_version) ──► 节点
+控制台 ◄── CredentialResponse(request_id, alias, action="store", ok, error, stored_version) ── 节点（seq = 0）
+控制台 ── CredentialDeleteRequest(request_id, alias, expected_version) ──► 节点
 控制台 ◄── CredentialResponse(request_id, alias, action="delete", ok, error) ── 节点（seq = 0）
 ```
 
 - 节点收到请求后用 vault（AES-256-GCM、主密钥 0600）加密保存或删除，并回传 `CredentialResponse`；`error` 只包含失败原因，不含任何凭据值。
 - `CredentialResponse` 不占用业务上报序号（`seq = 0`），不入 `node_upload` 账本，控制台不回复 Ack；控制台按 `request_id` 关联等待中的请求，超时（默认 5 秒）或 `ok = false` 返回 `50303`，节点离线返回 `50301`。
 - `secret` 为 UTF-8 字节（密码或私钥 PEM），`passphrase` 为可选私钥口令；两者只在控制台请求内存、mTLS 流与节点 vault 密文中存在。
+
+- A-00 每次录入由控制台生成新版本。新节点在密文中保存该版本，保存成功回显 `stored_version`。非空回显不符按 `50303` 处理。旧节点不回显时仍以控制台版本保护异步清理，删除请求的 vault 预期版本留空，兼容尚无版本的旧密文。新节点在同一把锁内检查版本和删除，版本不同保留现有密文，别名已不存在时幂等确认。
+- 任务无版本绑定时不按别名异步删除。只清理已完成单次任务绑定的主凭据版本，使用中或已被覆盖的别名不删除。持续任务及其全部跳板禁止自动删除。
 
 ### Agent 上报（T3-01）
 
@@ -146,6 +149,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | credential_response | `CredentialResponse` | 10 | 凭据保存/删除确认（T2-01）：`seq` 必须为 0，不入上报账本 |
 | agent_install_batch | `AgentInstallBatch` | 11 | Agent 安装结果与能力探测上报（T3-02），业务上报 `seq > 0` |
 | agent_enroll_request | `AgentEnrollRequest` | 12 | Agent 安装令牌换证请求（T3-03）：由采集节点转发控制台，`seq = 0`，不入账本 |
+| sampling_report | `SamplingReport` | 13 | 逐主机采样状态，须协商能力且 `seq > 0` |
 | seq | `uint64` | 15 | 断连续传序号，仅业务上报携带且必须 > 0；握手、心跳、续签请求、凭据确认与 Agent 换证请求均为 0 |
 
 ### ConsoleMessage
@@ -187,13 +191,16 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | CredentialStoreRequest | secret | `bytes` | 5 | 明文密码或私钥（UTF-8），不落控制台 |
 | CredentialStoreRequest | passphrase | `string` | 6 | 私钥口令（可选） |
 | CredentialStoreRequest | auto_delete | `bool` | 7 | 任务完成后自动删除 |
+| CredentialStoreRequest | credential_version | `string` | 8 | 控制台生成的不透明版本 |
 | CredentialDeleteRequest | request_id | `string` | 1 | 请求标识 |
 | CredentialDeleteRequest | alias | `string` | 2 | 凭据别名 |
+| CredentialDeleteRequest | expected_version | `string` | 3 | 必须匹配 vault 内版本 |
 | CredentialResponse | request_id | `string` | 1 | 对应请求标识 |
 | CredentialResponse | alias | `string` | 2 | 凭据别名 |
 | CredentialResponse | action | `string` | 3 | `store` / `delete` |
 | CredentialResponse | ok | `bool` | 4 | 是否成功 |
 | CredentialResponse | error | `string` | 5 | 失败原因（不含敏感值） |
+| CredentialResponse | stored_version | `string` | 6 | 保存成功后回显持久化版本 |
 
 ### Hello
 
@@ -203,6 +210,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | mode | `NodeMode` | 2 | — |
 | version | `string` | 3 | — |
 | protocols | `repeated string` | 4 | — |
+| supports_sampling | `bool` | 5 | 节点声明支持逐主机授权采样，缺省关闭 |
 
 ### Welcome
 
@@ -210,6 +218,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 |---|---|---|---|
 | protocol | `string` | 1 | — |
 | heartbeat_seconds | `int32` | 2 | — |
+| sampling_negotiated | `bool` | 3 | 仅双方支持时开启，每次连接重新协商 |
 
 ### Heartbeat
 
@@ -239,6 +248,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | concurrency | `int32` | 9 | 默认 50，节点上限 200（超出按上限执行，T2-02） |
 | operator | `string` | 10 | 任务发起人（用户标识 UUID），写入命令审计的 `operator`（T2-02） |
 | install_token | `string` | 11 | Agent 安装令牌（T3-02）：仅 `method=agent` 任务携带，只在节点内存与 mTLS 流中流转，不写节点磁盘/日志，命令审计中脱敏 |
+| sampling_enabled | `bool` | 12 | SSH / WinRM 持续采样意图，缺省关闭，不能单独启动作业 |
 
 ### JumpHost
 
@@ -262,7 +272,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 ### 控制台侧采集任务流程（T2-07）
 
 - 控制台创建任务时解析并去重目标（IP / CIDR / 主机名，展开去重后 ≤ 500），写入 `collect_task`（初始 `pending`），随后经项目在线采集节点的 mTLS 长连接下发 `CollectTask`；`operator` 为创建任务的用户标识（UUID），用于 `AuditBatch` 命令审计。节点离线返回 `50301` 且不保留任务记录。
-- 节点上报 `TaskEvent`：控制台按 `(node_id, seq)` 幂等更新 `status` / `percent` / `failures` 与 `started_at` / `finished_at`；仅成功终态 `completed` 落库后，若任务凭据 `autoDelete=true`，在事务提交后异步删除凭据（T2-01）；`failed` / `cancelled` 保留凭据。
+- 控制台用 `(node_id, seq)` 幂等接收 `TaskEvent`。仅非终态任务可更新配置进度，迟到回报不能覆盖已提交终态。单次任务的 `completed` 提交后按上方凭据规则异步清理，失败、取消与归档停止均不清理。
 - 重试失败主机：控制台按原任务 `failures` 中不重复的 `target` 创建新任务（新 `task_id`、`retryOf` 指向原任务），复用原选项下发；成功主机不重复采集。取消：控制台下发 `TaskControl{ task_id, action: "cancel" }` 并把任务置为 `cancelled`。
 - `HostBatch` / `ConnectionBatch` 按 `(node_id, seq)` 幂等落库并做多来源合并（T2-08，D-04）：同一项目内按 IP 合并，IP 为空（或非 IP 字面量）按主机名匹配；字段按来源优先级 `agent` > `ssh` / `winrm`（无代理）> `cloud_api` > `import` 取值，逐字段来源记录在 `host.field_sources`，贡献过的来源记录在 `host.sources`（按优先级排序）；每个来源的原始结果追加到 `host_snapshot`。`HostRecord.source` 必须是上述五种枚举之一，未知来源、非法 payload 或既无 IP 又无主机名的记录被忽略并记录日志；`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
 - 节点侧任务结果经本地队列入队（`seq > 0`）；在线期间入队即唤醒续传协程发送，断连期间缓存并在下次握手成功后按序号续传（收到 `Ack` 删除），控制台按 `(node_id, seq)` 幂等处理。
@@ -329,6 +339,8 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | ts | `int64` | 3 | 指标时间戳（Unix 秒）；节点预聚合指标为 UTC 分钟桶起点 |
 | avg | `double` | 4 | 平均值（节点预聚合窗口均值；未聚合样本为瞬时值） |
 | max | `double` | 5 | 最大值（节点预聚合窗口最大值；未聚合样本为瞬时值） |
+| sampling_id | `string` | 6 | 无代理采样作业标识 |
+| source | `string` | 7 | 采样来源，旧消息为空 |
 
 ### ConnectionBatch
 
@@ -365,6 +377,8 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | operator | `string` | 3 | — |
 | ts | `int64` | 4 | — |
 | result | `string` | 5 | — |
+| task_id | `string` | 6 | 关联采集任务 |
+| sampling_id | `string` | 7 | 关联采样作业 |
 
 ### MigrationTask
 
@@ -391,7 +405,25 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | 字段 | 类型 | 编号 | 说明 |
 |---|---|---|---|
 | task_id | `string` | 1 | — |
-| action | `string` | 2 | pause / resume / cancel / sync / verify |
+| action | `string` | 2 | pause / resume / cancel / sync / verify / start_sampling / stop_sampling |
+| sampling | `SamplingControl` | 3 | 启动、续期或停止单个采样作业 |
+
+### SamplingControl / SamplingReport（A-00）
+
+A-00 定义消息格式与生命周期规则。节点调度及控制台状态处理分别在 A-03、A-04 接线。当前节点不声明能力，当前控制台在缺少上报处理器时不协商成功。未协商时照常接收单次配置任务，持续采样下发返回 `40901`。未经协商或缺少正序号的采样报告和带采样 ID 的指标在入账前拒绝。
+
+| 消息 | 字段及编号 | 含义 |
+|---|---|---|
+| SamplingControl | sampling_id 1、revision 2、project_id 3、host_id 4 | 作业、正版本、项目及已合并主机，与 mTLS 节点归属一致 |
+| SamplingControl | target 5、method 6、credential_alias 7、jump_hosts 8、credential_versions 9、operator 10 | 连接目标、方式、主别名、各级跳板、别名到版本映射和发起人。不传密码或私钥 |
+| SamplingControl | started_at 11、expires_at 12、issued_at 13、authorized_until 14、stop_reason 15 | 固定周期、签发及授权截止，停止原因可为 manual / project_archived / agent_takeover |
+| SamplingReport | sampling_id 1、revision 2、status 3、last_sampled_at 4、failure_count 5、failure_reason 6 | 实际状态、最近成功时间、连续失败次数和脱敏原因码 |
+
+时间均为 UTC Unix 秒，截止时刻本身禁止采样。作业首次签发版本为 1，`authorized_until = min(issued_at + 5400, expires_at)`。在线满 30 分钟后可复核项目、主机、节点和凭据并续发新版。重发同版本、握手、重启或补传均不能续期。离线最长运行至最后有效签发后 90 分钟，届时进入 degraded 并暂停连接，固定周期到期进入 completed。7 天队列保留期独立计算。
+
+例如，02:00 首次签发，03:30 授权失效。若 02:30 在线复核并成功签发版本 2，则该版本最晚 04:00 失效。若原周期 03:45 结束，最晚只能授权至 03:45。
+
+首次 `start_sampling` 对应 pending，实际运行后上报 running，可恢复故障为 degraded，不可恢复为 failed。停止时递增版本并进入 stopping，控制台停止续期，节点收到指令立即停采。未收到指令的离线节点最晚在已有授权截止时暂停。仅匹配当前版本的 stopped 确认可结束占用。旧版本忽略，超前版本拒绝。确认超时保持 stopping，重连重发同版本停止，不能把发送成功、离线或归档拒绝当作停止确认。归档需要先持久化撤销意图，重连先同步控制状态，业务写入仍遵守归档只读与原序号规则。
 
 ### AgentReport
 

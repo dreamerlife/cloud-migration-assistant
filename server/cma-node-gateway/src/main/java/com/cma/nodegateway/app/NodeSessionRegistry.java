@@ -1,5 +1,7 @@
 package com.cma.nodegateway.app;
 
+import com.cma.common.BizException;
+import com.cma.common.ErrorCode;
 import com.cma.node.v1.ConsoleMessage;
 import com.cma.nodegateway.domain.NodeMessageSender;
 import com.cma.nodegateway.domain.NodeSession;
@@ -56,7 +58,14 @@ public class NodeSessionRegistry {
     public boolean send(String nodeId, ConsoleMessage message) {
         Objects.requireNonNull(message, "message");
         Entry entry = nodeId == null ? null : active.get(nodeId);
-        return entry != null && entry.sender().send(message);
+        if (entry == null) {
+            return false;
+        }
+        if ((message.getCollectTask().getSamplingEnabled() || message.getTaskControl().hasSampling())
+                && !entry.session().isSamplingNegotiated()) {
+            throw new BizException(ErrorCode.CONFLICT, "当前连接不支持持续性能采样");
+        }
+        return entry.sender().send(message);
     }
 
     /** 仅当当前登记的正是 entry 时移除，避免旧连接关闭时误删新会话。 */

@@ -2228,6 +2228,9 @@
           "updatedAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "cleanupStatus" : {
+            "type" : "string"
           }
         }
       },
@@ -2289,6 +2292,9 @@
             "format" : "int32",
             "maximum" : 200,
             "minimum" : 1
+          },
+          "samplingEnabled" : {
+            "type" : "boolean"
           }
         },
         "required" : [ "credentialAlias", "method", "name", "nodeId", "targets" ]
@@ -2375,6 +2381,68 @@
           "concurrency" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "samplingEnabled" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "SamplingSummary" : {
+        "type" : "object",
+        "properties" : {
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "days" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "startedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "pending" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "running" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "degraded" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "stopping" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "completed" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "stopped" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failed" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "skipped" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
           }
         }
       },
@@ -2444,6 +2512,9 @@
           "finishedAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "sampling" : {
+            "$ref" : "#/components/schemas/SamplingSummary"
           }
         }
       },

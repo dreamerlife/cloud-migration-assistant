@@ -27,7 +27,16 @@ public record CollectTask(
         Instant createdAt,
         Instant updatedAt,
         Instant startedAt,
-        Instant finishedAt) {
+        Instant finishedAt,
+        SamplingSummary sampling) {
+
+    public CollectTask(UUID id, UUID tenantId, UUID projectId, UUID nodeId, String name, String method,
+                       List<String> targets, CollectTaskOptions options, CollectTaskStatus status, int percent,
+                       List<CollectTaskFailure> failures, UUID createdBy, UUID retryOf, Instant createdAt,
+                       Instant updatedAt, Instant startedAt, Instant finishedAt) {
+        this(id, tenantId, projectId, nodeId, name, method, targets, options, status, percent, failures,
+                createdBy, retryOf, createdAt, updatedAt, startedAt, finishedAt, SamplingSummary.empty(options));
+    }
 
     public CollectTask {
         targets = targets == null ? List.of() : List.copyOf(targets);
@@ -45,13 +54,13 @@ public record CollectTask(
                 : (newStatus == CollectTaskStatus.RUNNING || newStatus.terminal() ? now : null);
         Instant finished = newStatus.terminal() ? (finishedAt != null ? finishedAt : now) : finishedAt;
         return new CollectTask(id, tenantId, projectId, nodeId, name, method, targets, options, newStatus,
-                newPercent, newFailures, createdBy, retryOf, createdAt, now, started, finished);
+                newPercent, newFailures, createdBy, retryOf, createdAt, now, started, finished, sampling);
     }
 
     /** 取消后的新实例（终态 cancelled） */
     public CollectTask withCancelled(Instant now) {
         return new CollectTask(id, tenantId, projectId, nodeId, name, method, targets, options,
                 CollectTaskStatus.CANCELLED, percent, failures, createdBy, retryOf, createdAt, now,
-                startedAt != null ? startedAt : now, now);
+                startedAt != null ? startedAt : now, now, sampling);
     }
 }

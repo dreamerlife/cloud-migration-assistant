@@ -10,6 +10,7 @@ import com.cma.discovery.domain.NodeCredentialChannel;
 import com.cma.platform.audit.AuditActions;
 import com.cma.platform.audit.AuditService;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -47,21 +48,29 @@ public class CredentialService {
      * 录入或更新凭据：先下发到选中节点 vault 并等待确认，成功后仅保存别名与元数据。
      * 同一别名已绑定其他节点时返回 40901，需先删除旧凭据，避免旧节点残留加密副本。
      */
+    @Transactional
     public CredentialMetadata save(UUID tenantId, UUID projectId, UUID actor, String alias, UUID nodeId,
                                    String typeValue, String username, String secret, String passphrase,
                                    boolean autoDelete) {
         CredentialType type = CredentialType.parse(typeValue);
+        repository.lockAlias(tenantId, projectId, alias);
         CredentialMetadata existing = repository.find(tenantId, projectId, alias).orElse(null);
         if (existing != null && !existing.nodeId().equals(nodeId)) {
             throw new BizException(ErrorCode.CONFLICT, "凭据已保存在其他节点，请先删除");
         }
+        if (existing != null) {
+            existing.requireReady();
+            if (repository.inUse(tenantId, projectId, alias)) {
+                throw new BizException(ErrorCode.CONFLICT, "凭据使用中");
+            }
+        }
         CredentialPayload payload = new CredentialPayload(alias, type, username,
                 secret == null ? new byte[0] : secret.getBytes(StandardCharsets.UTF_8), passphrase, autoDelete);
-        channel.store(tenantId, projectId, nodeId, payload);
+        boolean vaultVersioned = channel.store(tenantId, projectId, nodeId, payload);
 
         Instant now = clock.instant();
         CredentialMetadata metadata = new CredentialMetadata(tenantId, projectId, alias, type, nodeId, autoDelete,
-                existing == null ? now : existing.createdAt(), now);
+                existing == null ? now : existing.createdAt(), now, payload.version(), vaultVersioned, "ready");
         repository.upsert(metadata);
         auditService.record(tenantId, actor, projectId, AuditActions.CREDENTIAL_USE, alias,
                 Map.of("action", "store", "alias", alias, "type", type.value(),
@@ -73,27 +82,38 @@ public class CredentialService {
     public void delete(UUID tenantId, UUID projectId, UUID actor, String alias) {
         CredentialMetadata metadata = repository.find(tenantId, projectId, alias)
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "凭据不存在"));
-        channel.delete(tenantId, projectId, metadata.nodeId(), alias);
-        repository.delete(tenantId, projectId, alias);
-        auditService.record(tenantId, actor, projectId, AuditActions.CREDENTIAL_USE, alias,
-                Map.of("action", "delete", "alias", alias, "type", metadata.type().value(),
-                        "nodeId", metadata.nodeId().toString(), "autoDelete", metadata.autoDelete()));
+        remove(metadata, actor, "delete");
     }
 
-    /**
-     * 采集任务完成后的自动删除入口（T2-07 在任务结束时调用）：
-     * 仅当凭据设置了 autoDelete 时删除节点 vault 中的凭据与控制台元数据；返回是否执行了删除。
-     */
-    public boolean releaseAfterTask(UUID tenantId, UUID projectId, UUID actor, String alias) {
+    /** 只有任务登记的主凭据版本能参与异步清理。历史任务没有绑定时保留凭据。 */
+    public boolean releaseAfterTask(UUID tenantId, UUID projectId, UUID actor, String alias, String version) {
         CredentialMetadata metadata = repository.find(tenantId, projectId, alias).orElse(null);
-        if (metadata == null || !metadata.autoDelete()) {
+        if (metadata == null || !metadata.autoDelete() || !metadata.version().equals(version)) {
             return false;
         }
-        channel.delete(tenantId, projectId, metadata.nodeId(), alias);
-        repository.delete(tenantId, projectId, alias);
-        auditService.record(tenantId, actor, projectId, AuditActions.CREDENTIAL_USE, alias,
-                Map.of("action", "auto_delete", "alias", alias, "type", metadata.type().value(),
-                        "nodeId", metadata.nodeId().toString(), "autoDelete", true));
+        remove(metadata, actor, "auto_delete");
         return true;
+    }
+
+    private void remove(CredentialMetadata metadata, UUID actor, String action) {
+        UUID tenantId = metadata.tenantId();
+        UUID projectId = metadata.projectId();
+        String alias = metadata.alias();
+        repository.beginDelete(metadata);
+        try {
+            channel.delete(tenantId, projectId, metadata.nodeId(), alias,
+                    metadata.vaultVersioned() ? metadata.version() : "");
+            if (!repository.delete(metadata)) {
+                throw new BizException(ErrorCode.CONFLICT, "凭据版本已变更");
+            }
+        } catch (RuntimeException failure) {
+            repository.failDelete(metadata);
+            auditService.record(tenantId, actor, projectId, AuditActions.CREDENTIAL_USE, alias,
+                    Map.of("action", action, "nodeId", metadata.nodeId().toString(), "result", "failed"));
+            throw failure;
+        }
+        auditService.record(tenantId, actor, projectId, AuditActions.CREDENTIAL_USE, alias,
+                Map.of("action", action, "alias", alias, "type", metadata.type().value(),
+                        "nodeId", metadata.nodeId().toString(), "autoDelete", metadata.autoDelete()));
     }
 }

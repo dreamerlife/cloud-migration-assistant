@@ -89,6 +89,21 @@ class NodeTaskServiceTest {
     }
 
     @Test
+    void samplingRequiresNegotiationOnTheActualSendingSession() {
+        when(nodes.findById(NODE)).thenReturn(Optional.of(node("collect", PROJECT, null)));
+        AtomicReference<ConsoleMessage> sent = new AtomicReference<>();
+        var task = CollectTask.newBuilder().setTaskId("t").setMethod("ssh")
+                .setPerfDays(14).setSamplingEnabled(true).build();
+        sessions.register(new NodeSession(NODE.toString(), "collect", "1", "cma.node.v1", NOW, true),
+                () -> { }, message -> sent.compareAndSet(null, message));
+        service.dispatch(TENANT, PROJECT, NODE, task);
+        assertTrue(sent.get().getCollectTask().getSamplingEnabled());
+        registerSession();
+        BizException conflict = assertThrows(BizException.class, () -> service.dispatch(TENANT, PROJECT, NODE, task));
+        assertEquals(ErrorCode.CONFLICT, conflict.errorCode());
+    }
+
+    @Test
     void cancelSendsTaskControlCancel() {
         when(nodes.findById(NODE)).thenReturn(Optional.of(node("collect", PROJECT, null)));
         registerSession();

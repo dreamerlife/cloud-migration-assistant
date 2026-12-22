@@ -2,13 +2,19 @@ package com.cma.discovery.domain;
 
 import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
+import com.cma.common.Ids;
 
 /**
  * 经内存与 mTLS 流下发到节点 vault 的凭据明文载荷（T2-01）。
  * 不落控制台数据库、不写日志、不进入响应。
  */
 public record CredentialPayload(String alias, CredentialType type, String username, byte[] secret,
-                                String passphrase, boolean autoDelete) {
+                                String passphrase, boolean autoDelete, String version) {
+
+    public CredentialPayload(String alias, CredentialType type, String username, byte[] secret,
+                             String passphrase, boolean autoDelete) {
+        this(alias, type, username, secret, passphrase, autoDelete, Ids.uuidv7().toString());
+    }
 
     public CredentialPayload {
         if (alias == null || alias.isBlank()) {

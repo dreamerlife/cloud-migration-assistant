@@ -28,6 +28,7 @@ public class NodeTaskChannelConfig {
                         .setCredentialAlias(empty(dispatch.credentialAlias()))
                         .addAllItems(dispatch.items())
                         .setPerfDays(dispatch.perfDays())
+                        .setSamplingEnabled(dispatch.samplingEnabled())
                         .setConcurrency(dispatch.concurrency())
                         .setOperator(empty(dispatch.operator()))
                         .setInstallToken(empty(dispatch.installToken()));

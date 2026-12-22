@@ -100,6 +100,12 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
                 failLocked(Status.INVALID_ARGUMENT.withDescription("hello already received"));
                 return;
             }
+            boolean samplingMessage = message.hasSamplingReport() || (message.hasMetricBatch()
+                    && message.getMetricBatch().getPointsList().stream().anyMatch(point -> !point.getSamplingId().isEmpty()));
+            if (samplingMessage && (!session.isSamplingNegotiated() || message.getSeq() <= 0)) {
+                failLocked(Status.FAILED_PRECONDITION.withDescription("sampling report not negotiated or missing seq"));
+                return;
+            }
             Instant now = Instant.now();
             session.touch(now);
             if (message.hasHeartbeat()) {
@@ -156,7 +162,8 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
                 return;
             }
             NodeSession newSession = new NodeSession(hello.getNodeId(), hello.getMode().name(),
-                    hello.getVersion(), protocol.get(), Instant.now());
+                    hello.getVersion(), protocol.get(), Instant.now(),
+                    hello.getSupportsSampling() && nodeRegistry.supportsSampling());
             NodeSessionRegistry.Registration registration = registry.register(newSession, this::supersede, this::sendLocked);
             this.session = newSession;
             this.node = registered.withVersion(hello.getVersion());
@@ -178,7 +185,8 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
             ConsoleMessage welcome = ConsoleMessage.newBuilder()
                     .setWelcome(Welcome.newBuilder()
                             .setProtocol(protocol.get())
-                            .setHeartbeatSeconds(heartbeatSeconds))
+                            .setHeartbeatSeconds(heartbeatSeconds)
+                            .setSamplingNegotiated(newSession.isSamplingNegotiated()))
                     .build();
             sendLocked(welcome);
         }

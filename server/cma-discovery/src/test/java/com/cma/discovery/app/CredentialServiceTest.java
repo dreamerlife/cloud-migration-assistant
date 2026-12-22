@@ -81,6 +81,8 @@ class CredentialServiceTest {
         assertTrue(payload.getValue().autoDelete());
 
         verify(repository).upsert(saved);
+        assertEquals(payload.getValue().version(), saved.version());
+        assertFalse(saved.version().isBlank());
         assertEquals(NOW, saved.createdAt());
         assertEquals(NOW, saved.updatedAt());
         assertTrue(saved.autoDelete());
@@ -149,10 +151,12 @@ class CredentialServiceTest {
                 true, NOW, NOW);
         when(repository.find(TENANT, PROJECT, "prod-ssh")).thenReturn(Optional.of(existing));
 
+        when(repository.delete(existing)).thenReturn(true);
         service.delete(TENANT, PROJECT, ACTOR, "prod-ssh");
 
-        verify(channel).delete(TENANT, PROJECT, NODE, "prod-ssh");
-        verify(repository).delete(TENANT, PROJECT, "prod-ssh");
+        verify(channel).delete(TENANT, PROJECT, NODE, "prod-ssh", "");
+        verify(repository).beginDelete(existing);
+        verify(repository).delete(existing);
         verify(auditService).record(eq(TENANT), eq(ACTOR), eq(PROJECT), eq(AuditActions.CREDENTIAL_USE),
                 eq("prod-ssh"), anyMap());
     }
@@ -167,10 +171,11 @@ class CredentialServiceTest {
                 false, NOW, NOW);
         when(repository.find(TENANT, PROJECT, "prod-ssh")).thenReturn(Optional.of(existing));
         doThrow(new BizException(ErrorCode.NODE_OFFLINE, "节点离线"))
-                .when(channel).delete(TENANT, PROJECT, NODE, "prod-ssh");
+                .when(channel).delete(TENANT, PROJECT, NODE, "prod-ssh", "");
         assertEquals(ErrorCode.NODE_OFFLINE, assertThrows(BizException.class,
                 () -> service.delete(TENANT, PROJECT, ACTOR, "prod-ssh")).errorCode());
-        verify(repository, never()).delete(any(), any(), anyString());
+        verify(repository, never()).delete(any());
+        verify(repository).failDelete(existing);
     }
 
     @Test
@@ -178,18 +183,21 @@ class CredentialServiceTest {
         CredentialMetadata keep = new CredentialMetadata(TENANT, PROJECT, "keep", CredentialType.SSH_KEY, NODE,
                 false, NOW, NOW);
         when(repository.find(TENANT, PROJECT, "keep")).thenReturn(Optional.of(keep));
-        assertFalse(service.releaseAfterTask(TENANT, PROJECT, ACTOR, "keep"));
-        verify(channel, never()).delete(any(), any(), any(), anyString());
+        assertFalse(service.releaseAfterTask(TENANT, PROJECT, ACTOR, "keep", ""));
+        verify(channel, never()).delete(any(), any(), any(), anyString(), anyString());
 
         when(repository.find(TENANT, PROJECT, "missing")).thenReturn(Optional.empty());
-        assertFalse(service.releaseAfterTask(TENANT, PROJECT, ACTOR, "missing"));
+        assertFalse(service.releaseAfterTask(TENANT, PROJECT, ACTOR, "missing", ""));
 
         CredentialMetadata auto = new CredentialMetadata(TENANT, PROJECT, "auto", CredentialType.SSH_KEY, NODE,
                 true, NOW, NOW);
         when(repository.find(TENANT, PROJECT, "auto")).thenReturn(Optional.of(auto));
-        assertTrue(service.releaseAfterTask(TENANT, PROJECT, ACTOR, "auto"));
-        verify(channel).delete(TENANT, PROJECT, NODE, "auto");
-        verify(repository).delete(TENANT, PROJECT, "auto");
+        assertFalse(service.releaseAfterTask(TENANT, PROJECT, ACTOR, "auto", "different"));
+        verify(repository, never()).beginDelete(any());
+        when(repository.delete(auto)).thenReturn(true);
+        assertTrue(service.releaseAfterTask(TENANT, PROJECT, ACTOR, "auto", ""));
+        verify(channel).delete(TENANT, PROJECT, NODE, "auto", "");
+        verify(repository).delete(auto);
         ArgumentCaptor<Map<String, Object>> detail = detailCaptor();
         verify(auditService).record(eq(TENANT), eq(ACTOR), eq(PROJECT), eq(AuditActions.CREDENTIAL_USE),
                 eq("auto"), detail.capture());

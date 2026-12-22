@@ -21,8 +21,8 @@ public interface CollectTaskRepository {
     /** 进度推送快照使用：最近创建的任务（最多 200 条，按创建时间倒序） */
     List<CollectTask> findRecent(UUID tenantId, UUID projectId, int limit);
 
-    /** 更新运行时字段：status、percent、failures、updated_at、started_at、finished_at */
-    void updateRuntime(CollectTask task);
+    /** 仅更新非终态任务的运行时字段，返回是否实际写入。 */
+    boolean updateRuntime(CollectTask task);
 
     boolean delete(UUID tenantId, UUID projectId, UUID taskId);
 }

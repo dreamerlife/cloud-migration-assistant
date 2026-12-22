@@ -5,6 +5,7 @@ import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskFailure;
 import com.cma.discovery.domain.CollectTaskJumpHost;
 import com.cma.discovery.domain.CollectTaskOptions;
+import com.cma.discovery.domain.CredentialRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,11 +48,14 @@ class JdbcCollectTaskRepositoryTest {
     @Mock
     private ResultSet rs;
 
+    @Mock
+    private CredentialRepository credentials;
+
     private JdbcCollectTaskRepository repository;
 
     @BeforeEach
     void setUp() {
-        repository = new JdbcCollectTaskRepository(jdbc, new ObjectMapper());
+        repository = new JdbcCollectTaskRepository(jdbc, new ObjectMapper(), credentials);
     }
 
     private CollectTask task() {
@@ -100,6 +104,8 @@ class JdbcCollectTaskRepositoryTest {
         assertEquals("prod-ssh", mapped.options().credentialAlias());
         assertEquals("jump:22", mapped.options().jumpHosts().get(0).address());
         assertEquals(14, mapped.options().perfDays());
+        assertFalse(mapped.options().samplingEnabled());
+        assertTrue(mapped.options().credentialVersions().isEmpty());
         assertEquals(100, mapped.options().concurrency());
         assertEquals("connect_timeout", mapped.failures().get(0).reason());
         assertEquals(RETRY_OF, mapped.retryOf());

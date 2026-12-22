@@ -12,7 +12,20 @@ import java.util.regex.Pattern;
  * 不保存用户名、密码、私钥或口令等明文/敏感内容。
  */
 public record CredentialMetadata(UUID tenantId, UUID projectId, String alias, CredentialType type, UUID nodeId,
-                                 boolean autoDelete, Instant createdAt, Instant updatedAt) {
+                                 boolean autoDelete, Instant createdAt, Instant updatedAt,
+                                 String version, boolean vaultVersioned, String cleanupStatus) {
+
+    /** 未带凭据版本的历史记录。 */
+    public CredentialMetadata(UUID tenantId, UUID projectId, String alias, CredentialType type, UUID nodeId,
+                              boolean autoDelete, Instant createdAt, Instant updatedAt) {
+        this(tenantId, projectId, alias, type, nodeId, autoDelete, createdAt, updatedAt, "", false, "ready");
+    }
+
+    public void requireReady() {
+        if (!"ready".equals(cleanupStatus)) {
+            throw new BizException(ErrorCode.CONFLICT, "凭据清理尚未确认");
+        }
+    }
 
     public static final int MAX_ALIAS_LENGTH = 64;
     private static final Pattern ALIAS_PATTERN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");

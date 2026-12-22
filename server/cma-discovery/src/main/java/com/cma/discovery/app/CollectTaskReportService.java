@@ -71,8 +71,7 @@ public class CollectTaskReportService {
     /**
      * 应用节点上报的任务状态与进度：仅接受 running / completed / failed / cancelled；
      * 任务不存在或不属于该节点时忽略（节点可能上报已删除任务），归档项目直接拒绝 40302。
-     * 仅成功终态（completed）落库后按凭据的 autoDelete 异步删除凭据（T2-01 的 releaseAfterTask），
-     * failed / cancelled 保留凭据。
+     * 仅单次任务首次进入 completed 并提交后，按创建时绑定的主凭据版本与 autoDelete 异步清理。
      */
     public void applyTaskEvent(UUID tenantId, UUID projectId, UUID nodeId, TaskEventReport report) {
         projectGuard.requireWritable(projectId);
@@ -108,8 +107,8 @@ public class CollectTaskReportService {
                     truncate(failure.reason(), MAX_REASON_LENGTH), truncate(failure.detail(), MAX_DETAIL_LENGTH)));
         }
         CollectTask updated = task.withReported(status, percent, failures, now);
-        tasks.updateRuntime(updated);
-        if (status == CollectTaskStatus.COMPLETED) {
+        if (tasks.updateRuntime(updated) && status == CollectTaskStatus.COMPLETED
+                && !task.options().samplingEnabled()) {
             scheduleCredentialRelease(updated);
         }
     }
@@ -211,7 +210,7 @@ public class CollectTaskReportService {
      */
     private void scheduleCredentialRelease(CollectTask task) {
         String alias = task.options().credentialAlias();
-        if (alias == null || alias.isBlank()) {
+        if (alias == null || alias.isBlank() || !task.options().credentialVersions().containsKey(alias)) {
             return;
         }
         UUID tenantId = task.tenantId();
@@ -220,7 +219,8 @@ public class CollectTaskReportService {
         UUID nodeId = task.nodeId();
         Runnable cleanup = () -> TenantContext.runAs(tenantId.toString(), nodeId.toString(), () -> {
             try {
-                credentials.releaseAfterTask(tenantId, projectId, actor, alias);
+                credentials.releaseAfterTask(tenantId, projectId, actor, alias,
+                        task.options().credentialVersions().get(alias));
             } catch (RuntimeException e) {
                 // 任务成功状态已落库；凭据自动删除失败不阻断状态回报，记录告警供排查
                 log.warn("failed to auto-delete credential {} after task {}: {}", alias, task.id(), e.getMessage());

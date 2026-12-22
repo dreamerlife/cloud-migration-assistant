@@ -64,6 +64,11 @@ public class NodeRegistryService {
         return node;
     }
 
+    /** 仅在控制台已经装配采样状态处理器时接受能力协商。 */
+    public boolean supportsSampling() {
+        return handlers.stream().anyMatch(handler -> handler.supports(NodeMessage.BodyCase.SAMPLING_REPORT));
+    }
+
     /** 心跳或任意上行消息：刷新最后活跃时间与版本 */
     public void touch(NodeRecord node, String version) {
         nodes.touch(node.id(), node.tenantId(), clock.instant(), version);

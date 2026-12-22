@@ -93,31 +93,55 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 ## 采集任务
 
-计划任务：无（采集任务后端已在 T2-07 实现；前端页面为 T2-10）
+A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要。当前节点未提供持续采样，控制台尚未装配作业处理器。未完成双向能力协商时拒绝开启，不降级成单次任务。
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| GET | `/projects/{projectId}/collect-tasks` | 任务列表（分页） | WORKBENCH | 已实现（T2-07） |
-| POST | `/projects/{projectId}/collect-tasks` | 创建任务并下发到在线采集节点 | TASK | 已实现（T2-07） |
-| GET | `/projects/{projectId}/collect-tasks/{taskId}` | 任务详情与失败明细 | WORKBENCH | 已实现（T2-07） |
-| POST | `/projects/{projectId}/collect-tasks/{taskId}/retry` | 重试失败主机（仅失败目标创建新任务） | TASK | 已实现（T2-07） |
-| POST | `/projects/{projectId}/collect-tasks/{taskId}/cancel` | 取消（下发 `TaskControl`） | TASK | 已实现（T2-07） |
-| GET | `/stream/projects/{projectId}/collect-tasks` | 进度推送（SSE） | WORKBENCH | 已实现（T2-07） |
+| GET | `/projects/{projectId}/collect-tasks` | 任务列表（分页） | WORKBENCH | 已实现（T2-07、A-00） |
+| POST | `/projects/{projectId}/collect-tasks` | 创建任务并下发到在线采集节点 | TASK | 已实现（T2-07、A-00） |
+| GET | `/projects/{projectId}/collect-tasks/{taskId}` | 任务详情与失败明细 | WORKBENCH | 已实现（T2-07、A-00） |
+| POST | `/projects/{projectId}/collect-tasks/{taskId}/retry` | 重试失败主机（仅失败目标创建新任务） | TASK | 已实现（T2-07、A-00） |
+| POST | `/projects/{projectId}/collect-tasks/{taskId}/cancel` | 取消（下发 `TaskControl`） | TASK | 已实现（T2-07、A-00） |
+| GET | `/stream/projects/{projectId}/collect-tasks` | 进度推送（SSE），含采样摘要 | WORKBENCH | 已实现（T2-07、A-00） |
+| POST | `/projects/{projectId}/collect-tasks/{taskId}/stop-sampling` | 仅停止该任务的采样，保留配置结果 | TASK | 计划（A-04） |
 
-创建请求体 `{ "name", "nodeId", "method": "ssh" | "winrm", "targets": ["IP" | "CIDR" | "主机名"], "credentialAlias", "jumpHosts"?: [{ "address", "credentialAlias" }], "items"?: ["system", ...], "perfDays"?: 7 | 14 | 30, "concurrency"?: 1 ~ 200 }`：
+创建请求体 `{ "name", "nodeId", "method": "ssh" | "winrm", "targets": ["IP" | "CIDR" | "主机名"], "credentialAlias", "jumpHosts"?: [{ "address", "credentialAlias" }], "items"?: ["system", ...], "samplingEnabled"?: boolean, "perfDays"?: 7 | 14 | 30, "concurrency"?: 1 ~ 200 }`：
 
 - `targets` 在服务层解析、校验并去重（保留输入顺序）：IPv4 / IPv6 字面量按规范形式保存；IPv4 CIDR 前缀 ≤ 30 时排除网络地址与广播地址，`/31`、`/32` 保留全部地址；IPv6 CIDR 展开全部地址；主机名按 RFC 1123 校验并转小写、去掉末尾点。展开去重后仍超过 500 个返回 `40002`，非法地址或空目标返回 `40001`（`data` 含字段错误）。
-- 缺省值：`items=[]`、`perfDays=7`、`concurrency=50`、`jumpHosts=[]`；`jumpHosts` 仅 SSH 支持且最多 8 级，地址为 `host` 或 `host:port`（默认端口 22 由节点补齐，IPv6 带端口用 `[addr]:port`）。
+- 缺省值：`items=[]`、`samplingEnabled=false`、`perfDays=14`、`concurrency=50`、`jumpHosts=[]`；`jumpHosts` 仅 SSH 支持且最多 8 级，地址为 `host` 或 `host:port`（默认端口 22 由节点补齐，IPv6 带端口用 `[addr]:port`）。
+- SSH / WinRM 仅在 `samplingEnabled=true` 时请求持续采样。旧任务、旧客户端缺少该字段时保持单次，即使传入 14 天。重试继承原模式和周期并重新校验全部别名。云同步的历史窗口及 Agent 安装回退不授予持续采样权限。
+- 开启采样须使用保留型主凭据与跳板凭据。校验失败返回 `40001`，字段为 `credentialAlias` 或 `jumpHosts[i].credentialAlias`。周期只允许 7、14、30 天。未协商能力时返回 `40901`，不下发、不保留待执行任务。
 - `credentialAlias` 与各级跳板机 `credentialAlias` 必须已在项目凭据中登记且绑定到 `nodeId`，类型与采集方式匹配（SSH 用 `ssh_password` / `ssh_key`，WinRM 用 `winrm_password`）；否则 `40001`。
 - 任务写入 `collect_task`（初始 `pending`）后经选中节点的 mTLS 长连接下发 `CollectTask`；节点必须是本项目未注销的采集节点且在线（90 秒内有上行消息），离线返回 `50301` 且不保留任务记录。
-- 列表为通用分页（`page` / `size`，按 `createdAt` 倒序）；列表、详情、创建、重试、取消与 SSE 条目同构：`{ id, projectId, nodeId, name, method, targets, options: { credentialAlias, jumpHosts, items, perfDays, concurrency }, status, percent, failures: [{ target, reason, detail }], createdBy, retryOf, createdAt, updatedAt, startedAt, finishedAt }`。
+- 列表为通用分页（`page` / `size`，按 `createdAt` 倒序）；列表、详情、创建、重试、取消与 SSE 条目同构：`{ id, projectId, nodeId, name, method, targets, options: { credentialAlias, jumpHosts, items, perfDays, concurrency, samplingEnabled }, sampling, status, percent, failures: [{ target, reason, detail }], createdBy, retryOf, createdAt, updatedAt, startedAt, finishedAt }`。
+- `sampling` 返回 `enabled`、`days`、`startedAt`、`expiresAt`、`status`、`total`、`pending`、`running`、`degraded`、`stopping`、`completed`、`stopped`、`failed`、`skipped`。总数只统计实际作业，跳过另计。无作业时无采样状态和时间，单次模式无采样天数。停止中优先，其次是异常（含失败与活动作业并存）、运行、待启动、失败、停止和到期。配置进度及失败明细保持独立。
 - 状态词表（`collect_task.status`）：`pending` / `running` / `completed` / `failed` / `cancelled` / `stopped`，终态为 `completed` / `failed` / `cancelled` / `stopped`。节点 `TaskEvent` 仅上报 `running` / `completed` / `failed` / `cancelled`（部分主机失败时状态仍为 `completed`，失败主机见 `failures`）；项目归档把未结束的 `pending` / `running` 置为 `stopped`。
 - 重试失败主机：仅允许终态且 `failures` 非空的任务（`pending` / `running` / `stopped` 或无失败主机返回 `40901`），按 `failures` 中不重复的 `target` 创建新任务（新 `id`、`retryOf` 为原任务、沿用原任务选项），再下发到原节点；成功主机不重复采集。原凭据被自动删除时需先重新录入凭据。
 - 取消：仅允许 `pending` / `running` 任务（已结束返回 `40901`），向节点下发 `TaskControl{ task_id, action: "cancel" }` 成功后任务置为 `cancelled`；节点离线返回 `50301`。
-- 凭据自动删除：仅当节点上报任务成功终态 `completed` 且任务凭据 `autoDelete=true` 时，在任务状态事务提交后异步调用 T2-01 的 `releaseAfterTask` 删除节点 vault 与元数据并写 `CREDENTIAL_USE`（`action=auto_delete`）；`failed` / `cancelled` 保留凭据。删除完成后凭据列表不再返回该别名，新建任务下拉不可见。
+- 单次任务首次进入 `completed`（含部分失败）且事务提交后，仅按绑定版本异步清理 `autoDelete=true` 的主凭据。失败、取消、归档停止和重复上报不清理。独立跳板凭据不随主凭据删除。缺少版本绑定的历史任务不能按别名清理新凭据。持续采样结束只释放使用关系。
 - 节点上报：`TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 由节点网关按 `(node_id, seq)` 幂等分发；`HostBatch` 写入 `host` 与 `host_snapshot` 并按 T2-08 规则做多来源合并（同项目按 IP、IP 为空按主机名；字段优先级 Agent > 无代理 > 云 API > 导入清单；`host.sources` / `host.field_sources` 记录来源；每个来源原始结果保存在 `host_snapshot`），`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
 - 进度推送为 `text/event-stream`：订阅时立即下发一次最近 200 个任务的 JSON 数组快照，之后每 2 秒比对、有变化才推送；无变化每 15 秒发 `: ping` 注释帧；单条连接最长 5 分钟，单个项目并发订阅上限默认 20（超出 `40901`）。客户端 `Accept` 须同时包含 `application/json`。
 - 归档项目上的写接口（创建、重试、取消）返回 `40302`；读接口与 SSE 仍可访问。非项目成员或权限不足返回 `40301`，任务不存在或跨项目访问返回 `40401`，未登录返回 `40101`。
+
+**合同样例（A-00）**
+
+例如单次请求和持续请求可以使用同一保留型别名。下面的 UUID 是合同样例值。
+
+```json
+[
+  {"name":"单次调研","nodeId":"01996000-0000-7000-8000-000000000001","method":"ssh","targets":["host-a"],"credentialAlias":"keep"},
+  {"name":"持续调研","nodeId":"01996000-0000-7000-8000-000000000001","method":"ssh","targets":["host-a"],"credentialAlias":"keep","samplingEnabled":true,"perfDays":14}
+]
+```
+
+两个对象分别提交，不接受数组请求体。下列为任务响应与 SSE 的字段摘录。第二条以已入库作业演示独立计数，当前版本尚未启用调度。
+
+```json
+[
+  {"options":{"samplingEnabled":false,"perfDays":14},"status":"pending","sampling":{"enabled":false,"total":0,"skipped":0}},
+  {"options":{"samplingEnabled":true,"perfDays":14},"status":"completed","sampling":{"enabled":true,"days":14,"status":"running","total":1,"running":1,"skipped":0}}
+]
+```
 
 ## 凭据
 
@@ -125,15 +149,16 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| GET | `/projects/{projectId}/credentials` | 凭据别名与元数据列表 | VIEW | 已实现（T2-01） |
-| POST | `/projects/{projectId}/credentials` | 录入/更新凭据（经选中在线采集节点 vault 保存，控制台只存别名与元数据） | TASK | 已实现（T2-01） |
-| DELETE | `/projects/{projectId}/credentials/{alias}` | 删除（先删除节点 vault 中的凭据） | TASK | 已实现（T2-01） |
+| GET | `/projects/{projectId}/credentials` | 凭据别名与元数据列表 | VIEW | 已实现（T2-01、A-00） |
+| POST | `/projects/{projectId}/credentials` | 录入/更新凭据（经选中在线采集节点 vault 保存，控制台只存别名与元数据） | TASK | 已实现（T2-01、A-00） |
+| DELETE | `/projects/{projectId}/credentials/{alias}` | 删除（先删除节点 vault 中的凭据） | TASK | 已实现（T2-01、A-00） |
 
-录入请求体 `{ "alias", "nodeId", "type": "ssh_password" | "ssh_key" | "winrm_password" | "cloud_ak_sk", "username", "secret", "passphrase"?, "autoDelete": true|false }`（`cloud_ak_sk` 时 `username` 为只读 AccessKey、`secret` 为 SecretKey，T3-04）：`secret` 为密码或私钥（私钥口令为可选 `passphrase`），只在请求内存中经节点 mTLS 长连接下发到选中的在线采集节点（`mode=collect`），由节点 vault 以 AES-256-GCM 加密保存（主密钥 0600），节点确认后控制台才写入元数据。控制台不保存 `username`、`secret`、`passphrase`，不写日志，响应不回显明文；列表项为 `{ alias, type, nodeId, autoDelete, createdAt, updatedAt }`。
+录入请求体 `{ "alias", "nodeId", "type": "ssh_password" | "ssh_key" | "winrm_password" | "cloud_ak_sk", "username", "secret", "passphrase"?, "autoDelete": true|false }`（`cloud_ak_sk` 时 `username` 为只读 AccessKey、`secret` 为 SecretKey，T3-04）：`secret` 为密码或私钥（私钥口令为可选 `passphrase`），只在请求内存中经节点 mTLS 长连接下发到选中的在线采集节点（`mode=collect`），由节点 vault 以 AES-256-GCM 加密保存（主密钥 0600），节点确认后控制台才写入元数据。控制台不保存 `username`、`secret`、`passphrase`，不写日志，响应不回显明文；列表项为 `{ alias, type, nodeId, autoDelete, createdAt, updatedAt, cleanupStatus }`。
 
 - 同一别名更新同一节点时覆盖节点 vault 中的凭据并保留 `createdAt`；已绑定到其他节点时返回 `40901`，需先删除旧凭据，避免旧节点残留加密副本。
-- 节点离线返回 `50301`，节点未确认/确认失败/超时返回 `50303`，均不写入元数据、不写审计；删除时节点未确认则保留元数据以便重试。
-- `autoDelete=true` 表示采集任务成功完成后自动删除：由 T2-07 在任务 `completed` 状态落库提交后异步调用 `CredentialService.releaseAfterTask`，从节点 vault 与控制台元数据一并删除并写审计；任务 `failed` / `cancelled` 不删除凭据。
+- 节点离线返回 `50301`，节点未确认或超时返回 `50303`。保存失败不写入新元数据。删除先登记 `cleanupStatus=deleting`，节点确认后按相同版本删除元数据。失败保留 `failed` 状态并记录审计，允许再次手动删除，默认可用状态为 `ready`。
+- 采集或采样仍占用别名时禁止覆盖和删除。自动删除型别名不得由并行任务重复占用，冲突返回 `40901`。凭据版本仅供内部匹配，API 和 SSE 不返回。
+- `autoDelete` 是凭据属性。任务成功后的清理语义见上方采集任务条目。
 - 归档项目上的 POST / DELETE 返回 `40302`，GET 仍可查看；审计动作 `CREDENTIAL_USE` 的 `detail` 记录 `action`（`store`/`delete`/`auto_delete`）、`alias`、`type`、`nodeId`、`autoDelete`，不记录任何敏感值。
 
 ## 主机与清单
