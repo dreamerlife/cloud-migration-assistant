@@ -69,7 +69,7 @@ func TestSamplingOfflineFiftyMinutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	receiver := &samplingReceiver{queue: open()}
-	defer receiver.queue.Close()
+	defer func() { _ = receiver.queue.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	sent, err := receiver.queue.Drain(ctx, receiver)
