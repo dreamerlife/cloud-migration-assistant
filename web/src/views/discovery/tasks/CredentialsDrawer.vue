@@ -1,13 +1,13 @@
 <!-- 凭据管理抽屉（A-04）：复用凭据列表与删除，使用中禁删 -->
 <template>
-  <el-drawer v-model="visible" title="凭据管理" size="560px">
+  <el-drawer v-model="visible" title="凭据管理" size="min(680px, 100vw)">
     <div v-loading="loading">
       <el-table :data="credentials" size="small" row-key="alias">
-        <el-table-column prop="alias" label="别名" min-width="120" />
+        <el-table-column prop="alias" label="别名" min-width="120" show-overflow-tooltip />
         <el-table-column label="类型" width="110">
           <template #default="{ row }">{{ typeLabel(row.type) }}</template>
         </el-table-column>
-        <el-table-column label="节点" min-width="110">
+        <el-table-column label="节点" min-width="110" show-overflow-tooltip>
           <template #default="{ row }">{{ nodeName(row.nodeId) }}</template>
         </el-table-column>
         <el-table-column label="删除策略" width="90">

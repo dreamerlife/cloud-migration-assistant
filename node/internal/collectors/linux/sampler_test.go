@@ -17,6 +17,16 @@ import (
 	"cma/node/internal/whitelist"
 )
 
+func TestOverlayRootUsageDoesNotChangeInventory(t *testing.T) {
+	output := "overlay overlay 1000 425 575 43% /\noverlay overlay 200 120 80 60% /other\n"
+	if got, ok := rootDiskUsage(output); !ok || got != 42.5 {
+		t.Fatalf("root usage=%v ok=%v", got, ok)
+	}
+	if len(parseDF(output)) != 0 {
+		t.Fatal("overlay must remain excluded from disk inventory")
+	}
+}
+
 type perfRound struct {
 	Commands map[string]fixtureResult `json:"commands"`
 }

@@ -71,6 +71,7 @@ class AuditBatchHandlerTest {
         NodeMessage message = NodeMessage.newBuilder()
                 .setAuditBatch(AuditBatch.newBuilder()
                         .addItems(AuditEntry.newBuilder().setHost("10.0.0.5").setCommand("hostname")
+                                .setTaskId("task-a").setSamplingId("sampling-a")
                                 .setOperator(USER.toString()).setTs(ts).setResult("ok"))
                         .addItems(AuditEntry.newBuilder().setHost("10.0.0.5").setCommand("rm -rf /")
                                 .setOperator(USER.toString()).setTs(ts).setResult("denied")))
@@ -83,6 +84,9 @@ class AuditBatchHandlerTest {
         verify(auditService, org.mockito.Mockito.times(2)).recordAt(eq(TENANT), eq(USER), eq(PROJECT),
                 eq(AuditActions.COLLECT_COMMAND), eq("10.0.0.5"), detail.capture(), eq(Instant.ofEpochSecond(ts)));
         List<Map<String, Object>> details = detail.getAllValues();
+        assertEquals("task-a", details.getFirst().get("taskId"));
+        assertEquals("sampling-a", details.getFirst().get("samplingId"));
+        assertFalse(details.getLast().containsKey("samplingId"));
         assertEquals("hostname", details.get(0).get("command"));
         assertEquals("ok", details.get(0).get("result"));
         assertEquals("rm -rf /", details.get(1).get("command"));

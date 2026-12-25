@@ -59,6 +59,12 @@ public class AuditBatchHandler implements NodeReportHandler {
             detail.put("result", entry.getResult());
             detail.put("host", entry.getHost());
             detail.put("nodeId", node.id().toString());
+            if (!entry.getTaskId().isBlank()) {
+                detail.put("taskId", entry.getTaskId());
+            }
+            if (!entry.getSamplingId().isBlank()) {
+                detail.put("samplingId", entry.getSamplingId());
+            }
             if (entry.getTs() > 0) {
                 detail.put("ts", entry.getTs());
             }

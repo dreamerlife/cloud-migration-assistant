@@ -53,7 +53,8 @@ func TestMixedSamplingCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	// 所有作业在测量开始时均已进入首个完整分钟，单独测量调度耗时。
+	now := time.Now().Truncate(time.Minute)
 	for i := 0; i < hosts; i++ {
 		id := fmt.Sprintf("load-%03d", i)
 		c := startControl(id, 1, now.Unix(), now.Add(time.Hour).Unix())

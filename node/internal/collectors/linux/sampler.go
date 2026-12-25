@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -233,8 +234,9 @@ func diskCounterReset(prev, cur metrics.DiskStat) bool {
 
 // rootDiskUsage 从 df -PT 输出取根挂载点的使用率（0~100）。
 func rootDiskUsage(output string) (float64, bool) {
-	for _, partition := range parseDF(output) {
-		if partition.Mountpoint != "/" || partition.SizeBytes <= 0 {
+	for _, line := range strings.Split(output, "\n") {
+		partition, ok := parseDFRow(line)
+		if !ok || partition.Mountpoint != "/" || partition.SizeBytes <= 0 {
 			continue
 		}
 		return clampPercent(float64(partition.UsedBytes) * 100.0 / float64(partition.SizeBytes)), true

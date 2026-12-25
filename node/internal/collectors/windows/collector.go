@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -197,10 +199,9 @@ func (c *Collector) Open(_ context.Context, req executor.Request) (executor.Sess
 	runners := make([]psRunner, 0, len(endpoints))
 	for _, ep := range endpoints {
 		params := *winrm.DefaultParameters
-		params.TransportDecorator = func() winrm.Transporter { return &winrm.ClientNTLM{} }
-		timeout := c.opts.DialTimeout
-		params.Dial = func(network, addr string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: timeout}).Dial(network, addr)
+		// WinRM 在客户网络内直连目标，不能把 NTLM 会话交给控制台出向代理。
+		params.TransportDecorator = func() winrm.Transporter {
+			return winrm.NewClientNTLMWithProxyFunc(func(*http.Request) (*url.URL, error) { return nil, nil })
 		}
 		endpoint := &winrm.Endpoint{
 			Host: ep.host, Port: ep.port, HTTPS: ep.https,
@@ -241,6 +242,11 @@ func classifyWinRMError(ctx context.Context, err error) error {
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
 		return &collectorError{reason: executor.ReasonNetworkUnreachable, err: err}
+	}
+	// url.Error 本身实现 net.Error，先取出被包装的 WinRM 协商错误。
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) && requestErr.Err != nil {
+		return classifyWinRMError(ctx, requestErr.Err)
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) {

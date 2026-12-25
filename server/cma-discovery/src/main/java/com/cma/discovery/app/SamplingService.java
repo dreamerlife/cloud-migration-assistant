@@ -322,17 +322,18 @@ public class SamplingService {
                 }
                 continue;
             }
-            if (!job.running() || !job.lifecycle().canSample(now)) {
+            if (!job.running()) {
                 continue;
             }
             if (!projectGuard.isWritable(job.projectId())) {
                 continue;
             }
-            if (job.lifecycle().renew(now).revision() > job.lifecycle().revision()
+            // 原授权已耗尽的在线作业仍须复核，只有成功落库的新授权才能恢复采样。
+            SamplingLifecycle next = job.lifecycle().renew(now);
+            if (next.revision() > job.lifecycle().revision()
                     && channel.samplingNodeOnline(tenantId, job.projectId(), job.nodeId())
                     && credentialsValidForJob(tenantId, job.projectId(), job.nodeId(), task.options(),
                     job.hostId())) {
-                SamplingLifecycle next = job.lifecycle().renew(now);
                 PerfSampling updated = job.withLifecycle(next, now);
                 if (sampling.update(updated, job.lifecycle().revision())) {
                     job = updated;
@@ -343,7 +344,8 @@ public class SamplingService {
                                     next.authorizedUntil().toString()));
                 }
             }
-            if (!Long.valueOf(job.lifecycle().revision()).equals(delivered.get(job.id()))) {
+            if (job.lifecycle().canSample(now)
+                    && !Long.valueOf(job.lifecycle().revision()).equals(delivered.get(job.id()))) {
                 sendStart(job, task);
             }
         }

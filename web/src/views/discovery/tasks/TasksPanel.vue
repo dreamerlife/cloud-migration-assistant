@@ -15,7 +15,7 @@
     </div>
 
     <el-table v-loading="loading" :data="tasks" row-key="id">
-      <el-table-column label="任务名称" min-width="150">
+      <el-table-column label="任务名称" min-width="150" show-overflow-tooltip>
         <template #default="{ row }">
           <span>{{ row.name }}</span>
           <el-tag v-if="row.retryOf" size="small" type="info" class="ml-1">重试</el-tag>
@@ -24,7 +24,7 @@
       <el-table-column label="方式" width="76">
         <template #default="{ row }">{{ methodLabel(row.method) }}</template>
       </el-table-column>
-      <el-table-column label="节点" min-width="110">
+      <el-table-column label="节点" min-width="110" show-overflow-tooltip>
         <template #default="{ row }">{{ nodeName(row.nodeId) }}</template>
       </el-table-column>
       <el-table-column label="状态" width="96">
@@ -61,9 +61,6 @@
       </el-table-column>
       <el-table-column label="失败" width="64">
         <template #default="{ row }">{{ row.failures.length }}</template>
-      </el-table-column>
-      <el-table-column label="创建时间" width="160">
-        <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
       </el-table-column>
       <el-table-column label="操作" width="210" align="right">
         <template #default="{ row }">
@@ -155,7 +152,6 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue'
-  import dayjs from 'dayjs'
   import { ElMessage } from 'element-plus/es/components/message/index'
   import { ElMessageBox } from 'element-plus/es/components/message-box/index'
   import { cloudSyncApi, type CloudSupplement } from '@/api/cloudSync'
@@ -465,12 +461,6 @@
 
   function nodeName(nodeId: string): string {
     return nodes.value.find((node) => node.id === nodeId)?.name ?? nodeId.slice(0, 8)
-  }
-
-  function formatTime(value: string | null): string {
-    if (!value) return '—'
-    const date = dayjs(value)
-    return date.isValid() ? date.format('YYYY-MM-DD HH:mm:ss') : value
   }
 </script>
 

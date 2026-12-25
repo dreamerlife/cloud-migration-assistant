@@ -9,6 +9,9 @@ import type { NodeInfo } from '@/api/nodes'
 import type { CollectTask } from '@/api/collectTasks'
 
 const nodeApi = vi.hoisted(() => ({ list: vi.fn() }))
+vi.mock('@/api/agents', () => ({
+  agentApi: { installInfo: vi.fn().mockResolvedValue({ serverAddr: '', insecure: false }) }
+}))
 const hostApi = vi.hoisted(() => ({
   list: vi.fn(),
   detail: vi.fn(),
@@ -160,6 +163,7 @@ describe('采集任务面板', () => {
     expect(wrapper.text()).toContain('进行中')
     expect(wrapper.text()).toContain('采集节点-1')
     expect(wrapper.text()).toContain('50%')
+    expect(wrapper.text()).not.toContain('创建时间')
   })
 
   it('收到推送后更新任务状态与进度', async () => {
@@ -193,6 +197,7 @@ describe('采集任务面板', () => {
 
     expect(taskApi.detail).toHaveBeenCalledWith('p1', 't1')
     expect(screenText(wrapper)).toContain('失败主机 (1)')
+    expect(screenText(wrapper)).toContain('创建时间')
     expect(screenText(wrapper)).toContain('凭据错误')
     expect(screenText(wrapper)).toContain('authentication failed')
 

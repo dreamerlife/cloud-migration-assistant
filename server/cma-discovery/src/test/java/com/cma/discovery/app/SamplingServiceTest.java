@@ -281,6 +281,32 @@ class SamplingServiceTest {
     }
 
     @Test
+    void reconnectAfterGrantExpiryRequiresFreshAuthorization() {
+        UUID host = UUID.randomUUID();
+        clock.advance(Duration.ofMinutes(95));
+        var expired = SamplingLifecycle.start(T0, 14).at(clock.instant());
+        var job = job(UUID.randomUUID(), host, "10.0.0.1", expired);
+        when(sampling.findAllActive(TENANT)).thenReturn(List.of(job));
+        when(tasks.find(TENANT, PROJECT, TASK)).thenReturn(Optional.of(
+                task(true, CollectTaskStatus.COMPLETED, List.of("10.0.0.1"), List.of())));
+        when(projectGuard.isWritable(PROJECT)).thenReturn(true);
+        when(credentials.find(TENANT, PROJECT, "primary")).thenReturn(Optional.of(credential("primary")));
+        when(credentials.find(TENANT, PROJECT, "jump")).thenReturn(Optional.empty(), Optional.of(credential("jump")));
+        when(sampling.hostExists(TENANT, PROJECT, host)).thenReturn(true);
+        when(sampling.update(any(), eq(1L))).thenReturn(true);
+        service.reconcileTenant(TENANT);
+        verify(channel, never()).startSampling(any(), any(), any(), anyString(), any());
+        service.reconcileTenant(TENANT);
+        var changed = ArgumentCaptor.forClass(PerfSampling.class);
+        verify(sampling).update(changed.capture(), eq(1L));
+        var grant = changed.getValue().lifecycle();
+        assertEquals(2, grant.revision());
+        assertEquals(clock.instant().plus(Duration.ofMinutes(90)), grant.authorizedUntil());
+        assertEquals(expired.expiresAt(), grant.expiresAt());
+        verify(channel).startSampling(eq(TENANT), eq(PROJECT), eq(NODE), eq(TASK.toString()), any());
+    }
+
+    @Test
     void reconcileDegradesWhenAuthorizationExpiresWithoutRenewal() {
         UUID jobId = UUID.randomUUID();
         UUID host = UUID.randomUUID();

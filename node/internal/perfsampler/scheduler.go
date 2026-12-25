@@ -191,9 +191,14 @@ func (s *Scheduler) HandleStart(control *nodev1.SamplingControl, taskID string) 
 		Status:             StatusRunning,
 		UpdatedAt:          nowUnix,
 	}
-	due := issued
+	// 控制台按 UTC 分钟桶起点校验授权。从首个完整分钟开始错峰，避免首帧落到授权之前。
+	firstMinute := aggregator.AlignMinuteUTC(started)
+	if firstMinute < started {
+		firstMinute += int64(aggregator.WindowDuration / time.Second)
+	}
+	due := max(issued, firstMinute)
 	if !s.opts.DisableStagger {
-		due = issued + int64(staggerOffset(id, s.opts.Interval)/time.Second)
+		due += int64(staggerOffset(id, s.opts.Interval) / time.Second)
 	}
 	if due < nowUnix {
 		due = nowUnix

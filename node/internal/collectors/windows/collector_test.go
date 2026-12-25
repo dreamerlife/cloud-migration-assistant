@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -293,6 +294,13 @@ func TestWinRMSessionFallbackAndErrorClassification(t *testing.T) {
 	_, err = timeoutSession.Exec(ctx, "Get-Process", false)
 	if !errors.As(err, &reasoned) || reasoned.FailureReason() != executor.ReasonConnectTimeout {
 		t.Fatalf("expected connect_timeout, got %v", err)
+	}
+}
+
+func TestWrappedWinRMAuthenticationFailure(t *testing.T) {
+	err := &url.Error{Op: "Post", URL: "http://host:5985/wsman", Err: errors.New("ntlm: negotiation returned HTTP 401")}
+	if got := reasonOf(classifyWinRMError(context.Background(), err)); got != executor.ReasonCredentialInvalid {
+		t.Fatalf("authentication classified as %v", got)
 	}
 }
 

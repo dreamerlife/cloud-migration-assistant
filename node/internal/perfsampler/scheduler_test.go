@@ -765,6 +765,31 @@ func TestReportFailureRetriesOnNextTick(t *testing.T) {
 	}
 }
 
+func TestFirstMinuteBucketMustStartInsideGrant(t *testing.T) {
+	start := time.Date(2026, 12, 23, 3, 0, 17, 0, time.UTC)
+	clock := newTestClock(start)
+	opts := baseOptions(clock)
+	opts.Opener = &fakeOpener{}
+	opts.SamplerFactory = successSampler(1)
+	sink := &fakeMetrics{}
+	opts.Metrics = sink
+	s, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.HandleStart(startControl("partial", 1, start.Unix(), start.Add(time.Hour).Unix()), "test")
+	tickWait(s)
+	if len(sink.all()) != 0 {
+		t.Fatal("partial bucket starts before sampling authorization")
+	}
+	clock.Set(start.Truncate(time.Minute).Add(time.Minute))
+	tickWait(s)
+	if len(sink.all()) != 1 || sink.all()[0].TS != clock.Now().Unix() {
+		t.Fatal("first authorized bucket missing")
+	}
+}
+
 func TestStaggerOffsetsAndCapacity(t *testing.T) {
 	t0 := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
 	offset := staggerOffset("sampling-a", 60*time.Second)

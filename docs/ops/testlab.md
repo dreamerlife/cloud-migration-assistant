@@ -109,7 +109,7 @@ CMA_SAMPLING_CAPACITY=1 go test -race -timeout 4m -count=1 -v -run '^TestMixedSa
 ### 联调顺序
 
 1. 使用独立租户、项目、非超级用户数据库账号和测试 CA。节点设置 `agent_listen: off`，通过已登记主机密钥校验 SSH 目标和各级跳板。确认节点在线且协商了采样能力。不要直接复用线上采集节点。
-2. 先核对主机根卷和可用计数器。配置清单的 `parseDF` 会排除 overlay，目前性能采样也复用该解析器。若 `df -PT` 显示根挂载点为 overlay，须核对节点缺失原因与曲线空态，并补测真实根盘。Windows 需确认只读验收账号及 WinRM 权限，出现 401 时停止认证尝试，区分 HTTP 认证拒绝和网络不可达。
+2. 先核对主机根卷和计数器。配置清单排除 overlay，性能采样单独读取 `df -PT` 中挂载点为 `/` 的行。按 used / size × 100 核对，根盘缺失或无效时保留缺口。Windows 使用清单中的 WinRM 账号，通过节点直连。用 `CMA_WINDOWS_SAMPLING_LIVE=1 go test -count=1 -v -run '^TestLiveWindowsMetricSampling$' ./internal/collectors/windows` 在 `node/` 复验四个版本。预热后连续三轮各取九项指标，单轮应在 15 秒内。若返回 401，先核对目标、代理路径和授权，禁止猜测账号或将凭据写入日志。
 3. 分别对直连、一级和二级跳板、四版本 Windows 创建保留凭据的持续任务。至少采样 10 分钟，按配置任务、作业、主机三者的关联核对 `GET /collect-tasks/{taskId}/sampling` 与 `GET /hosts/{hostId}/metrics`（均在项目路径下）。核对真实点数而非仅数序列，首轮仅有瞬时值。比较 UTC 分钟桶起点与授权起点，记录首分钟、缺口、均值、线性插值 P95 和峰值。对照命令审计中的发起人、目标、时刻、结果、任务和采样关联。
 4. 分开验证短断线、授权过期重连、手动停止及归档。记录 `revision`、`issued_at`、`authorized_until`、`last_sampled_at` 及停止确认。仅看节点在线无法证明作业已经恢复。停止后复查历史仍可读、凭据解除占用。只清理本次创建的测试资源。
 5. 交付前另做真实 14 天长跑和 1440px 浏览器检查。记录主页面和每个表格滚动容器的 `scrollWidth - clientWidth`。证据仅留脱敏数据，禁止提交主机清单、真实凭据、私钥、令牌及未脱敏日志。

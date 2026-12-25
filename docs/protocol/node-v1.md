@@ -425,6 +425,8 @@ A-00 定义消息格式与生命周期规则；A-03 实现节点调度、持久�
 
 首次 `start_sampling` 对应 pending，实际运行后上报 running，可恢复故障为 degraded，不可恢复为 failed。停止时递增版本并进入 stopping，控制台停止续期，节点收到指令立即停采。未收到指令的离线节点最晚在已有授权截止时暂停。仅匹配当前版本的 stopped 确认可结束占用。旧版本忽略，超前版本拒绝。确认超时保持 stopping，重连重发同版本停止，不能把发送成功、离线或归档拒绝当作停止确认。归档需要先持久化撤销意图，重连先同步控制状态，业务写入仍遵守归档只读与原序号规则。
 
+采样授权耗尽时禁止重发旧授权。周期仍有效的作业可在线复核并续发更高版本。首次启动按首个完整 UTC 分钟确定错峰基准，避免首帧被聚合到早于授权起点的分钟桶。配置任务的主机结果或相关批次未成功入队时，该目标不推进成功检查点。命令审计保留非空的 `taskId` 与 `samplingId`，旧消息缺少字段时不补造关联。
+
 **Linux SSH 采样执行（A-01）**：复用 `cat /proc/stat`、`cat /proc/meminfo`、`cat /proc/diskstats`、`cat /proc/net/dev`、`df -PT` 五条既有白名单命令，每轮逐条经受控命令执行器运行并生成审计条目（关联任务与 `sampling_id`）。首轮仅上报可获取的瞬时值 `mem`、`disk_used`；连续两次有效采样起按实际时间间隔计算 `cpu`、`disk_iops_r` / `disk_iops_w`、`disk_bps_r` / `disk_bps_w`、`net_rx` / `net_tx`。命令缺失或输出非法时跳过对应指标并记录原因，不补零、不插值；计数器回退或非正时间间隔时重建受影响组件基线并跳过本轮差分值。支持直连与多级 SSH 跳板，单轮正常执行目标 ≤ 10 秒。
 
 **Windows WinRM 采样执行（A-02）**：每轮仅执行一条已加入白名单的受控 PowerShell 命令，返回包含 CPU、内存、磁盘、网络与固定卷原始计数的单行 JSON；仅使用英文 CIM 类名/属性名的数值字段，兼容中文 Windows Server 2012 R2 / 2016 / 2019 / 2022。首轮仅上报瞬时值 `mem`、`disk_used`（内存取 `Win32_OperatingSystem`，磁盘使用率默认系统盘 `C:`）；连续两次有效采样起按实际时间间隔计算 `cpu`（`Win32_PerfRawData_PerfOS_Processor` 空闲时间与时间戳差分）、`disk_iops_r` / `disk_iops_w`、`disk_bps_r` / `disk_bps_w`（`Win32_PerfRawData_PerfDisk_PhysicalDisk`）与 `net_rx` / `net_tx`（`Win32_PerfRawData_Tcpip_NetworkInterface` 汇总非回环网卡）。优先使用 `_Total` 实例，缺失时按可用实例聚合；计数器缺失、输出非法、回退或非正时间间隔时跳过对应指标并记录原因，不补零、不插值。单轮正常执行目标 ≤ 15 秒。
