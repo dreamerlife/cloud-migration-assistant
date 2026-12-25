@@ -52,6 +52,8 @@ func main() {
 	configDir := flag.String("config-dir", "", "Agent 配置目录（证书/私钥/安装令牌，远程 uninstall 清理，可空）")
 	tokenFile := flag.String("token-file", "", "安装令牌文件路径（T3-02 安装脚本写入，T3-03 用于换取 Agent 证书）")
 	serviceUnit := flag.String("service-unit", "", "systemd 服务单元文件路径（远程 uninstall 清理，可空）")
+	installService := flag.Bool("install-service", false, "注册为 Windows 服务 CmaAgent（仅 Windows，需管理员；其余参数一并写入服务启动命令）")
+	uninstallService := flag.Bool("uninstall-service", false, "停止并删除 Windows 服务 CmaAgent（仅 Windows，需管理员）")
 	configInterval := flag.Duration("config-interval", 5*time.Minute, "本机配置项（PRD 3.2.1）采集上报间隔，0 表示关闭")
 	diskPath := flag.String("disk-path", "", "磁盘使用率采样位置（空则 Linux/darwin 为 /，Windows 为 C:\\）")
 	interval := flag.Duration("interval", 10*time.Second, "性能采样间隔")
@@ -70,6 +72,11 @@ func main() {
 	summaryOut := flag.String("summary-out", "", "退出时汇总 JSON 输出路径（自测/验证用）")
 	cpuProfile := flag.String("cpuprofile", "", "CPU profile 输出路径（调试用）")
 	flag.Parse()
+
+	if *installService || *uninstallService {
+		runServiceCommand(*installService)
+		return
+	}
 
 	cfg := agent.DefaultConfig()
 	cfg.PollInterval = *pollInterval
@@ -172,11 +179,29 @@ func main() {
 		defer cancelTimeout()
 	}
 
+	// Windows 服务模式：由 SCM 启动时通过 svc.Run 接收 Stop/Shutdown 并取消运行上下文。
+	serviceDone := make(chan struct{})
+	defer close(serviceDone)
+	runningAsService := agent.IsWindowsService()
+	if runningAsService {
+		go func() {
+			if err := agent.RunAsWindowsService(agent.WindowsServiceName, cancel, serviceDone); err != nil {
+				log.Printf("agent: run as windows service: %v", err)
+				cancel()
+			}
+		}()
+	}
+	windowsService := ""
+	if runningAsService {
+		windowsService = agent.WindowsServiceName
+	}
+
 	ctrl := &agent.ControlHandler{
-		WorkDir:     *workDir,
-		ConfigDir:   *configDir,
-		ServiceUnit: *serviceUnit,
-		OnStop:      func() { cancel() },
+		WorkDir:            *workDir,
+		ConfigDir:          *configDir,
+		ServiceUnit:        *serviceUnit,
+		WindowsServiceName: windowsService,
+		OnStop:             func() { cancel() },
 	}
 
 	var reporter *agent.Reporter
@@ -399,34 +424,91 @@ func main() {
 		sum.Capabilities.Mode, eventsWritten, sum.Stats.NewConnections, sum.RecordsRetained, sum.ReportsSent)
 }
 
+// runServiceCommand 处理 --install-service / --uninstall-service（仅 Windows 支持，其他平台返回错误）。
+func runServiceCommand(install bool) {
+	if install {
+		exe, err := os.Executable()
+		if err != nil {
+			log.Fatalf("resolve executable: %v", err)
+		}
+		if err := agent.InstallWindowsService(exe, stripServiceFlags(os.Args[1:])); err != nil {
+			log.Fatalf("install windows service: %v", err)
+		}
+		fmt.Printf("service %s installed (start with: sc start %s)\n", agent.WindowsServiceName, agent.WindowsServiceName)
+		return
+	}
+	if err := agent.UninstallWindowsService(); err != nil {
+		log.Fatalf("uninstall windows service: %v", err)
+	}
+	fmt.Printf("service %s uninstalled\n", agent.WindowsServiceName)
+}
+
+// stripServiceFlags 从服务启动参数中剔除安装/卸载控制标志（原样保留其余参数）。
+func stripServiceFlags(args []string) []string {
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		name := a
+		if i := strings.IndexByte(name, '='); i >= 0 {
+			name = name[:i]
+		}
+		switch name {
+		case "--install-service", "-install-service", "--uninstall-service", "-uninstall-service":
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 // detectHostIP 探测本机非回环地址（优先 IPv4，其次全局 IPv6）；探测不到返回空串。
+// 仅使用处于 Up 状态且非 Loopback 的网卡；Windows 下额外跳过 Loopback / isatap / Teredo 等虚拟或隧道网卡。
 func detectHostIP() string {
-	addrs, err := net.InterfaceAddrs()
+	ifaces, err := net.Interfaces()
 	if err != nil {
 		return ""
 	}
 	var ipv6 string
-	for _, addr := range addrs {
-		var ip net.IP
-		switch v := addr.(type) {
-		case *net.IPNet:
-			ip = v.IP
-		case *net.IPAddr:
-			ip = v.IP
-		default:
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+		if isVirtualInterfaceName(iface.Name) {
 			continue
 		}
-		if v4 := ip.To4(); v4 != nil {
-			return v4.String()
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
 		}
-		if ipv6 == "" && ip.IsGlobalUnicast() {
-			ipv6 = ip.String()
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			default:
+				continue
+			}
+			if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() ||
+				ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+				continue
+			}
+			if v4 := ip.To4(); v4 != nil {
+				return v4.String()
+			}
+			if ipv6 == "" && ip.IsGlobalUnicast() {
+				ipv6 = ip.String()
+			}
 		}
 	}
 	return ipv6
+}
+
+// isVirtualInterfaceName 判断 Windows 常见虚拟或隧道网卡名（Loopback / isatap / Teredo），不参与默认 IP 探测。
+func isVirtualInterfaceName(name string) bool {
+	n := strings.ToLower(name)
+	return strings.Contains(n, "loopback") || strings.Contains(n, "isatap") ||
+		strings.Contains(n, "teredo") || strings.Contains(n, "pseudo-interface")
 }
 
 // waitForAgentCertificate 用安装令牌向采集节点换取客户端证书（T3-03），失败按指数退避重试直到成功或上下文取消。

@@ -71,7 +71,8 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 		return executor.CollectResult{}, errors.New("windows: command runner required")
 	}
 	now := c.opts.Now().UTC()
-	payload := &Payload{SchemaVersion: SchemaVersion, CollectedAt: now.Format(time.RFC3339), Source: "winrm"}
+	source := c.opts.Source
+	payload := &Payload{SchemaVersion: SchemaVersion, CollectedAt: now.Format(time.RFC3339), Source: source}
 	state := &collectState{ctx: ctx, exec: exec, payload: payload, now: now, processNames: map[int]string{}}
 
 	for _, step := range []func(*collectState) error{
@@ -87,7 +88,7 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 		return executor.CollectResult{}, fmt.Errorf("windows: encode payload: %w", err)
 	}
 	host := executor.HostRecord{
-		IP: req.Target, Hostname: payload.System.Hostname, Source: "winrm", PayloadJSON: data, CollectedAt: now,
+		IP: req.Target, Hostname: payload.System.Hostname, Source: source, PayloadJSON: data, CollectedAt: now,
 	}
 	connections := make([]executor.Connection, 0, len(payload.Network.Connections))
 	for _, conn := range payload.Network.Connections {

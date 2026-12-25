@@ -97,8 +97,10 @@ type ControlHandler struct {
 	WorkDir     string
 	ConfigDir   string
 	ServiceUnit string
-	OnStop      func()
-	RemoveFunc  func(path string) error
+	// WindowsServiceName Windows 服务名（仅服务模式下由 main 设置；非空时远程 stop/uninstall 同步操作 SCM）。
+	WindowsServiceName string
+	OnStop             func()
+	RemoveFunc         func(path string) error
 	// ReloadService 卸载服务单元后重载 systemd（测试可注入；默认执行 systemctl daemon-reload）。
 	ReloadService func() error
 	// Systemctl 执行 systemctl 子命令（测试可注入；默认仅在 systemd 主机上执行）。
@@ -126,6 +128,9 @@ func (h *ControlHandler) Handle(action string) error {
 			unit := filepath.Base(h.ServiceUnit)
 			_ = h.systemctl("disable", unit)
 			_ = h.systemctl("stop", "--no-block", unit)
+		}
+		if err := h.controlPlatformStop(); err != nil {
+			return err
 		}
 		if h.OnStop != nil {
 			h.OnStop()
@@ -161,6 +166,9 @@ func (h *ControlHandler) Handle(action string) error {
 				return fmt.Errorf("reload service manager: %w", err)
 			}
 			_ = h.systemctl("stop", "--no-block", filepath.Base(h.ServiceUnit))
+		}
+		if err := h.controlPlatformUninstall(); err != nil {
+			return err
 		}
 		if h.OnStop != nil {
 			h.OnStop()
