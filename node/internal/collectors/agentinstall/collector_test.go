@@ -166,11 +166,12 @@ func TestCollectLinuxRejectsInvalidTokenWithoutExec(t *testing.T) {
 	}
 }
 
-func TestCollectWindowsSkipsWithAgentless(t *testing.T) {
+func TestCollectWindowsSkipsUnsupportedAndInstallsSupported(t *testing.T) {
 	runner := fakeRunner{responses: map[string]executor.CommandResult{
 		windowsOSCommand: {Stdout: []byte(
 			`{"Caption":"Windows Server 2008 R2 Datacenter","Version":"6.1","BuildNumber":"7601","OSArchitecture":"64-bit","CSName":"WIN-OLD"}`)},
 	}}
+	// Windows Server 2008 R2：仍跳过并回退无代理采集。
 	res, err := newTestCollector().Collect(context.Background(), executor.Request{
 		TaskID: "task-5", Target: "10.0.1.2", InstallToken: "abcdefghijklmnop1234",
 	}, &fakeSession{osName: "windows"}, runner)
@@ -186,18 +187,115 @@ func TestCollectWindowsSkipsWithAgentless(t *testing.T) {
 		t.Fatalf("unexpected 2008R2 report: %+v", report)
 	}
 
-	// Windows Server 2012 R2 属于 PRD 支持范围，但 Windows 原生 Agent 未实现，同样回退无代理并给出明确原因。
+	// 32 位系统：跳过并计数。
 	runner.responses[windowsOSCommand] = executor.CommandResult{Stdout: []byte(
-		`{"Caption":"Windows Server 2012 R2 Standard","Version":"6.3","BuildNumber":"9600","OSArchitecture":"64-bit","CSName":"WIN-NEW"}`)}
+		`{"Caption":"Microsoft Windows Server 2012 R2 Standard","Version":"6.3","BuildNumber":"9600","OSArchitecture":"32-bit","CSName":"WIN-32"}`)}
 	res, err = newTestCollector().Collect(context.Background(), executor.Request{
-		TaskID: "task-6", Target: "10.0.1.6", InstallToken: "abcdefghijklmnop1234",
+		TaskID: "task-5b", Target: "10.0.1.2", InstallToken: "abcdefghijklmnop1234",
 	}, &fakeSession{osName: "windows"}, runner)
 	if err != nil {
-		t.Fatalf("Collect: %v", err)
+		t.Fatalf("Collect 32-bit: %v", err)
+	}
+	if r := res.AgentInstalls[0]; r.Action != InstallActionSkippedAgentless || r.Arch != "i686" {
+		t.Fatalf("unexpected 32-bit report: %+v", r)
+	}
+
+	// Windows Server 2012 R2 x64：经 WinRM 执行 install.ps1 并探测能力。
+	const token = "AbCdEfGhIjKlMnOpQrStUvWx"
+	runner.responses[windowsOSCommand] = executor.CommandResult{Stdout: []byte(
+		`{"Caption":"Microsoft Windows Server 2012 R2 Standard","Version":"6.3","BuildNumber":"9600","OSArchitecture":"64-bit","CSName":"WIN-NEW"}`)}
+	var commands []string
+	session := &fakeSession{
+		osName: "windows",
+		exec: func(_ context.Context, command string, _ bool) (executor.CommandResult, error) {
+			commands = append(commands, command)
+			switch {
+			case strings.Contains(command, "install.ps1"):
+				if !strings.Contains(command, "-Token '"+token+"'") || !strings.Contains(command, "-HostIP '10.0.1.6'") ||
+					!strings.Contains(command, "-Server '10.0.0.5:8443'") ||
+					!strings.Contains(command, "-Console 'https://console.example.com'") {
+					t.Fatalf("unexpected windows install command: %s", command)
+				}
+				return executor.CommandResult{ExitCode: 0}, nil
+			case strings.HasSuffix(command, " --capabilities"):
+				return executor.CommandResult{ExitCode: 0, Stdout: []byte(
+					`{"mode":"poll","fallback":true,"fallback_reason":"windows_no_ebpf"}`)}, nil
+			default:
+				return executor.CommandResult{ExitCode: 1, Stderr: []byte("unexpected command")}, nil
+			}
+		},
+	}
+	res, err = newTestCollector().Collect(context.Background(), executor.Request{
+		TaskID: "task-6", Target: "10.0.1.6", Operator: "user-1", InstallToken: token,
+	}, session, runner)
+	if err != nil {
+		t.Fatalf("Collect supported: %v", err)
+	}
+	if len(commands) != 2 {
+		t.Fatalf("windows exec commands = %v, want 2", commands)
 	}
 	report = res.AgentInstalls[0]
-	if report.Action != InstallActionSkippedAgentless || !strings.Contains(report.Reason, "Windows 原生 Agent") {
-		t.Fatalf("unexpected 2012R2 report: %+v", report)
+	if report.Action != InstallActionInstalled || report.OSVersion != "6.3" || report.Arch != "x86_64" ||
+		report.Mode != "poll" || !report.Fallback || report.FallbackReason != "windows_no_ebpf" {
+		t.Fatalf("unexpected 2012R2 install report: %+v", report)
+	}
+	if len(res.Audits) != 2 {
+		t.Fatalf("audits = %d, want 2", len(res.Audits))
+	}
+	for _, entry := range res.Audits {
+		if strings.Contains(entry.Command, token) {
+			t.Fatalf("audit command leaks install token: %s", entry.Command)
+		}
+		if entry.Operator != "user-1" || entry.Host != "10.0.1.6" || entry.Result != executor.AuditResultOK {
+			t.Fatalf("unexpected audit entry: %+v", entry)
+		}
+	}
+	if !strings.Contains(res.Audits[0].Command, "-Token '***'") {
+		t.Fatalf("audit command should mask token: %s", res.Audits[0].Command)
+	}
+	if !strings.Contains(res.Audits[1].Command, `C:\Program Files\CmaAgent\cma-agent.exe`) ||
+		!strings.HasSuffix(res.Audits[1].Command, " --capabilities") {
+		t.Fatalf("unexpected capabilities audit command: %s", res.Audits[1].Command)
+	}
+}
+
+func TestBuildWindowsInstallCommandValidation(t *testing.T) {
+	c := newTestCollector()
+	cmd, err := c.buildWindowsInstallCommand("abcdefghijklmnop1234", "10.0.1.7")
+	if err != nil {
+		t.Fatalf("buildWindowsInstallCommand: %v", err)
+	}
+	if !strings.Contains(cmd, "/api/v1/public/agents/install.ps1") ||
+		!strings.Contains(cmd, "-Token 'abcdefghijklmnop1234'") ||
+		!strings.Contains(cmd, "-Server '10.0.0.5:8443'") ||
+		!strings.Contains(cmd, "-Console 'https://console.example.com'") ||
+		!strings.Contains(cmd, "-HostIP '10.0.1.7'") ||
+		strings.Contains(cmd, "ServerCertificateValidationCallback") || strings.Contains(cmd, "-Insecure") {
+		t.Fatalf("unexpected command: %s", cmd)
+	}
+	hostnameCmd, err := c.buildWindowsInstallCommand("abcdefghijklmnop1234", "win-01.example.com")
+	if err != nil {
+		t.Fatalf("buildWindowsInstallCommand hostname target: %v", err)
+	}
+	if strings.Contains(hostnameCmd, "-HostIP") {
+		t.Fatalf("hostname target should rely on install script auto-detection: %s", hostnameCmd)
+	}
+	insecure := New(Options{
+		ConsoleURL: "https://console.example.com",
+		ServerAddr: "10.0.0.5:8443",
+		Insecure:   true,
+	})
+	insecureCmd, err := insecure.buildWindowsInstallCommand("abcdefghijklmnop1234", "10.0.1.7")
+	if err != nil {
+		t.Fatalf("buildWindowsInstallCommand insecure: %v", err)
+	}
+	if !strings.Contains(insecureCmd, "ServerCertificateValidationCallback={1 -eq 1}") ||
+		!strings.HasSuffix(insecureCmd, " -Insecure") {
+		t.Fatalf("expected insecure callback and flag: %s", insecureCmd)
+	}
+	bad := New(Options{ConsoleURL: "https://console.example.com/x'; calc", ServerAddr: "10.0.0.5:8443"})
+	if _, err := bad.buildWindowsInstallCommand("abcdefghijklmnop1234", "10.0.1.7"); err == nil {
+		t.Fatal("expected console quote rejection")
 	}
 }
 

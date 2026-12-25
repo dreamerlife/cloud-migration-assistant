@@ -1,8 +1,9 @@
-// Package agentinstall 实现经 SSH/WinRM 批量安装轻量 Agent（T3-02，D-03、ADR-10）：
-// 1. 通过已建立的目标连接探测操作系统与架构，按 PRD 3.2.2 判定是否支持 Agent；
-// 2. 不支持的系统跳过安装并上报 skipped_agentless（控制台据此改用无代理采集并计数）；
-// 3. 支持的系统在目标主机执行控制台下发的一键安装脚本（安装令牌经 mTLS 流下发，不落节点磁盘/日志），
-// 4. 安装后执行 `cma-agent --capabilities` 探测内核/BTF/权限，回退轮询时上报能力差异供控制台标记「依赖不完整」。
+// Package agentinstall 实现经 SSH/WinRM 批量安装轻量 Agent（T3-02、B-06，D-03、ADR-10）：
+//  1. 通过已建立的目标连接探测操作系统与架构，按 PRD 3.2.2 判定是否支持 Agent；
+//  2. 不支持的系统（CentOS/RHEL 6 及更早、Windows Server 2008 R2 及更早、32 位）跳过安装并上报 skipped_agentless；
+//  3. 支持的系统在目标主机执行控制台下发的一键安装脚本（Linux: install.sh；Windows: install.ps1），
+//     安装令牌经 mTLS 流下发，不落节点磁盘/日志；
+//  4. 安装后执行 `cma-agent --capabilities` 探测能力，回退轮询时上报能力差异供控制台标记「依赖不完整」。
 package agentinstall
 
 import (
@@ -30,14 +31,17 @@ const (
 	InstallActionSkippedAgentless = "skipped_agentless"
 
 	defaultAgentPath = "/usr/local/bin/cma-agent"
+	// defaultWindowsAgentPath Windows 目标主机默认安装路径（与 install.ps1 的 InstallDir 一致）。
+	defaultWindowsAgentPath = `C:\Program Files\CmaAgent\cma-agent.exe`
 
 	windowsOSCommand = `Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture,CSName | ConvertTo-Json -Compress`
 )
 
 var (
-	tokenPattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{16,128}$`)
-	serverPattern = regexp.MustCompile(`^[A-Za-z0-9.:_-]+$`)
-	pathPattern   = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
+	tokenPattern       = regexp.MustCompile(`^[A-Za-z0-9._-]{16,128}$`)
+	serverPattern      = regexp.MustCompile(`^[A-Za-z0-9.:_-]+$`)
+	pathPattern        = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
+	windowsPathPattern = regexp.MustCompile(`^[A-Za-z]:\\[A-Za-z0-9. _\\-]+$`)
 )
 
 // Credential 节点 vault 解密后的目标主机凭据（仅在内存中使用）。
@@ -134,7 +138,7 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 		return executor.CollectResult{}, errors.New("agentinstall: session required")
 	}
 	if strings.EqualFold(session.OS(), "windows") {
-		return c.collectWindows(ctx, req, exec)
+		return c.collectWindows(ctx, req, session, exec)
 	}
 	return c.collectLinux(ctx, req, session, exec)
 }
@@ -206,7 +210,7 @@ func (c *Collector) collectLinux(ctx context.Context, req executor.Request, sess
 	}, nil
 }
 
-func (c *Collector) collectWindows(ctx context.Context, req executor.Request,
+func (c *Collector) collectWindows(ctx context.Context, req executor.Request, session executor.Session,
 	exec executor.CommandRunner) (executor.CollectResult, error) {
 	res, err := exec.Run(ctx, windowsOSCommand, false)
 	if err != nil {
@@ -227,20 +231,109 @@ func (c *Collector) collectWindows(ctx context.Context, req executor.Request,
 	}
 	arch := windowsArch(info.OSArchitecture)
 	support := agent.CheckOSSupport(info.Caption, info.Version, arch)
-	reason := support.Reason
-	if support.Supported {
-		// T3-01 已明确 Windows 原生 Agent 未实现（平台边界），Windows 主机统一回退无代理 WinRM 采集。
-		reason = "Windows 原生 Agent 未实现，使用无代理采集"
+	if !support.Supported {
+		// Windows Server 2008 R2 及更早、32 位系统：跳过安装并回退无代理采集。
+		return executor.CollectResult{AgentInstalls: []executor.AgentInstallReport{{
+			TaskID:    req.TaskID,
+			Target:    req.Target,
+			Action:    InstallActionSkippedAgentless,
+			Reason:    support.Reason,
+			OSName:    info.Caption,
+			OSVersion: info.Version,
+			Arch:      arch,
+		}}}, nil
 	}
-	return executor.CollectResult{AgentInstalls: []executor.AgentInstallReport{{
-		TaskID:    req.TaskID,
-		Target:    req.Target,
-		Action:    InstallActionSkippedAgentless,
-		Reason:    reason,
-		OSName:    info.Caption,
-		OSVersion: info.Version,
-		Arch:      arch,
-	}}}, nil
+	if !tokenPattern.MatchString(req.InstallToken) {
+		return executor.CollectResult{}, errors.New("agentinstall: invalid or missing install token")
+	}
+	installCmd, err := c.buildWindowsInstallCommand(req.InstallToken, req.Target)
+	if err != nil {
+		return executor.CollectResult{}, err
+	}
+	now := c.opts.Now()
+	audit := make([]*nodev1.AuditEntry, 0, 2)
+	installRes, execErr := session.Exec(ctx, installCmd, false)
+	audit = append(audit, auditEntry(req, maskToken(installCmd, req.InstallToken), installRes, execErr, now))
+	if execErr != nil || installRes.ExitCode != 0 {
+		return executor.CollectResult{Audits: audit}, fmt.Errorf("agentinstall: install failed: %s",
+			commandFailure(installRes, execErr))
+	}
+	capCmd := "& '" + c.windowsAgentPath() + "' --capabilities"
+	capRes, capErr := session.Exec(ctx, capCmd, false)
+	audit = append(audit, auditEntry(req, capCmd, capRes, capErr, now))
+	if capErr != nil || capRes.ExitCode != 0 {
+		return executor.CollectResult{Audits: audit}, fmt.Errorf("agentinstall: capabilities probe failed: %s",
+			commandFailure(capRes, capErr))
+	}
+	caps, err := agent.ParseCapabilitiesJSON(capRes.Stdout)
+	if err != nil {
+		return executor.CollectResult{Audits: audit}, err
+	}
+	decision := agent.PlanInstall(info.Caption, info.Version, arch, &caps)
+	return executor.CollectResult{
+		AgentInstalls: []executor.AgentInstallReport{{
+			TaskID:         req.TaskID,
+			Target:         req.Target,
+			Action:         InstallActionInstalled,
+			OSName:         info.Caption,
+			OSVersion:      info.Version,
+			Arch:           arch,
+			Mode:           decision.Mode,
+			Fallback:       decision.Fallback,
+			FallbackReason: decision.FallbackReason,
+		}},
+		Audits: audit,
+	}, nil
+}
+
+// buildWindowsInstallCommand 按固定模板构造 Windows 安装命令：经 PowerShell 下载 install.ps1 并带参数执行。
+// 参数（token/server/console/host-ip）均经正则校验或以单引号包裹且拒绝引号/换行，不接受任意命令拼接。
+func (c *Collector) buildWindowsInstallCommand(token, target string) (string, error) {
+	console := strings.TrimRight(strings.TrimSpace(c.opts.ConsoleURL), "/")
+	if !strings.HasPrefix(console, "http://") && !strings.HasPrefix(console, "https://") {
+		return "", fmt.Errorf("agentinstall: invalid console url %q", c.opts.ConsoleURL)
+	}
+	if strings.ContainsAny(console, "'\"\r\n") {
+		return "", fmt.Errorf("agentinstall: invalid console url %q", c.opts.ConsoleURL)
+	}
+	server := strings.TrimSpace(c.opts.ServerAddr)
+	if !serverPattern.MatchString(server) {
+		return "", fmt.Errorf("agentinstall: invalid server address %q", c.opts.ServerAddr)
+	}
+	scriptURL := console + "/api/v1/public/agents/install.ps1"
+	var b strings.Builder
+	b.WriteString("$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';")
+	b.WriteString("[System.Net.ServicePointManager]::SecurityProtocol=[System.Net.SecurityProtocolType]::Tls12;")
+	if c.opts.Insecure {
+		b.WriteString("[System.Net.ServicePointManager]::ServerCertificateValidationCallback={1 -eq 1};")
+	}
+	b.WriteString("& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing '")
+	b.WriteString(scriptURL)
+	b.WriteString("'))) -Token '")
+	b.WriteString(token)
+	b.WriteString("' -Server '")
+	b.WriteString(server)
+	b.WriteString("' -Console '")
+	b.WriteString(console)
+	b.WriteString("'")
+	if ip := net.ParseIP(strings.TrimSpace(target)); ip != nil {
+		b.WriteString(" -HostIP '")
+		b.WriteString(ip.String())
+		b.WriteString("'")
+	}
+	if c.opts.Insecure {
+		b.WriteString(" -Insecure")
+	}
+	return b.String(), nil
+}
+
+// windowsAgentPath 返回 Windows 目标主机上安装后的 cma-agent 路径（默认 C:\\Program Files\\CmaAgent\\cma-agent.exe）。
+func (c *Collector) windowsAgentPath() string {
+	p := strings.TrimSpace(c.opts.AgentPath)
+	if p == "" || p == defaultAgentPath || !windowsPathPattern.MatchString(p) {
+		return defaultWindowsAgentPath
+	}
+	return p
 }
 
 func (c *Collector) buildInstallCommand(token, target string) (string, error) {
