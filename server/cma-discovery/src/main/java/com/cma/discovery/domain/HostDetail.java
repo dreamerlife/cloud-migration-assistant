@@ -10,7 +10,19 @@ import java.util.Map;
  * 以及最新有效快照中的进程、监听端口、磁盘与分区。
  */
 public record HostDetail(HostSummary host, List<MiddlewareEntry> middleware, List<ProcessEntry> processes,
-                         List<PortEntry> ports, List<DiskEntry> disks, List<PartitionEntry> partitions) {
+                         List<PortEntry> ports, List<DiskEntry> disks, List<PartitionEntry> partitions,
+                         SamplingEntry sampling) {
+
+    public HostDetail(HostSummary host, List<MiddlewareEntry> middleware, List<ProcessEntry> processes,
+                      List<PortEntry> ports, List<DiskEntry> disks, List<PartitionEntry> partitions) {
+        this(host, middleware, processes, ports, disks, partitions, null);
+    }
+
+    /** 主机最新无代理采样作业摘要（A-04）；无作业时为 null。 */
+    public record SamplingEntry(String status, String method, java.time.Instant lastSampledAt,
+                                java.time.Instant expiresAt, int failureCount, String failureReason,
+                                String stopReason, java.time.Instant updatedAt) {
+    }
 
     public record MiddlewareEntry(String type, String version, String instanceKey, Map<String, Object> evidence) {
 

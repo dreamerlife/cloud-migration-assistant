@@ -79,7 +79,7 @@ class NodeCredentialServiceTest {
                 });
 
         service.storeCredential(TENANT, PROJECT, NODE, "prod-ssh", "ssh_password", "readonly",
-                SECRET_MARKER.getBytes(java.nio.charset.StandardCharsets.UTF_8), "", true);
+                SECRET_MARKER.getBytes(java.nio.charset.StandardCharsets.UTF_8), "", true, "v1");
 
         assertTrue(sent.get().hasCredentialStoreRequest());
         var request = sent.get().getCredentialStoreRequest();
@@ -89,6 +89,7 @@ class NodeCredentialServiceTest {
         assertArrayEquals(SECRET_MARKER.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 request.getSecret().toByteArray());
         assertTrue(request.getAutoDelete());
+        assertEquals("v1", request.getCredentialVersion());
         assertFalse(request.getRequestId().isEmpty());
     }
 
@@ -108,7 +109,8 @@ class NodeCredentialServiceTest {
                     return true;
                 });
 
-        service.deleteCredential(TENANT, PROJECT, NODE, "prod-ssh");
+        service.deleteCredential(TENANT, PROJECT, NODE, "prod-ssh", "v1");
+        assertEquals("v1", sent.get().getCredentialDeleteRequest().getExpectedVersion());
 
         assertTrue(sent.get().hasCredentialDeleteRequest());
         assertEquals("prod-ssh", sent.get().getCredentialDeleteRequest().getAlias());
@@ -118,7 +120,7 @@ class NodeCredentialServiceTest {
     void offlineNodeReturnsStructuredError() {
         when(nodes.findById(NODE)).thenReturn(Optional.of(node("collect", PROJECT, null)));
         BizException e = assertThrows(BizException.class,
-                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false));
+                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false, "v1"));
         assertEquals(ErrorCode.NODE_OFFLINE, e.errorCode());
     }
 
@@ -138,7 +140,7 @@ class NodeCredentialServiceTest {
                 });
         BizException e = assertThrows(BizException.class,
                 () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u",
-                        SECRET_MARKER.getBytes(), "", false));
+                        SECRET_MARKER.getBytes(), "", false, "v1"));
         assertEquals(ErrorCode.CREDENTIAL_SYNC_FAILED, e.errorCode());
         assertFalse(e.getMessage().contains(SECRET_MARKER));
     }
@@ -149,7 +151,7 @@ class NodeCredentialServiceTest {
         sessions.register(new NodeSession(NODE.toString(), "collect", "1.0.0", "cma.node.v1", NOW), () -> { },
                 message -> true);
         BizException e = assertThrows(BizException.class,
-                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false));
+                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false, "v1"));
         assertEquals(ErrorCode.CREDENTIAL_SYNC_FAILED, e.errorCode());
     }
 
@@ -157,22 +159,22 @@ class NodeCredentialServiceTest {
     void rejectsMissingOtherProjectMigrateAndRevokedNodes() {
         when(nodes.findById(NODE)).thenReturn(Optional.empty());
         assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
-                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false))
+                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false, "v1"))
                 .errorCode());
 
         when(nodes.findById(NODE)).thenReturn(Optional.of(node("collect", UUID.randomUUID(), null)));
         assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
-                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false))
+                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false, "v1"))
                 .errorCode());
 
         when(nodes.findById(NODE)).thenReturn(Optional.of(node("migrate", PROJECT, null)));
         assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
-                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false))
+                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false, "v1"))
                 .errorCode());
 
         when(nodes.findById(NODE)).thenReturn(Optional.of(node("collect", PROJECT, NOW)));
         assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
-                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false))
+                () -> service.storeCredential(TENANT, PROJECT, NODE, "a", "ssh_password", "u", "s".getBytes(), "", false, "v1"))
                 .errorCode());
     }
 

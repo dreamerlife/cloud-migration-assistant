@@ -193,6 +193,7 @@ class NodeConnectServiceMtlsTest {
         Welcome welcome = first.getWelcome();
         assertEquals(ProtocolNegotiator.V1, welcome.getProtocol());
         assertEquals(30, welcome.getHeartbeatSeconds());
+        assertEquals(false, welcome.getSamplingNegotiated());
 
         NodeSession session = registry.find("node-1").orElseThrow();
         assertEquals("NODE_MODE_COLLECT", session.getMode());
@@ -224,6 +225,37 @@ class NodeConnectServiceMtlsTest {
         assertTrue(stream.done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
         assertNull(stream.error.get());
         awaitTrue(() -> registry.size() == 0, "session unregistered after completion");
+    }
+
+    @Test
+    void oldPeerCannotSendSamplingResultsOrConsumeSequenceNumbers() throws Exception {
+        ClientStream stream = open(newChannel(true));
+        NodeMessage request = hello("node-1", ProtocolNegotiator.V1);
+        stream.request.onNext(request.toBuilder().setHello(request.getHello().toBuilder()
+                .setSupportsSampling(true)).build());
+        assertEquals(false, next(stream).getWelcome().getSamplingNegotiated());
+        stream.request.onNext(NodeMessage.newBuilder().setSeq(1)
+                .setSamplingReport(com.cma.node.v1.SamplingReport.newBuilder().setRevision(1)).build());
+        awaitError(stream, Status.Code.FAILED_PRECONDITION);
+        Mockito.verify(nodeRegistry, Mockito.never()).accept(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void samplingRequiresBothPeersAndPositiveSequence() throws Exception {
+        Mockito.when(nodeRegistry.supportsSampling()).thenReturn(true);
+        ClientStream stream = open(newChannel(true));
+        NodeMessage request = hello("node-1", ProtocolNegotiator.V1);
+        stream.request.onNext(request.toBuilder().setHello(request.getHello().toBuilder()
+                .setSupportsSampling(true)).build());
+        assertTrue(next(stream).getWelcome().getSamplingNegotiated());
+        NodeMessage report = NodeMessage.newBuilder().setSeq(1)
+                .setSamplingReport(com.cma.node.v1.SamplingReport.newBuilder().setSamplingId("s")
+                        .setStatus("running").setRevision(1)).build();
+        stream.request.onNext(report);
+        assertEquals(1, next(stream).getAck().getSeq());
+        stream.request.onNext(report.toBuilder().clearSeq().build());
+        awaitError(stream, Status.Code.FAILED_PRECONDITION);
+        Mockito.verify(nodeRegistry).accept(Mockito.any(), Mockito.eq(report));
     }
 
     @Test

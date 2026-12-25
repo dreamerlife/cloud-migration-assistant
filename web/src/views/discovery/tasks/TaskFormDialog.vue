@@ -22,6 +22,12 @@
 
       <!-- SSH / WinRM -->
       <template v-if="isDirectMethod">
+        <el-form-item label="采集模式">
+          <el-radio-group v-model="form.samplingEnabled">
+            <el-radio-button :value="false">单次配置采集</el-radio-button>
+            <el-radio-button :value="true">配置及性能采集</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="采集节点" :error="fieldErrors.nodeId">
           <el-select v-model="form.nodeId" class="w-full" placeholder="选择节点">
             <el-option
@@ -49,6 +55,8 @@
                 :key="credential.alias"
                 :label="credential.alias"
                 :value="credential.alias"
+                :disabled="credentialDisabled(credential)"
+                :title="credentialDisabled(credential) ? '持续采样需使用保留凭据' : ''"
               />
             </el-select>
             <el-button
@@ -70,6 +78,8 @@
                   :key="credential.alias"
                   :label="credential.alias"
                   :value="credential.alias"
+                  :disabled="credentialDisabled(credential)"
+                  :title="credentialDisabled(credential) ? '持续采样需使用保留凭据' : ''"
                 />
               </el-select>
               <el-button link type="danger" title="移除" aria-label="移除跳板机" @click="removeJump(index)">
@@ -86,7 +96,7 @@
             </el-checkbox>
           </el-checkbox-group>
         </el-form-item>
-        <el-form-item label="性能周期" :error="fieldErrors.perfDays">
+        <el-form-item v-if="form.samplingEnabled" label="性能周期" :error="fieldErrors.perfDays">
           <el-radio-group v-model="form.perfDays">
             <el-radio-button :value="7">7 天</el-radio-button>
             <el-radio-button :value="14">14 天</el-radio-button>
@@ -362,6 +372,7 @@
       :project-id="projectId"
       :node-id="form.nodeId"
       :method="credentialContext"
+      :sampling="isDirectMethod && form.samplingEnabled"
       @saved="onCredentialSaved"
     />
   </el-dialog>
@@ -429,6 +440,7 @@
     credentialAlias: '',
     jumpHosts: [] as JumpFormRow[],
     items: COLLECT_ITEM_OPTIONS.map((item) => item.value) as string[],
+    samplingEnabled: false,
     perfDays: 14,
     concurrency: 50,
     agentMode: 'command' as AgentMode,
@@ -516,6 +528,7 @@
     form.credentialAlias = ''
     form.jumpHosts = []
     form.items = COLLECT_ITEM_OPTIONS.map((item) => item.value)
+    form.samplingEnabled = false
     form.perfDays = 14
     form.concurrency = 50
     form.agentMode = 'command'
@@ -605,6 +618,23 @@
     }
   )
 
+  function credentialDisabled(credential: CredentialInfo): boolean {
+    return isDirectMethod.value && form.samplingEnabled && credential.autoDelete
+  }
+
+  watch(
+    () => form.samplingEnabled,
+    () => {
+      fieldErrors.value = {}
+      form.credentialAlias = ''
+      for (const jump of form.jumpHosts) jump.credentialAlias = ''
+    }
+  )
+
+  function selectedCredential(alias: string): CredentialInfo | undefined {
+    return credentials.value.find((item) => item.alias === alias)
+  }
+
   function addJump() {
     if (form.jumpHosts.length >= 8) return
     form.jumpHosts.push({ address: '', credentialAlias: '' })
@@ -649,7 +679,14 @@
         }
       }
       if (!form.items.length) errors.items = '请选择采集项'
-      if (![7, 14, 30].includes(form.perfDays)) errors.perfDays = '请选择性能周期'
+      if (form.samplingEnabled) {
+        if (![7, 14, 30].includes(form.perfDays)) errors.perfDays = '请选择性能周期'
+        const main = selectedCredential(form.credentialAlias)
+        if (main?.autoDelete) errors.credentialAlias = '持续采样需使用保留凭据'
+        if (form.jumpHosts.some((jump) => selectedCredential(jump.credentialAlias)?.autoDelete)) {
+          errors.jumpHosts = '持续采样需使用保留凭据'
+        }
+      }
       if (!form.concurrency || form.concurrency < 1 || form.concurrency > 200) {
         errors.concurrency = '并发范围为 1 ~ 200'
       }
@@ -708,7 +745,8 @@
                 }))
               : [],
           items: [...form.items],
-          perfDays: form.perfDays,
+          samplingEnabled: form.samplingEnabled,
+          ...(form.samplingEnabled ? { perfDays: form.perfDays } : {}),
           concurrency: form.concurrency
         }
         const created = await taskApi.create(props.projectId, payload)

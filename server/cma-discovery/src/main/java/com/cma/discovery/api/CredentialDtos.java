@@ -28,13 +28,18 @@ public final class CredentialDtos {
             @Size(max = 256, message = "最大为 256") String passphrase,
             boolean autoDelete) {}
 
-    /** 凭据元数据响应（控制台只保存别名与必要元数据） */
+    /** 凭据元数据响应（控制台只保存别名与必要元数据；inUse 表示采集或采样仍占用该别名） */
     public record CredentialResponse(String alias, String type, UUID nodeId, boolean autoDelete,
-                                     Instant createdAt, Instant updatedAt) {
+                                     Instant createdAt, Instant updatedAt, String cleanupStatus, boolean inUse) {
 
         public static CredentialResponse of(CredentialMetadata metadata) {
+            return of(metadata, false);
+        }
+
+        public static CredentialResponse of(CredentialMetadata metadata, boolean inUse) {
             return new CredentialResponse(metadata.alias(), metadata.type().value(), metadata.nodeId(),
-                    metadata.autoDelete(), metadata.createdAt(), metadata.updatedAt());
+                    metadata.autoDelete(), metadata.createdAt(), metadata.updatedAt(), metadata.cleanupStatus(),
+                    inUse);
         }
     }
 }

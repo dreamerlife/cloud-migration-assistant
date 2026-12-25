@@ -17,4 +17,13 @@ public interface NodeTaskChannel {
 
     /** 下发 Agent 远程控制（stop | uninstall）：广播到项目内在线的采集节点；无在线节点返回结构化错误 */
     void broadcastAgentControl(UUID tenantId, UUID projectId, String hostIp, String action);
+
+    /** 下发 start_sampling：节点离线/未协商能力返回结构化错误（A-04）。 */
+    void startSampling(UUID tenantId, UUID projectId, UUID nodeId, String taskId, SamplingControlDispatch control);
+
+    /** 下发 stop_sampling：节点离线返回结构化错误，调用方保留 stopping 意图等待重发（A-04）。 */
+    void stopSampling(UUID tenantId, UUID projectId, UUID nodeId, String taskId, SamplingControlDispatch control);
+
+    /** 节点在线、为采集节点且当前连接已协商持续采样能力时返回 true（在线复核续期前置）。 */
+    boolean samplingNodeOnline(UUID tenantId, UUID projectId, UUID nodeId);
 }

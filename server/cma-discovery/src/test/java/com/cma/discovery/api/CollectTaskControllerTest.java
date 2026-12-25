@@ -91,13 +91,14 @@ class CollectTaskControllerTest {
         CollectTaskDtos.CreateRequest request = new CollectTaskDtos.CreateRequest("采集任务", NODE, "ssh",
                 List.of("10.0.0.1"), "prod-ssh",
                 List.of(new CollectTaskDtos.JumpHostRequest("jump:22", "jump-ssh")),
-                List.of("system"), 14, 100);
+                List.of("system"), 14, 100, true);
 
         ApiResponse<CollectTaskDtos.TaskResponse> response = controller.create(principal, PROJECT, request);
 
         ArgumentCaptor<CollectTaskService.CreateCommand> command =
                 ArgumentCaptor.forClass(CollectTaskService.CreateCommand.class);
         verify(service).create(eq(TENANT), eq(PROJECT), eq(USER), command.capture());
+        assertTrue(command.getValue().samplingEnabled());
         assertEquals("采集任务", command.getValue().name());
         assertEquals(NODE, command.getValue().nodeId());
         assertEquals("ssh", command.getValue().method());
@@ -115,7 +116,7 @@ class CollectTaskControllerTest {
         when(service.create(eq(TENANT), eq(PROJECT), eq(USER), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(task());
         controller.create(principal, PROJECT, new CollectTaskDtos.CreateRequest("n", NODE, "winrm",
-                List.of("10.0.0.1"), "win-cred", null, null, null, null));
+                List.of("10.0.0.1"), "win-cred", null, null, null, null, false));
 
         ArgumentCaptor<CollectTaskService.CreateCommand> command =
                 ArgumentCaptor.forClass(CollectTaskService.CreateCommand.class);

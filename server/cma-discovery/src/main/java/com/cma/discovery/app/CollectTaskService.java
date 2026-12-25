@@ -25,7 +25,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -90,7 +92,7 @@ public class CollectTaskService {
         List<String> targets = TargetResolver.resolve(command.targets());
         CollectTaskOptions options = validateOptions(tenantId, projectId, command.nodeId(), method,
                 command.credentialAlias(), command.jumpHosts(), command.items(), command.perfDays(),
-                command.concurrency());
+                command.concurrency(), command.samplingEnabled());
         Instant now = clock.instant();
         CollectTask task = new CollectTask(Ids.uuidv7(), tenantId, projectId, command.nodeId(), name, method,
                 targets, options, CollectTaskStatus.PENDING, 0, List.of(), actor, null, now, now, null, null);
@@ -116,7 +118,7 @@ public class CollectTaskService {
         }
         CollectTaskOptions options = validateOptions(tenantId, projectId, original.nodeId(), original.method(),
                 original.options().credentialAlias(), original.options().jumpHosts(), original.options().items(),
-                original.options().perfDays(), original.options().concurrency());
+                original.options().perfDays(), original.options().concurrency(), original.options().samplingEnabled());
         Instant now = clock.instant();
         CollectTask retry = new CollectTask(Ids.uuidv7(), tenantId, projectId, original.nodeId(),
                 retryName(original.name()), original.method(), failedTargets, options, CollectTaskStatus.PENDING, 0,
@@ -133,7 +135,9 @@ public class CollectTaskService {
         }
         channel.cancel(tenantId, projectId, task.nodeId(), task.id().toString());
         CollectTask cancelled = task.withCancelled(clock.instant());
-        repository.updateRuntime(cancelled);
+        if (!repository.updateRuntime(cancelled)) {
+            throw new BizException(ErrorCode.CONFLICT, "任务已结束");
+        }
         return cancelled;
     }
 
@@ -144,7 +148,7 @@ public class CollectTaskService {
             channel.dispatch(task.tenantId(), task.projectId(), task.nodeId(), new CollectTaskDispatch(
                     task.id().toString(), task.projectId().toString(), task.method(), task.targets(),
                     options.credentialAlias(), options.jumpHosts(), options.items(), options.perfDays(),
-                    options.concurrency(), task.createdBy().toString()));
+                    options.concurrency(), task.createdBy().toString(), null, options.samplingEnabled()));
         } catch (RuntimeException e) {
             // 下发失败不保留任务记录（例如节点离线 50301）
             repository.delete(task.tenantId(), task.projectId(), task.id());
@@ -174,9 +178,12 @@ public class CollectTaskService {
 
     private CollectTaskOptions validateOptions(UUID tenantId, UUID projectId, UUID nodeId, String method,
                                                String credentialAlias, List<CollectTaskJumpHost> jumpHosts,
-                                               List<String> items, Integer perfDays, Integer concurrency) {
+                                               List<String> items, Integer perfDays, Integer concurrency,
+                                               boolean samplingEnabled) {
         String alias = validateAlias(credentialAlias, "credentialAlias");
-        validateCredential(tenantId, projectId, nodeId, alias, method, "credentialAlias");
+        Map<String, String> versions = new TreeMap<>();
+        versions.put(alias, validateCredential(tenantId, projectId, nodeId, alias, method,
+                "credentialAlias", samplingEnabled));
 
         List<CollectTaskJumpHost> jumps = new ArrayList<>();
         if (jumpHosts != null && !jumpHosts.isEmpty()) {
@@ -192,21 +199,21 @@ public class CollectTaskService {
                 }
                 String address = TargetResolver.normalizeJumpHostAddress(jump.address());
                 String jumpAlias = validateAlias(jump.credentialAlias(), "jumpHosts");
-                validateCredential(tenantId, projectId, nodeId, jumpAlias, "ssh", "jumpHosts");
+                String field = "jumpHosts[" + jumps.size() + "].credentialAlias";
+                versions.put(jumpAlias, validateCredential(tenantId, projectId, nodeId, jumpAlias, "ssh",
+                        field, samplingEnabled));
                 jumps.add(new CollectTaskJumpHost(address, jumpAlias));
             }
         }
 
         List<String> normalizedItems = normalizeItems(items);
         int days = perfDays == null ? CollectTaskOptions.DEFAULT_PERF_DAYS : perfDays;
-        if (days != 7 && days != 14 && days != 30) {
-            throw invalid("perfDays", "取值为 7、14 或 30");
-        }
+        CollectTaskOptions.requirePeriod(days);
         int limit = concurrency == null ? CollectTaskOptions.DEFAULT_CONCURRENCY : concurrency;
         if (limit < 1 || limit > 200) {
             throw invalid("concurrency", "范围为 1 ~ 200");
         }
-        return new CollectTaskOptions(alias, jumps, normalizedItems, days, limit);
+        return new CollectTaskOptions(alias, jumps, normalizedItems, days, limit, samplingEnabled, versions);
     }
 
     private static String validateAlias(String raw, String field) {
@@ -220,8 +227,8 @@ public class CollectTaskService {
         return value;
     }
 
-    private void validateCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias, String method,
-                                    String field) {
+    private String validateCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias, String method,
+                                    String field, boolean samplingEnabled) {
         CredentialMetadata metadata = credentialRepository.find(tenantId, projectId, alias)
                 .orElseThrow(() -> invalid(field, "凭据不存在"));
         if (!metadata.nodeId().equals(nodeId)) {
@@ -234,6 +241,10 @@ public class CollectTaskService {
         if ("winrm".equals(method) && metadata.type() != CredentialType.WINRM_PASSWORD) {
             throw invalid(field, "WinRM 采集需使用 winrm_password 凭据");
         }
+        if (samplingEnabled && metadata.autoDelete()) {
+            throw invalid(field, "持续采样需使用保留凭据");
+        }
+        return metadata.version();
     }
 
     private static List<String> normalizeItems(List<String> items) {
@@ -284,6 +295,6 @@ public class CollectTaskService {
     /** 创建采集任务的输入（由接口层校验并传入） */
     public record CreateCommand(String name, UUID nodeId, String method, List<String> targets,
                                 String credentialAlias, List<CollectTaskJumpHost> jumpHosts, List<String> items,
-                                Integer perfDays, Integer concurrency) {
+                                Integer perfDays, Integer concurrency, boolean samplingEnabled) {
     }
 }

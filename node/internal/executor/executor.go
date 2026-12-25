@@ -292,7 +292,9 @@ func (e *Executor) Run(ctx context.Context, task Task) Summary {
 				out.cancelled = true
 				out.failure = nil
 			}
-			e.emitHostResults(task.TaskID, out)
+			if !e.emitHostResults(task.TaskID, out) && out.failure == nil && !out.cancelled {
+				out.failure = &Failure{Target: target, Reason: string(ReasonUnknown), Detail: "采集结果入队失败"}
+			}
 			if out.failure == nil && !out.cancelled {
 				tracker.markCompleted(target)
 			}
@@ -405,13 +407,15 @@ func (e *Executor) failure(target string, err error) *Failure {
 	return &Failure{Target: target, Reason: string(reason), Detail: detail}
 }
 
-func (e *Executor) emit(body *nodev1.NodeMessage) {
+func (e *Executor) emit(body *nodev1.NodeMessage) bool {
 	if e.reporter == nil || body == nil {
-		return
+		return false
 	}
 	if _, err := e.reporter.Enqueue(body); err != nil {
 		e.opts.Logf("executor: enqueue %T: %v", body.GetBody(), err)
+		return false
 	}
+	return true
 }
 
 func (e *Executor) emitTaskEvent(taskID, status string, percent int, failures []Failure) {
@@ -424,7 +428,14 @@ func (e *Executor) emitTaskEvent(taskID, status string, percent int, failures []
 	e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_TaskEvent{TaskEvent: event}})
 }
 
-func (e *Executor) emitHostResults(taskID string, out outcome) {
+func (e *Executor) emitHostResults(taskID string, out outcome) bool {
+	// 单个批次失败后仍尝试上报审计，所有结果都持久化后才推进检查点。
+	ok := true
+	send := func(message *nodev1.NodeMessage) {
+		if !e.emit(message) {
+			ok = false
+		}
+	}
 	if len(out.result.Hosts) > 0 {
 		batch := &nodev1.HostBatch{TaskId: taskID}
 		for _, host := range out.result.Hosts {
@@ -436,7 +447,7 @@ func (e *Executor) emitHostResults(taskID string, out outcome) {
 				CollectedAt: host.CollectedAt.Unix(),
 			})
 		}
-		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_HostBatch{HostBatch: batch}})
+		send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_HostBatch{HostBatch: batch}})
 	}
 	if len(out.result.Connections) > 0 {
 		batch := &nodev1.ConnectionBatch{}
@@ -446,15 +457,18 @@ func (e *Executor) emitHostResults(taskID string, out outcome) {
 				FirstSeen: conn.FirstSeen, LastSeen: conn.LastSeen, Count: conn.Count,
 			})
 		}
-		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_ConnectionBatch{ConnectionBatch: batch}})
+		send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_ConnectionBatch{ConnectionBatch: batch}})
 	}
 	if len(out.audits) > 0 {
-		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_AuditBatch{
+		for _, entry := range out.audits {
+			entry.TaskId = taskID
+		}
+		send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_AuditBatch{
 			AuditBatch: &nodev1.AuditBatch{Items: out.audits},
 		}})
 	}
 	if len(out.result.Metrics) > 0 {
-		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_MetricBatch{
+		send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_MetricBatch{
 			MetricBatch: &nodev1.MetricBatch{Points: out.result.Metrics},
 		}})
 	}
@@ -475,6 +489,7 @@ func (e *Executor) emitHostResults(taskID string, out outcome) {
 				AgentVersion:   report.AgentVersion,
 			})
 		}
-		e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_AgentInstallBatch{AgentInstallBatch: batch}})
+		send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_AgentInstallBatch{AgentInstallBatch: batch}})
 	}
+	return ok
 }

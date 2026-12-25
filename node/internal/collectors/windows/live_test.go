@@ -15,12 +15,12 @@ import (
 	"cma/node/internal/whitelist"
 )
 
-// TestLiveWindowsHosts 在显式设置 CMA_WINDOWS_LIVE=1 时，对 deploy/testlab/state/windows-hosts.tsv
-// 中填写的真实 Windows 主机执行 WinRM 采集验证（不进入默认 CI；输出不包含密码）。
-func TestLiveWindowsHosts(t *testing.T) {
-	if os.Getenv("CMA_WINDOWS_LIVE") != "1" {
-		t.Skip("set CMA_WINDOWS_LIVE=1 to verify real Windows hosts")
-	}
+type liveWindowsHost struct {
+	name, ip, version, port, user, password string
+}
+
+func loadLiveWindowsHosts(t *testing.T) []liveWindowsHost {
+	t.Helper()
 	path := filepath.Join("..", "..", "..", "..", "deploy", "testlab", "state", "windows-hosts.tsv")
 	file, err := os.Open(path)
 	if err != nil {
@@ -28,10 +28,7 @@ func TestLiveWindowsHosts(t *testing.T) {
 	}
 	defer func() { _ = file.Close() }()
 
-	type hostEntry struct {
-		name, ip, version, port, user, password string
-	}
-	var hosts []hostEntry
+	var hosts []liveWindowsHost
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -42,12 +39,22 @@ func TestLiveWindowsHosts(t *testing.T) {
 		if len(cols) < 9 {
 			t.Fatalf("invalid windows hosts line: %q", line)
 		}
-		hosts = append(hosts, hostEntry{name: cols[0], ip: cols[1], version: cols[2], port: cols[3],
+		hosts = append(hosts, liveWindowsHost{name: cols[0], ip: cols[1], version: cols[2], port: cols[3],
 			user: cols[7], password: cols[8]})
 	}
 	if len(hosts) != 4 {
 		t.Fatalf("expected 4 Windows hosts, got %d", len(hosts))
 	}
+	return hosts
+}
+
+// TestLiveWindowsHosts 在显式设置 CMA_WINDOWS_LIVE=1 时，对 deploy/testlab/state/windows-hosts.tsv
+// 中填写的真实 Windows 主机执行 WinRM 采集验证（不进入默认 CI；输出不包含密码）。
+func TestLiveWindowsHosts(t *testing.T) {
+	if os.Getenv("CMA_WINDOWS_LIVE") != "1" {
+		t.Skip("set CMA_WINDOWS_LIVE=1 to verify real Windows hosts")
+	}
+	hosts := loadLiveWindowsHosts(t)
 
 	for _, host := range hosts {
 		host := host

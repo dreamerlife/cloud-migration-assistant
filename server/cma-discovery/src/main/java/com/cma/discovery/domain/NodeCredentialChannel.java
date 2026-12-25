@@ -8,9 +8,9 @@ import java.util.UUID;
  */
 public interface NodeCredentialChannel {
 
-    /** 将凭据保存（或覆盖）到节点 vault；节点离线或未确认时抛出结构化业务异常 */
-    void store(UUID tenantId, UUID projectId, UUID nodeId, CredentialPayload credential);
+    /** 将凭据保存到节点 vault。返回节点是否回显了版本，离线或未确认时抛出结构化业务异常。 */
+    boolean store(UUID tenantId, UUID projectId, UUID nodeId, CredentialPayload credential);
 
     /** 从节点 vault 删除凭据；节点离线或未确认时抛出结构化业务异常 */
-    void delete(UUID tenantId, UUID projectId, UUID nodeId, String alias);
+    void delete(UUID tenantId, UUID projectId, UUID nodeId, String alias, String expectedVersion);
 }

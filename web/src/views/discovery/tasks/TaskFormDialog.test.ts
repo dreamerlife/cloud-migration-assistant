@@ -196,7 +196,7 @@ describe('新建采集任务弹窗', () => {
       credentialAlias: 'ssh-a',
       jumpHosts: [],
       items: ['system', 'resources', 'network', 'software', 'storage', 'certificates'],
-      perfDays: 14,
+      samplingEnabled: false,
       concurrency: 50
     })
     expect(message.success).toHaveBeenCalledWith('任务已创建')
@@ -220,6 +220,61 @@ describe('新建采集任务弹窗', () => {
     methodGroup.vm.$emit('update:modelValue', 'winrm')
     await flushPromises()
     expect(wrapper.find('input[placeholder="host:port"]').exists()).toBe(false)
+  })
+
+  it('持续采样模式提交 samplingEnabled 与性能周期，并拒绝自动删除凭据', async () => {
+    credentialApi.list.mockResolvedValue([
+      {
+        alias: 'auto-del',
+        type: 'ssh_password',
+        nodeId: 'n1',
+        autoDelete: true,
+        createdAt: '2026-12-17T00:00:00Z',
+        updatedAt: '2026-12-17T00:00:00Z'
+      },
+      {
+        alias: 'keep-cred',
+        type: 'ssh_password',
+        nodeId: 'n1',
+        autoDelete: false,
+        createdAt: '2026-12-17T00:00:00Z',
+        updatedAt: '2026-12-17T00:00:00Z'
+      }
+    ])
+    const wrapper = mountDialog()
+    await flushPromises()
+    const groups = wrapper.findAllComponents({ name: 'ElRadioGroup' })
+    groups[1].vm.$emit('update:modelValue', true)
+    await flushPromises()
+    await wrapper.find('input[placeholder="生产采集"]').setValue('持续采集')
+    await wrapper.find('textarea[placeholder="10.0.0.1, 10.0.0.0/24, web-01"]').setValue('10.0.0.1')
+    await selectByIndex(wrapper, 0, 'n1')
+    await selectByIndex(wrapper, 1, 'auto-del')
+    await button(wrapper, '创建').trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.text()).toContain('持续采样需使用保留凭据'))
+    expect(taskApi.create).not.toHaveBeenCalled()
+
+    await selectByIndex(wrapper, 1, 'keep-cred')
+    await button(wrapper, '创建').trigger('click')
+    await flushPromises()
+    expect(taskApi.create).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ samplingEnabled: true, perfDays: 14, credentialAlias: 'keep-cred' })
+    )
+  })
+
+  it('切换采集模式清空已选凭据', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+    await fillRequired(wrapper)
+    const groups = wrapper.findAllComponents({ name: 'ElRadioGroup' })
+    groups[1].vm.$emit('update:modelValue', true)
+    await flushPromises()
+    await button(wrapper, '创建').trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.text()).toContain('请选择凭据'))
+    expect(taskApi.create).not.toHaveBeenCalled()
   })
 
   it('录入凭据后自动选中新凭据', async () => {

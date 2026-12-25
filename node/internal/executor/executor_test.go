@@ -12,6 +12,28 @@ import (
 	nodev1 "cma/node/internal/pb/nodev1"
 )
 
+type failedUpload struct{ fakeReporter }
+
+func (r *failedUpload) Enqueue(body *nodev1.NodeMessage) (uint64, error) {
+	if body.GetHostBatch() != nil {
+		return 0, errors.New("queue unavailable")
+	}
+	return r.fakeReporter.Enqueue(body)
+}
+
+func TestHostUploadFailureDoesNotCompleteTarget(t *testing.T) {
+	collector := &fakeCollector{
+		openFn: func(context.Context, Request) (Session, error) { return &fakeSession{os: "linux"}, nil },
+		collectFn: func(context.Context, Request, Session, CommandRunner) (CollectResult, error) {
+			return CollectResult{Hosts: []HostRecord{{IP: "host", Source: "ssh"}}}, nil
+		},
+	}
+	summary := New(collector, &failedUpload{}, Options{Checkpoints: &memoryCheckpointStore{}}).Run(context.Background(), taskWith("host"))
+	if summary.Status != StatusFailed || summary.Completed != 0 || summary.Failed != 1 {
+		t.Fatalf("lost result counted as success: %+v", summary)
+	}
+}
+
 type fakeReporter struct {
 	mu   sync.Mutex
 	msgs []*nodev1.NodeMessage

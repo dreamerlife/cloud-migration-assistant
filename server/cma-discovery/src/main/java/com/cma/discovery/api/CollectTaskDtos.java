@@ -4,6 +4,7 @@ import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskFailure;
 import com.cma.discovery.domain.CollectTaskJumpHost;
 import com.cma.discovery.domain.CollectTaskOptions;
+import com.cma.discovery.domain.SamplingSummary;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -41,7 +42,8 @@ public final class CollectTaskDtos {
             @Size(max = 32, message = "最多 32 项")
             List<@Size(max = 64, message = "最大为 64") String> items,
             Integer perfDays,
-            @Min(value = 1, message = "最小为 1") @Max(value = 200, message = "最大为 200") Integer concurrency) {}
+            @Min(value = 1, message = "最小为 1") @Max(value = 200, message = "最大为 200") Integer concurrency,
+            boolean samplingEnabled) {}
 
     /** 跳板机响应项 */
     public record JumpHostResponse(String address, String credentialAlias) {
@@ -53,12 +55,12 @@ public final class CollectTaskDtos {
 
     /** 采集任务选项响应 */
     public record OptionsResponse(String credentialAlias, List<JumpHostResponse> jumpHosts, List<String> items,
-                                  int perfDays, int concurrency) {
+                                  int perfDays, int concurrency, boolean samplingEnabled) {
 
         public static OptionsResponse of(CollectTaskOptions options) {
             return new OptionsResponse(options.credentialAlias(),
                     options.jumpHosts().stream().map(JumpHostResponse::of).toList(),
-                    options.items(), options.perfDays(), options.concurrency());
+                    options.items(), options.perfDays(), options.concurrency(), options.samplingEnabled());
         }
     }
 
@@ -74,13 +76,13 @@ public final class CollectTaskDtos {
     public record TaskResponse(UUID id, UUID projectId, UUID nodeId, String name, String method, List<String> targets,
                                OptionsResponse options, String status, int percent, List<FailureResponse> failures,
                                UUID createdBy, UUID retryOf, Instant createdAt, Instant updatedAt, Instant startedAt,
-                               Instant finishedAt) {
+                               Instant finishedAt, SamplingSummary sampling) {
 
         public static TaskResponse of(CollectTask task) {
             return new TaskResponse(task.id(), task.projectId(), task.nodeId(), task.name(), task.method(),
                     task.targets(), OptionsResponse.of(task.options()), task.status().value(), task.percent(),
                     task.failures().stream().map(FailureResponse::of).toList(), task.createdBy(), task.retryOf(),
-                    task.createdAt(), task.updatedAt(), task.startedAt(), task.finishedAt());
+                    task.createdAt(), task.updatedAt(), task.startedAt(), task.finishedAt(), task.sampling());
         }
     }
 }

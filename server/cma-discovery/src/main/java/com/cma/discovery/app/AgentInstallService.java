@@ -400,7 +400,7 @@ public class AgentInstallService {
             nodeTaskChannel.dispatch(task.tenantId(), task.projectId(), task.nodeId(), new CollectTaskDispatch(
                     task.id().toString(), task.projectId().toString(), task.method(), task.targets(),
                     opts.credentialAlias(), opts.jumpHosts(), opts.items(), opts.perfDays(),
-                    opts.concurrency(), task.createdBy().toString(), installToken));
+                    opts.concurrency(), task.createdBy().toString(), installToken, false));
         } catch (RuntimeException e) {
             taskRepository.delete(task.tenantId(), task.projectId(), task.id());
             throw e;

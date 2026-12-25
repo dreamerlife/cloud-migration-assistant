@@ -1,0 +1,67 @@
+{
+  "version": "windows2012r2",
+  "locale": "zh-CN",
+  "rounds": [
+    {
+      "payload": {
+        "cpu": [
+          {"Name": "_Total", "PercentIdleTime": 8000000000, "Timestamp_Sys100NS": 10000000000},
+          {"Name": "0", "PercentIdleTime": 4000000000, "Timestamp_Sys100NS": 10000000000},
+          {"Name": "1", "PercentIdleTime": 4000000000, "Timestamp_Sys100NS": 10000000000}
+        ],
+        "mem": [
+          {"TotalVisibleMemorySize": 8388608, "FreePhysicalMemory": 3145728}
+        ],
+        "disk": [
+          {"Name": "_Total", "DiskReadsPerSec": 1000, "DiskWritesPerSec": 500, "DiskReadBytesPerSec": 10000000, "DiskWriteBytesPerSec": 5000000},
+          {"Name": "0 C: D:", "DiskReadsPerSec": 900, "DiskWritesPerSec": 450, "DiskReadBytesPerSec": 9000000, "DiskWriteBytesPerSec": 4500000}
+        ],
+        "net": [
+          {"Name": "以太网", "BytesReceivedPerSec": 1000000, "BytesSentPerSec": 500000},
+          {"Name": "本地连接", "BytesReceivedPerSec": 500000, "BytesSentPerSec": 200000},
+          {"Name": "Loopback Pseudo-Interface 1", "BytesReceivedPerSec": 9999999, "BytesSentPerSec": 9999999}
+        ],
+        "volumes": [
+          {"DeviceID": "C:", "Size": 42949672960, "FreeSpace": 32212254720},
+          {"DeviceID": "D:", "Size": 107374182400, "FreeSpace": 10737418240}
+        ]
+      }
+    },
+    {
+      "payload": {
+        "cpu": [
+          {"Name": "_Total", "PercentIdleTime": 8270000000, "Timestamp_Sys100NS": 10600000000},
+          {"Name": "0", "PercentIdleTime": 4270000000, "Timestamp_Sys100NS": 10600000000},
+          {"Name": "1", "PercentIdleTime": 4270000000, "Timestamp_Sys100NS": 10600000000}
+        ],
+        "mem": [
+          {"TotalVisibleMemorySize": 8388608, "FreePhysicalMemory": 3145728}
+        ],
+        "disk": [
+          {"Name": "_Total", "DiskReadsPerSec": 1060, "DiskWritesPerSec": 530, "DiskReadBytesPerSec": 10614400, "DiskWriteBytesPerSec": 5307200},
+          {"Name": "0 C: D:", "DiskReadsPerSec": 960, "DiskWritesPerSec": 480, "DiskReadBytesPerSec": 9614400, "DiskWriteBytesPerSec": 4807200}
+        ],
+        "net": [
+          {"Name": "以太网", "BytesReceivedPerSec": 1040000, "BytesSentPerSec": 520000},
+          {"Name": "本地连接", "BytesReceivedPerSec": 520000, "BytesSentPerSec": 210000},
+          {"Name": "Loopback Pseudo-Interface 1", "BytesReceivedPerSec": 100999999, "BytesSentPerSec": 100999999}
+        ],
+        "volumes": [
+          {"DeviceID": "C:", "Size": 42949672960, "FreeSpace": 32212254720},
+          {"DeviceID": "D:", "Size": 107374182400, "FreeSpace": 10737418240}
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "cpu": 55.0,
+    "mem": 62.5,
+    "disk_iops_r": 1.0,
+    "disk_iops_w": 0.5,
+    "disk_bps_r": 10240.0,
+    "disk_bps_w": 5120.0,
+    "net_rx": 1000.0,
+    "net_tx": 500.0,
+    "disk_used": 25.0
+  }
+}

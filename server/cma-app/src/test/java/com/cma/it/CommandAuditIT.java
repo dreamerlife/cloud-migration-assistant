@@ -104,9 +104,12 @@ class CommandAuditIT extends IntegrationTestBase {
         NodeRecord node = new NodeRecord(nodeId, tenantId, projectUuid, "collect", "采集节点", "1.0.0", null, null,
                 Instant.now(), null, 0, null);
         long ts = Instant.now().truncatedTo(ChronoUnit.SECONDS).getEpochSecond();
+        String taskId = UUID.randomUUID().toString();
+        String samplingId = UUID.randomUUID().toString();
         NodeMessage message = NodeMessage.newBuilder().setSeq(1)
                 .setAuditBatch(AuditBatch.newBuilder()
                         .addItems(AuditEntry.newBuilder().setHost("10.0.0.5").setCommand("hostname")
+                                .setTaskId(taskId).setSamplingId(samplingId)
                                 .setOperator(manager.userId().toString()).setTs(ts).setResult("ok"))
                         .addItems(AuditEntry.newBuilder().setHost("10.0.0.5").setCommand("rm -rf /")
                                 .setOperator(manager.userId().toString()).setTs(ts).setResult("denied")))
@@ -129,6 +132,10 @@ class CommandAuditIT extends IntegrationTestBase {
             assertEquals("10.0.0.5", item.path("target").asText());
             assertEquals(Instant.ofEpochSecond(ts).toString(), item.path("createdAt").asText());
             assertEquals(nodeId.toString(), item.path("detail").path("nodeId").asText());
+            if ("hostname".equals(item.path("detail").path("command").asText())) {
+                assertEquals(taskId, item.path("detail").path("taskId").asText());
+                assertEquals(samplingId, item.path("detail").path("samplingId").asText());
+            }
             if ("rm -rf /".equals(item.path("detail").path("command").asText())) {
                 denied = item;
             }

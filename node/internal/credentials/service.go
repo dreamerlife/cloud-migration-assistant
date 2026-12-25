@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	nodev1 "cma/node/internal/pb/nodev1"
 	"cma/node/internal/vault"
 )
 
 type Service struct {
+	mu    sync.Mutex // 将版本检查与删除作为一次操作，避免同名写入穿插。
 	store *vault.Store
 }
 
@@ -26,6 +28,7 @@ type payload struct {
 	Secret     []byte `json:"secret"`
 	Passphrase string `json:"passphrase,omitempty"`
 	AutoDelete bool   `json:"autoDelete"`
+	Version    string `json:"version,omitempty"`
 }
 
 // StoredCredential 节点 vault 中解密后的凭据（仅节点内存使用，不写日志、不回传控制台）。
@@ -36,6 +39,7 @@ type StoredCredential struct {
 	Secret     []byte
 	Passphrase string
 	AutoDelete bool
+	Version    string
 }
 
 // Lookup 读取指定别名的凭据明文（供 SSH/WinRM 采集器建立连接，T2-03/T2-05）。
@@ -83,18 +87,22 @@ func (s *Service) storeCredential(req *nodev1.CredentialStoreRequest) *nodev1.Cr
 		Secret:     req.GetSecret(),
 		Passphrase: req.GetPassphrase(),
 		AutoDelete: req.GetAutoDelete(),
+		Version:    req.GetCredentialVersion(),
 	})
 	if err != nil {
 		return failure(req.GetRequestId(), req.GetAlias(), "store", "encode credential failed")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.store.Put(req.GetAlias(), data); err != nil {
 		return failure(req.GetRequestId(), req.GetAlias(), "store", "vault write failed")
 	}
 	return &nodev1.CredentialResponse{
-		RequestId: req.GetRequestId(),
-		Alias:     req.GetAlias(),
-		Action:    "store",
-		Ok:        true,
+		RequestId:     req.GetRequestId(),
+		Alias:         req.GetAlias(),
+		Action:        "store",
+		Ok:            true,
+		StoredVersion: req.GetCredentialVersion(),
 	}
 }
 
@@ -105,6 +113,15 @@ func (s *Service) deleteCredential(req *nodev1.CredentialDeleteRequest) *nodev1.
 			requestID, alias = req.GetRequestId(), req.GetAlias()
 		}
 		return failure(requestID, alias, "delete", "alias is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.Lookup(req.GetAlias())
+	if err != nil && !errors.Is(err, vault.ErrNotFound) {
+		return failure(req.GetRequestId(), req.GetAlias(), "delete", "vault read failed")
+	}
+	if err == nil && current.Version != req.GetExpectedVersion() {
+		return failure(req.GetRequestId(), req.GetAlias(), "delete", "credential version changed")
 	}
 	if err := s.store.Delete(req.GetAlias()); err != nil && !errors.Is(err, vault.ErrNotFound) {
 		return failure(req.GetRequestId(), req.GetAlias(), "delete", "vault delete failed")

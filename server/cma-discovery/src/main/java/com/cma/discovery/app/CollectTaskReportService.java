@@ -13,6 +13,7 @@ import com.cma.discovery.domain.HostReport;
 import com.cma.discovery.domain.HostReportRepository;
 import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.IpAddresses;
+import com.cma.discovery.domain.PerfSamplingRepository;
 import com.cma.discovery.domain.TaskEventReport;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -52,6 +53,8 @@ public class CollectTaskReportService {
     private final ObjectMapper mapper;
     private AgentHostSupportRepository agentHostSupport;
     private CloudSyncService cloudSyncService;
+    private PerfSamplingRepository samplingRepository;
+    private SamplingService samplingService;
     private final Clock clock;
 
     public CollectTaskReportService(CollectTaskRepository tasks, HostReportRepository hosts,
@@ -71,8 +74,7 @@ public class CollectTaskReportService {
     /**
      * 应用节点上报的任务状态与进度：仅接受 running / completed / failed / cancelled；
      * 任务不存在或不属于该节点时忽略（节点可能上报已删除任务），归档项目直接拒绝 40302。
-     * 仅成功终态（completed）落库后按凭据的 autoDelete 异步删除凭据（T2-01 的 releaseAfterTask），
-     * failed / cancelled 保留凭据。
+     * 仅单次任务首次进入 completed 并提交后，按创建时绑定的主凭据版本与 autoDelete 异步清理。
      */
     public void applyTaskEvent(UUID tenantId, UUID projectId, UUID nodeId, TaskEventReport report) {
         projectGuard.requireWritable(projectId);
@@ -108,9 +110,14 @@ public class CollectTaskReportService {
                     truncate(failure.reason(), MAX_REASON_LENGTH), truncate(failure.detail(), MAX_DETAIL_LENGTH)));
         }
         CollectTask updated = task.withReported(status, percent, failures, now);
-        tasks.updateRuntime(updated);
-        if (status == CollectTaskStatus.COMPLETED) {
-            scheduleCredentialRelease(updated);
+        if (tasks.updateRuntime(updated) && status == CollectTaskStatus.COMPLETED) {
+            if (task.options().samplingEnabled()) {
+                if (samplingService != null) {
+                    samplingService.ensureJobsForCompletedTask(tenantId, projectId, taskId);
+                }
+            } else {
+                scheduleCredentialRelease(updated);
+            }
         }
     }
 
@@ -122,6 +129,16 @@ public class CollectTaskReportService {
     @Autowired(required = false)
     public void setCloudSyncService(CloudSyncService cloudSyncService) {
         this.cloudSyncService = cloudSyncService;
+    }
+
+    @Autowired(required = false)
+    public void setSamplingRepository(PerfSamplingRepository samplingRepository) {
+        this.samplingRepository = samplingRepository;
+    }
+
+    @Autowired(required = false)
+    public void setSamplingService(SamplingService samplingService) {
+        this.samplingService = samplingService;
     }
 
     /** 应用节点上报的主机采集结果（HostBatch）：校验来源枚举与 payload 后合并落库 */
@@ -168,7 +185,43 @@ public class CollectTaskReportService {
                 } else if (source == HostSource.SSH) {
                     applyPermissionGaps(tenantId, projectId, hostId, payload);
                 }
+                bindSamplingTarget(tenantId, projectId, nodeId, taskId, report, hostId);
             }
+        }
+    }
+
+    /**
+     * 记录配置任务目标到已合并主机的绑定（A-04）：节点 HostRecord.ip 保留原始目标（IP 或主机名），
+     * 按任务 targets 精确匹配后写入绑定；若配置任务已完成（HostBatch 乱序到达）则幂等触发作业创建。
+     */
+    private void bindSamplingTarget(UUID tenantId, UUID projectId, UUID nodeId, String taskIdText,
+                                    HostReport report, UUID hostId) {
+        if (samplingRepository == null) {
+            return;
+        }
+        UUID taskId = parseUuid(taskIdText);
+        if (taskId == null) {
+            return;
+        }
+        CollectTask task = tasks.find(tenantId, projectId, taskId).orElse(null);
+        if (task == null || !task.nodeId().equals(nodeId) || !task.options().samplingEnabled()) {
+            return;
+        }
+        String reportIp = report.ip() == null ? null : report.ip().trim();
+        String reportHost = report.hostname() == null ? null : report.hostname().trim();
+        String matched = null;
+        for (String candidate : task.targets()) {
+            if (candidate.equalsIgnoreCase(reportIp) || candidate.equalsIgnoreCase(reportHost)) {
+                matched = candidate;
+                break;
+            }
+        }
+        if (matched == null) {
+            return;
+        }
+        samplingRepository.saveBinding(tenantId, projectId, taskId, matched, hostId);
+        if (task.status() == CollectTaskStatus.COMPLETED && samplingService != null) {
+            samplingService.ensureJobsForCompletedTask(tenantId, projectId, taskId);
         }
     }
 
@@ -211,7 +264,7 @@ public class CollectTaskReportService {
      */
     private void scheduleCredentialRelease(CollectTask task) {
         String alias = task.options().credentialAlias();
-        if (alias == null || alias.isBlank()) {
+        if (alias == null || alias.isBlank() || !task.options().credentialVersions().containsKey(alias)) {
             return;
         }
         UUID tenantId = task.tenantId();
@@ -220,7 +273,8 @@ public class CollectTaskReportService {
         UUID nodeId = task.nodeId();
         Runnable cleanup = () -> TenantContext.runAs(tenantId.toString(), nodeId.toString(), () -> {
             try {
-                credentials.releaseAfterTask(tenantId, projectId, actor, alias);
+                credentials.releaseAfterTask(tenantId, projectId, actor, alias,
+                        task.options().credentialVersions().get(alias));
             } catch (RuntimeException e) {
                 // 任务成功状态已落库；凭据自动删除失败不阻断状态回报，记录告警供排查
                 log.warn("failed to auto-delete credential {} after task {}: {}", alias, task.id(), e.getMessage());

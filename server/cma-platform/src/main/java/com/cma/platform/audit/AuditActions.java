@@ -45,6 +45,16 @@ public final class AuditActions {
     public static final String INVENTORY_IMPORT_APPLY = "INVENTORY_IMPORT_APPLY";
     /** 采集命令执行（T2-02） */
     public static final String COLLECT_COMMAND = "COLLECT_COMMAND";
+    /** 无代理持续采样启动（A-04） */
+    public static final String SAMPLING_START = "SAMPLING_START";
+    /** 无代理持续采样在线复核续期（A-04） */
+    public static final String SAMPLING_RENEW = "SAMPLING_RENEW";
+    /** 无代理持续采样停止/确认停止（A-04） */
+    public static final String SAMPLING_STOP = "SAMPLING_STOP";
+    /** 无代理持续采样不可恢复失败（A-04） */
+    public static final String SAMPLING_FAILED = "SAMPLING_FAILED";
+    /** Agent 有效指标上报触发无代理采样接管（A-04） */
+    public static final String SAMPLING_TAKEOVER = "SAMPLING_TAKEOVER";
     /** 人工调整（T4） */
     public static final String ADJUST = "ADJUST";
     /** 评估定版（T4） */

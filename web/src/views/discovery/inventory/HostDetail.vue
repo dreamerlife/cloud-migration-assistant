@@ -86,6 +86,20 @@
         </el-tab-pane>
 
         <el-tab-pane label="性能曲线" name="performance" lazy>
+          <el-descriptions v-if="detail.sampling" :column="4" border size="small" class="sampling-info">
+            <el-descriptions-item label="采样来源">{{ sourceLabel(detail.sampling.method) }}</el-descriptions-item>
+            <el-descriptions-item label="采样状态">
+              <el-tag :type="samplingTag(detail.sampling.status)" size="small">
+                {{ samplingLabel(detail.sampling.status) }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="最近成功">
+              {{ formatTime(detail.sampling.lastSampledAt) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="采样截止">
+              {{ formatTime(detail.sampling.expiresAt) }}
+            </el-descriptions-item>
+          </el-descriptions>
           <HostMetricsPanel :project-id="session.projectId" :host-id="hostId" />
         </el-tab-pane>
 
@@ -229,6 +243,7 @@
     type HostMiddleware,
     type HostSummary
   } from '@/api/hosts'
+  import { SAMPLING_STATUS_LABEL, SAMPLING_STATUS_TAG } from '@/api/collectTasks'
   import { useSession } from '@/stores/session'
   import HostMetricsPanel from './HostMetricsPanel.vue'
 
@@ -364,6 +379,14 @@
     return rotational ? '机械' : 'SSD'
   }
 
+  function samplingLabel(status: string): string {
+    return SAMPLING_STATUS_LABEL[status] ?? status
+  }
+
+  function samplingTag(status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
+    return SAMPLING_STATUS_TAG[status] ?? 'info'
+  }
+
   function formatTime(value: string | null): string {
     if (!value) return '—'
     const date = dayjs(value)
@@ -376,6 +399,10 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .sampling-info {
+    margin-bottom: 12px;
   }
 
   .overview-main {

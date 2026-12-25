@@ -2,6 +2,7 @@ package com.cma.config;
 
 import com.cma.discovery.app.AgentInstallService;
 import com.cma.discovery.app.CollectTaskReportService;
+import com.cma.discovery.app.SamplingService;
 import com.cma.discovery.domain.CollectTaskFailure;
 import com.cma.nodegateway.domain.NodeRecord;
 import com.cma.nodegateway.domain.NodeTaskReportSink;
@@ -16,7 +17,8 @@ public class NodeTaskReportSinkConfig {
 
     @Bean
     public NodeTaskReportSink nodeTaskReportSink(CollectTaskReportService reports,
-                                                 AgentInstallService agentInstallService) {
+                                                 AgentInstallService agentInstallService,
+                                                 SamplingService samplingService) {
         return new NodeTaskReportSink() {
             @Override
             public void taskEvent(NodeRecord node, TaskEventReport event) {
@@ -55,6 +57,13 @@ public class NodeTaskReportSinkConfig {
                                 item.mode(), item.fallback(), item.fallbackReason(), item.agentVersion()))
                         .toList();
                 agentInstallService.applyInstallReports(node.tenantId(), node.projectId(), node.id(), items);
+            }
+
+            @Override
+            public void samplingReport(NodeRecord node, SamplingReportReport report) {
+                samplingService.applyReport(node.tenantId(), node.projectId(), node.id(),
+                        new SamplingService.Report(report.samplingId(), report.revision(), report.status(),
+                                report.lastSampledAt(), report.failureCount(), report.failureReason()));
             }
         };
     }

@@ -384,6 +384,10 @@ class CollectTaskIT extends IntegrationTestBase {
         assertEquals("jump.example.com:22", data.path("options").path("jumpHosts").get(0).path("address").asText());
         assertEquals(List.of("system"), toList(data.path("options").path("items")));
         assertEquals(14, data.path("options").path("perfDays").asInt());
+        assertFalse(data.path("options").path("samplingEnabled").asBoolean(true));
+        assertFalse(data.path("options").has("credentialVersions"));
+        assertFalse(data.path("sampling").path("enabled").asBoolean(true));
+        assertEquals(0, data.path("sampling").path("total").asInt(-1));
         assertEquals(100, data.path("options").path("concurrency").asInt());
         assertEquals(engineer.userId().toString(), data.path("createdBy").asText());
 
@@ -568,6 +572,34 @@ class CollectTaskIT extends IntegrationTestBase {
                 engineer.token(), null).getBody().path("code").asInt(), "已结束任务不能重复取消");
         assertEquals(40901, call(HttpMethod.POST, tasksPath(projectId) + "/" + retryTaskId + "/retry",
                 engineer.token(), null).getBody().path("code").asInt(), "没有失败主机可重试");
+    }
+
+    @Test
+    void samplingRequiresRetainedCredentialsAndNegotiationBeforeDispatch() throws Exception {
+        Account manager = account("sampling");
+        String projectId = createProject(manager, "性能采样合同项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "sampling-engineer");
+        String nodeId = registerNode(projectId, engineer, "collect");
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "temporary", true);
+        saveCredential(projectId, engineer, nodeId, "keep", false);
+        var request = taskBody("采样", nodeId, "ssh", List.of("host"), "temporary");
+        request.put("samplingEnabled", true);
+        assertEquals(40001, createTask(projectId, engineer, request).getBody().path("code").asInt());
+        request.put("credentialAlias", "keep");
+        request.put("jumpHosts", List.of(Map.of("address", "jump", "credentialAlias", "temporary")));
+        assertEquals(40001, createTask(projectId, engineer, request).getBody().path("code").asInt());
+        request.remove("jumpHosts");
+        assertEquals(40901, createTask(projectId, engineer, request).getBody().path("code").asInt());
+        assertEquals(0, countRows("collect_task", "project_id = ?", UUID.fromString(projectId)));
+        assertTrue(node.receivedTasks.isEmpty());
+        assertTrue(node.deletedAliases.isEmpty());
+        request.remove("samplingEnabled");
+        request.put("perfDays", 14);
+        JsonNode single = createTask(projectId, engineer, request).getBody().path("data");
+        assertFalse(single.path("sampling").path("enabled").asBoolean(true));
+        assertFalse(node.receivedTasks.getFirst().getSamplingEnabled());
     }
 
     @Test
@@ -941,6 +973,8 @@ class CollectTaskIT extends IntegrationTestBase {
             assertEquals(1, tasks.size());
             assertEquals(taskId, tasks.get(0).path("id").asText());
             assertEquals("pending", tasks.get(0).path("status").asText());
+            assertFalse(tasks.get(0).path("sampling").path("enabled").asBoolean(true));
+            assertFalse(tasks.get(0).path("options").has("credentialVersions"));
         }
 
         // 同租户另一个项目：推送按项目隔离

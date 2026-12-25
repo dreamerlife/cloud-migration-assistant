@@ -66,9 +66,23 @@ public final class HostDtos {
         }
     }
 
+    public record SamplingResponse(String status, String method, Instant lastSampledAt, Instant expiresAt,
+                                   int failureCount, String failureReason, String stopReason,
+                                   Instant updatedAt) {
+
+        public static SamplingResponse of(HostDetail.SamplingEntry entry) {
+            if (entry == null) {
+                return null;
+            }
+            return new SamplingResponse(entry.status(), entry.method(), entry.lastSampledAt(), entry.expiresAt(),
+                    entry.failureCount(), entry.failureReason(), entry.stopReason(), entry.updatedAt());
+        }
+    }
+
     public record DetailResponse(SummaryResponse host, List<MiddlewareResponse> middleware,
                                  List<ProcessResponse> processes, List<PortResponse> ports,
-                                 List<DiskResponse> disks, List<PartitionResponse> partitions) {
+                                 List<DiskResponse> disks, List<PartitionResponse> partitions,
+                                 SamplingResponse sampling) {
 
         public static DetailResponse of(HostDetail detail) {
             return new DetailResponse(SummaryResponse.of(detail.host()),
@@ -76,7 +90,8 @@ public final class HostDtos {
                     detail.processes().stream().map(ProcessResponse::of).toList(),
                     detail.ports().stream().map(PortResponse::of).toList(),
                     detail.disks().stream().map(DiskResponse::of).toList(),
-                    detail.partitions().stream().map(PartitionResponse::of).toList());
+                    detail.partitions().stream().map(PartitionResponse::of).toList(),
+                    SamplingResponse.of(detail.sampling()));
         }
     }
 

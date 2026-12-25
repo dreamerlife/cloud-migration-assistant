@@ -26,4 +26,9 @@ const (
 	CmdIISSslBindings   = `Import-Module WebAdministration; Get-ChildItem IIS:\SslBindings | Select-Object Host,Port,Thumbprint,Store | ConvertTo-Json -Compress`
 	CmdIISSites         = `Import-Module WebAdministration; Get-Website | Select-Object Name,State,PhysicalPath | ConvertTo-Json -Compress`
 	CmdCerts            = `Get-ChildItem Cert:\LocalMachine\My | Select-Object Subject,Thumbprint,NotAfter,DnsNameList | ConvertTo-Json -Compress -Depth 4`
+
+	// CmdPerfSample 单次受控 PowerShell 调用返回全部性能采样原始计数（A-02）：
+	// 仅使用英文类名/属性名的 CIM 数值字段，避免中文系统 PDH 计数器名称本地化；
+	// 输出单行 JSON，供 60 秒无代理采样解析九项指标（不写目标机磁盘、不修改配置）。
+	CmdPerfSample = `[pscustomobject]@{ cpu = @(Get-CimInstance Win32_PerfRawData_PerfOS_Processor -ErrorAction SilentlyContinue | Select-Object Name,PercentIdleTime,Timestamp_Sys100NS); mem = @(Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue | Select-Object TotalVisibleMemorySize,FreePhysicalMemory); disk = @(Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk -ErrorAction SilentlyContinue | Select-Object Name,DiskReadsPerSec,DiskWritesPerSec,DiskReadBytesPerSec,DiskWriteBytesPerSec); net = @(Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface -ErrorAction SilentlyContinue | Select-Object Name,BytesReceivedPerSec,BytesSentPerSec); volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction SilentlyContinue | Select-Object DeviceID,Size,FreeSpace) } | ConvertTo-Json -Compress -Depth 4`
 )

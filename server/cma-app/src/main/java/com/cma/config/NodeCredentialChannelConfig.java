@@ -16,15 +16,15 @@ public class NodeCredentialChannelConfig {
     public NodeCredentialChannel nodeCredentialChannel(NodeCredentialService credentials) {
         return new NodeCredentialChannel() {
             @Override
-            public void store(UUID tenantId, UUID projectId, UUID nodeId, CredentialPayload credential) {
-                credentials.storeCredential(tenantId, projectId, nodeId, credential.alias(),
+            public boolean store(UUID tenantId, UUID projectId, UUID nodeId, CredentialPayload credential) {
+                return credentials.storeCredential(tenantId, projectId, nodeId, credential.alias(),
                         credential.type().value(), credential.username(), credential.secret(),
-                        credential.passphrase(), credential.autoDelete());
+                        credential.passphrase(), credential.autoDelete(), credential.version());
             }
 
             @Override
-            public void delete(UUID tenantId, UUID projectId, UUID nodeId, String alias) {
-                credentials.deleteCredential(tenantId, projectId, nodeId, alias);
+            public void delete(UUID tenantId, UUID projectId, UUID nodeId, String alias, String expectedVersion) {
+                credentials.deleteCredential(tenantId, projectId, nodeId, alias, expectedVersion);
             }
         };
     }

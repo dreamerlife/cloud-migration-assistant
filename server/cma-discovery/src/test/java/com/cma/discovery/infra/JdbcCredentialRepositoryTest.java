@@ -1,5 +1,7 @@
 package com.cma.discovery.infra;
 
+import com.cma.common.BizException;
+import com.cma.common.ErrorCode;
 import com.cma.discovery.domain.CredentialMetadata;
 import com.cma.discovery.domain.CredentialType;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +21,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -85,14 +88,32 @@ class JdbcCredentialRepositoryTest {
         repository.upsert(metadata);
         verify(jdbc).update(org.mockito.ArgumentMatchers.contains("on conflict (project_id, alias)"),
                 eq(TENANT), eq(PROJECT), eq("prod-ssh"), eq("winrm_password"), eq(NODE), eq(false),
-                eq(Timestamp.from(AT)), eq(Timestamp.from(AT.plusSeconds(5))));
+                eq(Timestamp.from(AT)), eq(Timestamp.from(AT.plusSeconds(5))), eq(""), eq(false), eq("ready"));
+    }
+
+    @Test
+    void deleteClaimRejectsActiveUseAndStaleVersions() {
+        var credential = new CredentialMetadata(TENANT, PROJECT, "a", CredentialType.SSH_KEY, NODE,
+                true, AT, AT, "v1", true, "ready");
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(TENANT), eq(PROJECT), eq("a"), eq("a")))
+                .thenReturn(true, false, false);
+        when(jdbc.update(anyString(), eq(TENANT), eq(PROJECT), eq("a"), eq("v1"))).thenReturn(0, 1);
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> repository.beginDelete(credential)).errorCode());
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> repository.beginDelete(credential)).errorCode());
+        repository.beginDelete(credential);
+        repository.failDelete(credential);
+        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("set cleanup_status = 'failed'"),
+                eq(TENANT), eq(PROJECT), eq("a"), eq("v1"));
     }
 
     @Test
     void deleteReturnsWhetherRowWasRemoved() {
-        when(jdbc.update(anyString(), eq(TENANT), eq(PROJECT), eq("a"))).thenReturn(1);
-        assertTrue(repository.delete(TENANT, PROJECT, "a"));
-        when(jdbc.update(anyString(), eq(TENANT), eq(PROJECT), eq("missing"))).thenReturn(0);
-        assertFalse(repository.delete(TENANT, PROJECT, "missing"));
+        var credential = new CredentialMetadata(TENANT, PROJECT, "a", CredentialType.SSH_KEY, NODE,
+                true, AT, AT, "v1", true, "deleting");
+        when(jdbc.update(anyString(), eq(TENANT), eq(PROJECT), eq("a"), eq("v1"))).thenReturn(1, 0);
+        assertTrue(repository.delete(credential));
+        assertFalse(repository.delete(credential));
     }
 }

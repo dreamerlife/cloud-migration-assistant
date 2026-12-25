@@ -13,5 +13,11 @@ public interface NodeMetricSink {
     int metricBatch(NodeRecord node, List<MetricPointReport> points);
 
     /** 节点上报的单条指标点（MetricPoint） */
-    record MetricPointReport(String hostIp, String metric, Instant ts, double avg, double max) {}
+    record MetricPointReport(String hostIp, String metric, Instant ts, double avg, double max,
+                             String samplingId, String source) {
+
+        public MetricPointReport(String hostIp, String metric, Instant ts, double avg, double max) {
+            this(hostIp, metric, ts, avg, max, "", "");
+        }
+    }
 }

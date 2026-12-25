@@ -12,6 +12,8 @@ export interface CredentialInfo {
   autoDelete: boolean
   createdAt: string
   updatedAt: string
+  cleanupStatus?: string
+  inUse?: boolean
 }
 
 /** 录入凭据请求（复用生成的 SaveRequest）；secret 只提交到请求，不持久化到前端 */
@@ -27,5 +29,7 @@ export const CREDENTIAL_TYPE_LABEL: Record<CredentialType, string> = {
 export const credentialApi = {
   list: (projectId: string) => http.get<CredentialInfo[]>(`/projects/${projectId}/credentials`),
   save: (projectId: string, payload: CredentialPayload) =>
-    http.post<CredentialInfo>(`/projects/${projectId}/credentials`, payload)
+    http.post<CredentialInfo>(`/projects/${projectId}/credentials`, payload),
+  remove: (projectId: string, alias: string) =>
+    http.delete<void>(`/projects/${projectId}/credentials/${encodeURIComponent(alias)}`)
 }

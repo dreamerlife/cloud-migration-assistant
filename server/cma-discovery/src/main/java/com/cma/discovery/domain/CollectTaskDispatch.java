@@ -5,7 +5,8 @@ import java.util.List;
 /** 下发到节点的采集任务内容（对应协议 CollectTask；凭据只带别名） */
 public record CollectTaskDispatch(String taskId, String projectId, String method, List<String> targets,
                                   String credentialAlias, List<CollectTaskJumpHost> jumpHosts, List<String> items,
-                                  int perfDays, int concurrency, String operator, String installToken) {
+                                  int perfDays, int concurrency, String operator, String installToken,
+                                  boolean samplingEnabled) {
 
     public CollectTaskDispatch {
         targets = targets == null ? List.of() : List.copyOf(targets);
@@ -18,6 +19,6 @@ public record CollectTaskDispatch(String taskId, String projectId, String method
                                String credentialAlias, List<CollectTaskJumpHost> jumpHosts, List<String> items,
                                int perfDays, int concurrency, String operator) {
         this(taskId, projectId, method, targets, credentialAlias, jumpHosts, items, perfDays, concurrency, operator,
-                null);
+                null, false);
     }
 }

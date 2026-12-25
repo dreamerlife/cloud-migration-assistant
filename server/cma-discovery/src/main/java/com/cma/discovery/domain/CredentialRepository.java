@@ -14,6 +14,14 @@ public interface CredentialRepository {
     /** 新增或更新（按项目 + 别名） */
     void upsert(CredentialMetadata metadata);
 
-    /** 删除；不存在时返回 false */
-    boolean delete(UUID tenantId, UUID projectId, String alias);
+    /** 必须在事务内获取。即使元数据尚不存在，也要串行化同一别名的录入与使用。 */
+    void lockAlias(UUID tenantId, UUID projectId, String alias);
+
+    boolean inUse(UUID tenantId, UUID projectId, String alias);
+
+    void beginDelete(CredentialMetadata credential);
+
+    boolean delete(CredentialMetadata credential);
+
+    void failDelete(CredentialMetadata credential);
 }

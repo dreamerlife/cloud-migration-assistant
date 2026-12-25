@@ -52,7 +52,7 @@ public class CollectTaskController {
         CollectTask created = tasks.create(principal.tenantId(), projectId, principal.userId(),
                 new CollectTaskService.CreateCommand(request.name(), request.nodeId(), request.method(),
                         request.targets(), request.credentialAlias(), toJumpHosts(request.jumpHosts()),
-                        request.items(), request.perfDays(), request.concurrency()));
+                        request.items(), request.perfDays(), request.concurrency(), request.samplingEnabled()));
         return ApiResponse.ok(CollectTaskDtos.TaskResponse.of(created));
     }
 

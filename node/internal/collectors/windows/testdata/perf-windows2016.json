@@ -1,0 +1,67 @@
+{
+  "version": "windows2016",
+  "locale": "zh-CN",
+  "rounds": [
+    {
+      "payload": {
+        "cpu": [
+          {"Name": "_Total", "PercentIdleTime": 6000000000, "Timestamp_Sys100NS": 10000000000},
+          {"Name": "0", "PercentIdleTime": 3000000000, "Timestamp_Sys100NS": 10000000000},
+          {"Name": "1", "PercentIdleTime": 3000000000, "Timestamp_Sys100NS": 10000000000}
+        ],
+        "mem": [
+          {"TotalVisibleMemorySize": 16777216, "FreePhysicalMemory": 12582912}
+        ],
+        "disk": [
+          {"Name": "_Total", "DiskReadsPerSec": 2000, "DiskWritesPerSec": 1000, "DiskReadBytesPerSec": 50000000, "DiskWriteBytesPerSec": 20000000},
+          {"Name": "0 C:", "DiskReadsPerSec": 1500, "DiskWritesPerSec": 800, "DiskReadBytesPerSec": 40000000, "DiskWriteBytesPerSec": 16000000}
+        ],
+        "net": [
+          {"Name": "Ethernet0", "BytesReceivedPerSec": 2000000, "BytesSentPerSec": 1000000},
+          {"Name": "Ethernet1", "BytesReceivedPerSec": 3000000, "BytesSentPerSec": 2000000},
+          {"Name": "Loopback Pseudo-Interface 1", "BytesReceivedPerSec": 8888888, "BytesSentPerSec": 8888888}
+        ],
+        "volumes": [
+          {"DeviceID": "C:", "Size": 107374182400, "FreeSpace": 64424509440},
+          {"DeviceID": "D:", "Size": 214748364800, "FreeSpace": 10737418240}
+        ]
+      }
+    },
+    {
+      "payload": {
+        "cpu": [
+          {"Name": "_Total", "PercentIdleTime": 6360000000, "Timestamp_Sys100NS": 10600000000},
+          {"Name": "0", "PercentIdleTime": 3360000000, "Timestamp_Sys100NS": 10600000000},
+          {"Name": "1", "PercentIdleTime": 3360000000, "Timestamp_Sys100NS": 10600000000}
+        ],
+        "mem": [
+          {"TotalVisibleMemorySize": 16777216, "FreePhysicalMemory": 12582912}
+        ],
+        "disk": [
+          {"Name": "_Total", "DiskReadsPerSec": 2030, "DiskWritesPerSec": 1030, "DiskReadBytesPerSec": 51228800, "DiskWriteBytesPerSec": 20614400},
+          {"Name": "0 C:", "DiskReadsPerSec": 1530, "DiskWritesPerSec": 830, "DiskReadBytesPerSec": 41228800, "DiskWriteBytesPerSec": 16614400}
+        ],
+        "net": [
+          {"Name": "Ethernet0", "BytesReceivedPerSec": 2018000, "BytesSentPerSec": 1018000},
+          {"Name": "Ethernet1", "BytesReceivedPerSec": 3012000, "BytesSentPerSec": 2012000},
+          {"Name": "Loopback Pseudo-Interface 1", "BytesReceivedPerSec": 98888888, "BytesSentPerSec": 98888888}
+        ],
+        "volumes": [
+          {"DeviceID": "C:", "Size": 107374182400, "FreeSpace": 64424509440},
+          {"DeviceID": "D:", "Size": 214748364800, "FreeSpace": 10737418240}
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "cpu": 40.0,
+    "mem": 25.0,
+    "disk_iops_r": 0.5,
+    "disk_iops_w": 0.5,
+    "disk_bps_r": 20480.0,
+    "disk_bps_w": 10240.0,
+    "net_rx": 500.0,
+    "net_tx": 500.0,
+    "disk_used": 40.0
+  }
+}

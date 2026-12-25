@@ -1,0 +1,54 @@
+{
+  "distro": "ubuntu2204",
+  "rounds": [
+    {
+      "commands": {
+        "cat /proc/stat": {
+          "stdout": "cpu  50 0 25 900 25 0 0 0 0 0\ncpu0 25 0 12 450 13 0 0 0 0 0\ncpu1 25 0 13 450 12 0 0 0 0 0\n"
+        },
+        "cat /proc/meminfo": {
+          "stdout": "MemTotal:       16777216 kB\nMemFree:         2000000 kB\nMemAvailable:   12582912 kB\nBuffers:          300000 kB\nCached:          4000000 kB\n"
+        },
+        "cat /proc/diskstats": {
+          "stdout": " 259       0 nvme0n1 5000 0 100000 2000 3000 0 60000 1000 0 0 0\n   7       0 loop0 999 0 9999 0 999 0 9999 0 0 0 0\n"
+        },
+        "cat /proc/net/dev": {
+          "stdout": "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n    lo: 9999999     100    0    0    0     0          0         0  9999999     100    0    0    0     0       0          0\nenp0s3: 5000000    5000    0    0    0     0          0         0  3000000    3000    0    0    0     0       0          0\n"
+        },
+        "df -PT": {
+          "stdout": "Filesystem     Type     1024-blocks    Used Available Capacity Mounted on\n/dev/nvme0n1p2 ext4      40894464 10223616  30670848      25% /\n/dev/nvme0n1p1 ext4       1038336   180224    858112      18% /boot\ntmpfs          tmpfs      8158204        0   8158204       0% /run\n"
+        }
+      }
+    },
+    {
+      "commands": {
+        "cat /proc/stat": {
+          "stdout": "cpu  110 0 55 990 45 0 0 0 0 0\ncpu0 55 0 27 495 23 0 0 0 0 0\ncpu1 55 0 28 495 22 0 0 0 0 0\n"
+        },
+        "cat /proc/meminfo": {
+          "stdout": "MemTotal:       16777216 kB\nMemFree:         2000000 kB\nMemAvailable:   12582912 kB\nBuffers:          300000 kB\nCached:          4000000 kB\n"
+        },
+        "cat /proc/diskstats": {
+          "stdout": " 259       0 nvme0n1 5060 0 101200 2020 3030 0 60600 1010 0 0 0\n   7       0 loop0 1000 0 10000 0 1000 0 10000 0 0 0 0\n"
+        },
+        "cat /proc/net/dev": {
+          "stdout": "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n    lo: 99999999     1000    0    0    0     0          0         0  99999999     1000    0    0    0     0       0          0\nenp0s3: 5060000    5060    0    0    0     0          0         0  3030000    3030    0    0    0     0       0          0\n"
+        },
+        "df -PT": {
+          "stdout": "Filesystem     Type     1024-blocks    Used Available Capacity Mounted on\n/dev/nvme0n1p2 ext4      40894464 10223616  30670848      25% /\n/dev/nvme0n1p1 ext4       1038336   180224    858112      18% /boot\ntmpfs          tmpfs      8158204        0   8158204       0% /run\n"
+        }
+      }
+    }
+  ],
+  "expected": {
+    "cpu": 45.0,
+    "mem": 25.0,
+    "disk_iops_r": 1.0,
+    "disk_iops_w": 0.5,
+    "disk_bps_r": 10240.0,
+    "disk_bps_w": 5120.0,
+    "net_rx": 1000.0,
+    "net_tx": 500.0,
+    "disk_used": 25.0
+  }
+}

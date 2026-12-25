@@ -66,6 +66,17 @@ export interface HostPartition {
   availableBytes: number
 }
 
+export interface HostSamplingInfo {
+  status: string
+  method: string
+  lastSampledAt: string | null
+  expiresAt: string | null
+  failureCount: number
+  failureReason: string | null
+  stopReason: string | null
+  updatedAt: string | null
+}
+
 export interface HostDetail {
   host: HostSummary
   middleware: HostMiddleware[]
@@ -73,6 +84,7 @@ export interface HostDetail {
   ports: HostPort[]
   disks: HostDisk[]
   partitions: HostPartition[]
+  sampling?: HostSamplingInfo | null
 }
 
 export interface HostApplicationOption {

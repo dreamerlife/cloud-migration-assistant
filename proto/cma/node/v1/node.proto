@@ -38,6 +38,7 @@ message NodeMessage {
     CredentialResponse credential_response = 10;
     AgentInstallBatch agent_install_batch = 11;
     AgentEnrollRequest agent_enroll_request = 12;
+    SamplingReport sampling_report = 13;  // 逐主机业务状态，seq > 0
   }
   uint64 seq = 15;            // 断连续传序号，控制台按序号幂等写入
 }
@@ -66,10 +67,12 @@ message CredentialStoreRequest {
   bytes secret = 5;           // 明文密码或私钥，仅内存与 mTLS 流
   string passphrase = 6;      // 私钥口令（可选）
   bool auto_delete = 7;       // 任务完成后自动删除
+  string credential_version = 8;
 }
 message CredentialDeleteRequest {
   string request_id = 1;
   string alias = 2;
+  string expected_version = 3;
 }
 message CredentialResponse {
   string request_id = 1;
@@ -77,6 +80,7 @@ message CredentialResponse {
   string action = 3;          // store | delete
   bool ok = 4;
   string error = 5;           // 失败原因，不包含敏感值
+  string stored_version = 6;  // 保存时回显 vault 实际持久化的版本，旧节点为空
 }
 
 // 证书续签（T1-08）：节点在已建立的 mTLS 流内提交 CSR，私钥不离开节点；
@@ -88,8 +92,8 @@ message CertRenewResponse {
   int64 expires_at = 3;            // 证书到期时间（Unix 秒）
 }
 
-message Hello { string node_id = 1; NodeMode mode = 2; string version = 3; repeated string protocols = 4; }
-message Welcome { string protocol = 1; int32 heartbeat_seconds = 2; }
+message Hello { string node_id = 1; NodeMode mode = 2; string version = 3; repeated string protocols = 4; bool supports_sampling = 5; }
+message Welcome { string protocol = 1; int32 heartbeat_seconds = 2; bool sampling_negotiated = 3; }
 message Heartbeat { int64 ts = 1; int32 running_tasks = 2; }
 message Ack { uint64 seq = 1; }
 
@@ -105,6 +109,7 @@ message CollectTask {
   int32 concurrency = 9;             // 默认 50，节点上限 200
   string operator = 10;              // 任务发起人（用户标识），写入命令审计
   string install_token = 11;         // Agent 安装令牌（T3-02，仅内存与 mTLS 流，不落节点磁盘/日志）
+  bool sampling_enabled = 12;        // 仅表示意图，须另收 start_sampling 授权
 }
 message JumpHost { string address = 1; string credential_alias = 2; }
 
@@ -115,17 +120,49 @@ message HostBatch { string task_id = 1; repeated HostRecord hosts = 2; }
 message HostRecord { string ip = 1; string hostname = 2; string source = 3; bytes payload_json = 4; int64 collected_at = 5; }
 
 message MetricBatch { repeated MetricPoint points = 1; }
-message MetricPoint { string host_ip = 1; string metric = 2; int64 ts = 3; double avg = 4; double max = 5; }
+message MetricPoint { string host_ip = 1; string metric = 2; int64 ts = 3; double avg = 4; double max = 5; string sampling_id = 6; string source = 7; }
 
 message ConnectionBatch { repeated Connection items = 1; }
 message Connection { string src_ip = 1; string dst_ip = 2; int32 dst_port = 3; string process = 4; int64 first_seen = 5; int64 last_seen = 6; int64 count = 7; repeated string process_args = 8; string protocol = 9; }
 
 message AuditBatch { repeated AuditEntry items = 1; }
-message AuditEntry { string host = 1; string command = 2; string operator = 3; int64 ts = 4; string result = 5; }
+message AuditEntry { string host = 1; string command = 2; string operator = 3; int64 ts = 4; string result = 5; string task_id = 6; string sampling_id = 7; }
 
 message MigrationTask { string task_id = 1; string type = 2; bytes spec_json = 3; }
 message MigrationProgress { string task_id = 1; string stage = 2; int64 done_bytes = 3; int64 total_bytes = 4; double rate_bps = 5; int64 failures = 6; int32 lag_seconds = 7; }
-message TaskControl { string task_id = 1; string action = 2; } // pause | resume | cancel | sync | verify
+message TaskControl {
+  string task_id = 1;
+  string action = 2; // pause | resume | cancel | sync | verify | start_sampling | stop_sampling
+  SamplingControl sampling = 3;
+}
+
+// 所有时间均为 UTC Unix 秒。续期重发 start_sampling，必须递增 revision。
+message SamplingControl {
+  string sampling_id = 1;
+  uint64 revision = 2;
+  string project_id = 3;
+  string host_id = 4;
+  string target = 5;
+  string method = 6;
+  string credential_alias = 7;
+  repeated JumpHost jump_hosts = 8;
+  map<string, string> credential_versions = 9;
+  string operator = 10;
+  int64 started_at = 11;
+  int64 expires_at = 12;
+  int64 issued_at = 13;
+  int64 authorized_until = 14; // min(issued_at + 5400, expires_at)，右端不含
+  string stop_reason = 15;
+}
+
+message SamplingReport {
+  string sampling_id = 1;
+  uint64 revision = 2;
+  string status = 3; // running | degraded | completed | stopped | failed
+  int64 last_sampled_at = 4;
+  uint32 failure_count = 5;
+  string failure_reason = 6;
+}
 
 message AgentCapabilities {
   string os = 1;

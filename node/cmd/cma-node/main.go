@@ -35,6 +35,7 @@ import (
 	"cma/node/internal/credentials"
 	"cma/node/internal/executor"
 	nodev1 "cma/node/internal/pb/nodev1"
+	"cma/node/internal/perfsampler"
 	"cma/node/internal/register"
 	"cma/node/internal/session"
 	"cma/node/internal/vault"
@@ -141,6 +142,44 @@ func runSession(args []string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// 指标预聚合（T3-11、A-03）：mode=collect 顶层共享实例，不依赖 Agent 8443 服务是否启用；
+	// 10s/60s 原始样本聚合成 1 分钟 avg/max，按 ≤5000 点经 queue 上报。
+	var metricAgg *aggregator.Aggregator
+	var aggDone chan struct{}
+	if *mode == "collect" {
+		metricAgg = aggregator.New(aggregator.Options{
+			Enqueuer: queue,
+			Logf:     log.Printf,
+		})
+		aggDone = make(chan struct{})
+		go func() {
+			defer close(aggDone)
+			metricAgg.Run(ctx)
+		}()
+	}
+
+	// 无代理 60 秒持续采样调度（A-03）：复用节点 upload.db 持久化作业，经共享聚合器上报指标。
+	var perfScheduler *perfsampler.Scheduler
+	var perfDone chan struct{}
+	if *mode == "collect" {
+		var metricsSink perfsampler.MetricSink
+		if metricAgg != nil {
+			metricsSink = metricAgg
+		}
+		scheduler, perfErr := perfsampler.New(perfsampler.Options{
+			Store:       queuePerfJobStore{queue: queue},
+			Opener:      collectorRouter,
+			Credentials: credentialVersionChecker{service: credentialService},
+			Metrics:     metricsSink,
+			Enqueuer:    queue,
+			Logf:        log.Printf,
+		})
+		if perfErr != nil {
+			log.Fatalf("perfsampler: %v", perfErr)
+		}
+		perfScheduler = scheduler
+	}
+
 	// 单一续传协程：握手成功或业务消息入队时唤醒，仅在会话已连接时续传；
 	// 发送失败（连接断开）立即返回，等待下次 OnReady 唤醒，避免并发续传与重复发送。
 	var sessionReady atomic.Bool
@@ -148,7 +187,8 @@ func runSession(args []string) {
 	var agentSrv *agent.AgentServer
 	var s *session.Session
 	s = session.NewWithOptions(cfg, *mode, session.Options{
-		SeqSource: queue,
+		SeqSource:        queue,
+		SupportsSampling: *mode == "collect",
 		OnMessage: func(msg *nodev1.ConsoleMessage) {
 			enroller.HandleMessage(msg)
 			if resp := credentialService.Handle(msg); resp != nil {
@@ -166,9 +206,21 @@ func runSession(args []string) {
 					log.Printf("executor: task %q rejected (empty id or already running)", task.TaskID)
 				}
 			}
-			if control := msg.GetTaskControl(); control != nil && control.GetAction() == "cancel" {
-				if !taskManager.Cancel(control.GetTaskId()) {
-					log.Printf("executor: cancel task %s: not running", control.GetTaskId())
+			if control := msg.GetTaskControl(); control != nil {
+				switch control.GetAction() {
+				case "cancel":
+					if !taskManager.Cancel(control.GetTaskId()) {
+						log.Printf("executor: cancel task %s: not running", control.GetTaskId())
+					}
+				case "start_sampling":
+					if perfScheduler != nil {
+						perfScheduler.HandleStart(control.GetSampling(), control.GetTaskId())
+					}
+				case "stop_sampling":
+					if perfScheduler != nil && control.GetSampling() != nil {
+						perfScheduler.HandleStop(control.GetSampling().GetSamplingId(),
+							control.GetSampling().GetRevision(), control.GetSampling().GetStopReason())
+					}
 				}
 			}
 		},
@@ -187,6 +239,13 @@ func runSession(args []string) {
 		},
 	})
 	enroller.setSession(s)
+	if perfScheduler != nil {
+		perfDone = make(chan struct{})
+		go func() {
+			defer close(perfDone)
+			perfScheduler.Run(ctx)
+		}()
+	}
 	go func() {
 		for {
 			select {
@@ -208,7 +267,6 @@ func runSession(args []string) {
 		}
 	}()
 	var agentGRPCStop func()
-	var aggDone chan struct{}
 	if *mode == "collect" && strings.TrimSpace(cfg.AgentListen) != "" && strings.ToLower(strings.TrimSpace(cfg.AgentListen)) != "off" {
 		certFile := firstNonEmpty(cfg.AgentTLSCert, cfg.CertFile)
 		keyFile := firstNonEmpty(cfg.AgentTLSKey, cfg.KeyFile)
@@ -218,11 +276,6 @@ func runSession(args []string) {
 			if err != nil {
 				log.Printf("agent server: tls disabled (%v)", err)
 			} else {
-				// 指标预聚合（T3-11）：10s/60s 原始样本聚合成 1 分钟 avg/max，按 ≤5000 点经 queue 上报。
-				metricAgg := aggregator.New(aggregator.Options{
-					Enqueuer: queue,
-					Logf:     log.Printf,
-				})
 				gs, srv, lis, err := agent.StartAgentGRPCServer(cfg.AgentListen, agentTLS, agent.AgentServerOptions{
 					Reporter:              queue,
 					MetricSink:            metricAgg,
@@ -234,11 +287,6 @@ func runSession(args []string) {
 					log.Printf("agent server: listen %s failed: %v", cfg.AgentListen, err)
 				} else {
 					agentSrv = srv
-					aggDone = make(chan struct{})
-					go func() {
-						defer close(aggDone)
-						metricAgg.Run(ctx)
-					}()
 					log.Printf("agent server: listening on %s (mTLS)", lis.Addr())
 					go func() {
 						if err := gs.Serve(lis); err != nil {
@@ -257,16 +305,64 @@ func runSession(args []string) {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	// 停机顺序：先停止采样新调度并收束在途工作，再停止 Agent 服务、取消上下文触发聚合 FlushAll，
+	// 最后等待任务管理器与会话退出（队列在函数返回后关闭，保证 FlushAll 入队成功）。
+	if perfScheduler != nil {
+		perfScheduler.Close()
+	}
 	if agentGRPCStop != nil {
 		agentGRPCStop()
 	}
 	cancel()
+	if perfDone != nil {
+		<-perfDone
+	}
 	if aggDone != nil {
 		<-aggDone
 	}
 	taskManager.Close()
 	s.Close()
 	s.Wait()
+}
+
+// queuePerfJobStore 把 upload.db 的 perf_sampler_job 表适配为 perfsampler.JobStore。
+type queuePerfJobStore struct {
+	queue *buffer.Queue
+}
+
+func (s queuePerfJobStore) LoadJobs() ([]perfsampler.StoredJob, error) {
+	records, err := s.queue.LoadPerfSamplerJobs()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]perfsampler.StoredJob, 0, len(records))
+	for _, record := range records {
+		out = append(out, perfsampler.StoredJob{
+			SamplingID: record.SamplingID, Payload: record.Payload, UpdatedAt: record.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (s queuePerfJobStore) SaveJob(job perfsampler.StoredJob) error {
+	return s.queue.SavePerfSamplerJob(job.SamplingID, job.Payload, job.UpdatedAt)
+}
+
+func (s queuePerfJobStore) DeleteJob(samplingID string) error {
+	return s.queue.DeletePerfSamplerJob(samplingID)
+}
+
+// credentialVersionChecker 校验采样作业绑定的凭据版本与节点 vault 当前版本一致。
+type credentialVersionChecker struct {
+	service *credentials.Service
+}
+
+func (c credentialVersionChecker) Version(alias string) (string, error) {
+	cred, err := c.service.Lookup(alias)
+	if err != nil {
+		return "", err
+	}
+	return cred.Version, nil
 }
 
 // linuxCredentialProvider 把节点 vault 中的凭据适配给 Linux SSH 采集器（T2-03）。

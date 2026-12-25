@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V18 |
+| 当前版本 | V19 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -27,6 +27,8 @@
 | [`agent_install_token`](#agent_install_token) | Agent 安装令牌（只存 SHA-256 摘要，7 天有效，T3-02） | — |
 | [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
+| [`perf_sampling`](#perf_sampling) | 逐主机无代理性能采样授权与运行状态（A-00） | — |
+| [`perf_sampling_binding`](#perf_sampling_binding) | 配置任务目标到已合并主机的绑定（A-04） | — |
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
 | [`host_snapshot`](#host_snapshot) | 每个来源的原始采集结果 | — |
 | [`host_middleware`](#host_middleware) | 主机识别出的中间件与数据库实例（T2-09） | — |
@@ -204,7 +206,10 @@
 | alias | `varchar(64)` | not null | 凭据别名（项目内唯一） |
 | credential_type | `varchar(32)` | not null | `ssh_password` / `ssh_key` / `winrm_password` / `cloud_ak_sk`（T3-04） |
 | node_id | `uuid` | not null references node(id) | 保存凭据的采集节点 |
-| auto_delete | `boolean` | not null default false | 任务完成后自动删除 |
+| auto_delete | `boolean` | not null default false | 仅单次模式的主凭据可在任务完成后自动删除 |
+| credential_version | `varchar(36)` | not null default '' | 每次保存产生独立版本，旧记录为空串 |
+| vault_versioned | `boolean` | not null default false | 节点已回显匹配的 vault 版本 |
+| cleanup_status | `varchar(12)` | not null default 'ready' | ready / deleting / failed |
 | created_at | `timestamptz` | not null default now() | — |
 | updated_at | `timestamptz` | not null default now() | — |
 
@@ -256,7 +261,8 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | name | `varchar(128)` | not null | — |
 | method | `varchar(16)` | not null | `ssh` / `winrm`（T2-07） |
 | targets | `jsonb` | not null | 解析去重后的目标数组（IP / 主机名，展开去重后 ≤ 500） |
-| options | `jsonb` | not null default '{}' | 采集选项：`credentialAlias`、`jumpHosts`、`items`、`perfDays`、`concurrency`（T2-07） |
+| options | `jsonb` | not null default '{}' | 采集选项：`credentialAlias`、`jumpHosts`、`items`、`perfDays`、`concurrency`、`samplingEnabled`（缺省关闭）、`credentialVersions`（内部使用） |
+| sampling_skips | `jsonb` | not null default '[]' | 逐主机跳过原因数组，单列计数 |
 | status | `varchar(16)` | not null | 状态词表（T2-07 定稿）：`pending` / `running` / `completed` / `failed` / `cancelled` / `stopped`，终态为后四者；归档项目把未结束的 `pending` / `running` 置为 `stopped`，已结束的任务不改动 |
 | percent | `int` | not null default 0 | 完成主机百分比（0 ~ 100） |
 | failures | `jsonb` | not null default '[]' | 失败主机明细（`HostFailure` 数组：`target` / `reason` / `detail`），重试失败主机依据（V8，T2-07） |
@@ -267,6 +273,44 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | started_at | `timestamptz` | — | 首次收到节点上报或取消的时间（V8，T2-07） |
 | finished_at | `timestamptz` | — | 进入终态的时间（V8，T2-07） |
 | （索引） | `collect_task_project_created_idx` | `(tenant_id, project_id, created_at desc)` | 项目任务列表与 SSE 快照（V8，T2-07） |
+
+### perf_sampling
+
+每行对应来源任务中的一个已合并主机。启用并强制 RLS，`tenant_isolation` 对查询和写入均检查 `app.tenant_id`。V19 不启动任务，不自动补建历史作业。
+
+| 列 | 类型 | 约束 / 含义 |
+|---|---|---|
+| id | `uuid` | 主键，UUIDv7 |
+| tenant_id / project_id / node_id / task_id | `uuid` | 非空，合并引用 `collect_task` 的租户、项目、节点及主键 |
+| host_id | `uuid` | 非空，与租户、项目共同引用 `host` |
+| target / method | `varchar(253)` / `varchar(8)` | 非空，访问目标及 ssh / winrm |
+| status / desired_status | `varchar(16)` | 非空。pending、running、degraded 的期望状态为 running，stopping、stopped、completed、failed 的期望状态为 stopped |
+| revision | `bigint` | 正数，控制指令版本 |
+| started_at / expires_at | `timestamptz` | 固定采样窗口，左闭右开 |
+| issued_at / authorized_until | `timestamptz` | 签发时刻位于采样窗口内，授权截止取签发后 90 分钟和采样截止的较早值 |
+| last_sampled_at / updated_at | `timestamptz` | 最近成功采样时间可空，更新时间非空且默认 now() |
+| failure_count / failure_reason | `int` / `varchar(64)` | 连续失败次数非负且默认 0，原因码可空 |
+| stop_reason | `varchar(32)` | 仅 stopping、stopped 必填，取 manual / project_archived / agent_takeover |
+
+- 同一 `(tenant_id, task_id, host_id)` 唯一。`ux_perf_sampling_active_host` 在 pending / running / degraded / stopping 期间按 `(tenant_id, project_id, host_id)` 排他，跨节点和任务生效。`ix_perf_sampling_node` 用于按租户、项目、节点和状态查询。
+- 凭据使用关系由任务选项、未结束的配置任务及上述有效作业推导。别名去重后按固定顺序获取事务锁。完成、停止或失败后释放该作业占用，其他任务的使用关系仍生效。表内不存凭据内容。
+
+### perf_sampling_binding
+
+配置任务目标到已合并主机的绑定（A-04，V20）；节点 HostBatch 合并出 host_id 后按原始目标（IP / CIDR 展开 IP / 主机名）精确匹配写入，配置任务完成或乱序到达时幂等核对创建采样作业。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| tenant_id | `uuid` | not null | 租户隔离键 |
+| project_id | `uuid` | not null | — |
+| task_id | `uuid` | not null | 引用 `collect_task (tenant_id, project_id, id)`，任务删除级联 |
+| target | `varchar(253)` | not null | 任务原始目标（不把主机名当 IP 写入） |
+| host_id | `uuid` | not null | 引用 `host (tenant_id, project_id, id)` |
+| created_at | `timestamptz` | not null default now() | — |
+| （主键） | `(tenant_id, task_id, target)` | — | 同任务同目标唯一，重复上报幂等更新 host_id |
+| （索引） | `ix_perf_sampling_binding_task` | `(tenant_id, project_id, task_id)` | 按任务读取绑定 |
+
+- 启用并强制行级安全（`FORCE ROW LEVEL SECURITY`），策略同 V6：`tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`。
 
 ### host
 
@@ -427,6 +471,7 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | ts | `timestamptz` | not null | — |
 | avg | `double` | precision not null | — |
 | max | `double` | precision not null | — |
+| source | `varchar(16)` | not null default '' | 指标来源（V20，A-04）：`agent` / `ssh` / `winrm` / `cloud_api`；空串表示历史数据或来源未知；同分钟冲突按 Agent > 无代理 > 云 API 优先级取优 |
 | （索引） | `ux_metric_1m_tenant_host_metric_ts` | `unique (tenant_id, host_id, metric, ts)` | V16 唯一索引，支持 COPY + 幂等 upsert 与按租户/主机/指标/时间范围查询 |
 
 ### metric_gap
@@ -679,6 +724,7 @@ tenant 1─n app_user
 tenant 1─n project 1─n member n─1 app_user
 project 1─n application 1─n host
 project 1─n collect_task      node 1─n collect_task / migration_task
+collect_task 1─n perf_sampling      host 1─n perf_sampling
 host 1─n host_snapshot / host_middleware / metric_1m / metric_stat / connection(src)
 host 1─1 assessment_auto      host 1─n assessment_override
 project 1─n assessment_version / risk / migration_task 1─n migration_diff

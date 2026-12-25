@@ -17,6 +17,53 @@ export interface CollectTaskOptions {
   items: string[]
   perfDays: number
   concurrency: number
+  samplingEnabled?: boolean
+}
+
+export interface CollectTaskSampling {
+  enabled: boolean
+  days?: number | null
+  startedAt?: string | null
+  expiresAt?: string | null
+  status?: string | null
+  total: number
+  pending: number
+  running: number
+  degraded: number
+  stopping: number
+  completed: number
+  stopped: number
+  failed: number
+  skipped: number
+}
+
+export interface SamplingJob {
+  id: string
+  taskId: string
+  hostId: string
+  target: string
+  method: string
+  status: string
+  revision: number
+  startedAt: string
+  expiresAt: string
+  issuedAt: string
+  authorizedUntil: string
+  lastSampledAt: string | null
+  failureCount: number
+  failureReason: string | null
+  stopReason: string | null
+  updatedAt: string
+}
+
+export interface SamplingSkip {
+  target: string
+  reason: string
+}
+
+export interface SamplingDetail {
+  jobs: { items: SamplingJob[]; total: number; page: number; size: number }
+  skips: SamplingSkip[]
 }
 
 export interface CollectTaskFailure {
@@ -42,6 +89,7 @@ export interface CollectTask {
   updatedAt: string
   startedAt: string | null
   finishedAt: string | null
+  sampling?: CollectTaskSampling | null
 }
 
 export interface CollectTaskPage {
@@ -110,6 +158,44 @@ export const COLLECT_ITEM_LABEL: Record<string, string> = {
   capabilities_probe: '能力探测'
 }
 
+export const SAMPLING_STATUS_LABEL: Record<string, string> = {
+  pending: '待启动',
+  running: '采样中',
+  degraded: '采样异常',
+  stopping: '停止中',
+  completed: '已到期',
+  stopped: '已停止',
+  failed: '采样失败'
+}
+
+export const SAMPLING_STATUS_TAG: Record<string, 'primary' | 'success' | 'info' | 'warning' | 'danger'> = {
+  pending: 'info',
+  running: 'primary',
+  degraded: 'warning',
+  stopping: 'warning',
+  completed: 'success',
+  stopped: 'info',
+  failed: 'danger'
+}
+
+export const SAMPLING_REASON_LABEL: Record<string, string> = {
+  authorization_expired: '授权已过期',
+  credential_invalid: '凭据无效',
+  credential_version_mismatch: '凭据已变更',
+  os_unsupported: '系统不支持',
+  network_unreachable: '网络不可达',
+  connect_timeout: '连接超时',
+  timeout: '采样超时',
+  permission_denied: '权限不足',
+  winrm_disabled: 'WinRM 未开启',
+  no_metrics: '未获取到指标',
+  sample_failed: '采样失败',
+  capacity_exceeded: '节点容量不足',
+  agent_takeover: 'Agent 接管',
+  already_sampling: '已有采样作业',
+  binding_missing: '未绑定主机'
+}
+
 export const TERMINAL_STATUSES: CollectTaskStatus[] = ['completed', 'failed', 'cancelled', 'stopped']
 
 export function isTerminalStatus(status: string): boolean {
@@ -126,5 +212,9 @@ export const taskApi = {
   retry: (projectId: string, taskId: string) =>
     http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/retry`),
   cancel: (projectId: string, taskId: string) =>
-    http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/cancel`)
+    http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/cancel`),
+  stopSampling: (projectId: string, taskId: string) =>
+    http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/stop-sampling`),
+  sampling: (projectId: string, taskId: string, params: { page?: number; size?: number } = {}) =>
+    http.get<SamplingDetail>(`/projects/${projectId}/collect-tasks/${taskId}/sampling`, { params })
 }

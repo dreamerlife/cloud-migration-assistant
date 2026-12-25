@@ -47,8 +47,8 @@ public class NodeCredentialService {
     }
 
     /** 保存（或覆盖）节点 vault 中的凭据；明文只存在于本次调用与 mTLS 流中 */
-    public void storeCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias, String type,
-            String username, byte[] secret, String passphrase, boolean autoDelete) {
+    public boolean storeCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias, String type,
+            String username, byte[] secret, String passphrase, boolean autoDelete, String version) {
         requireOnlineCollectNode(tenantId, projectId, nodeId);
         String requestId = UUID.randomUUID().toString();
         CredentialStoreRequest request = CredentialStoreRequest.newBuilder()
@@ -59,16 +59,22 @@ public class NodeCredentialService {
                 .setSecret(ByteString.copyFrom(secret == null ? new byte[0] : secret))
                 .setPassphrase(passphrase == null ? "" : passphrase)
                 .setAutoDelete(autoDelete)
+                .setCredentialVersion(version)
                 .build();
         ConsoleMessage message = ConsoleMessage.newBuilder().setCredentialStoreRequest(request).build();
-        await(requestId, nodeId, "store", message);
+        String stored = await(requestId, nodeId, "store", message).getStoredVersion();
+        if (!stored.isEmpty() && !stored.equals(version)) {
+            throw new BizException(ErrorCode.CREDENTIAL_SYNC_FAILED, "节点返回的凭据版本不一致");
+        }
+        return !stored.isEmpty();
     }
 
     /** 删除节点 vault 中的凭据 */
-    public void deleteCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias) {
+    public void deleteCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias, String expectedVersion) {
         requireOnlineCollectNode(tenantId, projectId, nodeId);
         String requestId = UUID.randomUUID().toString();
         CredentialDeleteRequest request = CredentialDeleteRequest.newBuilder()
+                .setExpectedVersion(expectedVersion)
                 .setRequestId(requestId)
                 .setAlias(alias == null ? "" : alias)
                 .build();
@@ -88,7 +94,7 @@ public class NodeCredentialService {
         waiting.future().complete(response);
     }
 
-    private void await(String requestId, UUID nodeId, String action, ConsoleMessage message) {
+    private CredentialResponse await(String requestId, UUID nodeId, String action, ConsoleMessage message) {
         Pending waiting = new Pending(nodeId, action, new CompletableFuture<>());
         pending.put(requestId, waiting);
         try {
@@ -100,6 +106,7 @@ public class NodeCredentialService {
                     || !action.equals(response.getAction())) {
                 throw new BizException(ErrorCode.CREDENTIAL_SYNC_FAILED, "凭据同步到节点失败");
             }
+            return response;
         } catch (TimeoutException e) {
             throw new BizException(ErrorCode.CREDENTIAL_SYNC_FAILED, "凭据同步到节点超时");
         } catch (InterruptedException e) {

@@ -80,6 +80,7 @@ class CollectTaskReportServiceTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(tasks.updateRuntime(any())).thenReturn(true);
         service = new CollectTaskReportService(tasks, hosts, detection, projectGuard, credentials, releaseExecutor,
                 new ObjectMapper(), Clock.fixed(NOW, ZoneOffset.UTC));
     }
@@ -93,7 +94,8 @@ class CollectTaskReportServiceTest {
 
     private CollectTask task(CollectTaskStatus status) {
         return new CollectTask(TASK_ID, TENANT, PROJECT, NODE, "任务", "ssh", List.of("10.0.0.1"),
-                new CollectTaskOptions("prod-ssh", List.of(), List.of(), 7, 50), status, 0, List.of(), ACTOR, null,
+                new CollectTaskOptions("prod-ssh", List.of(), List.of(), 7, 50, false,
+                        java.util.Map.of("prod-ssh", "v1")), status, 0, List.of(), ACTOR, null,
                 NOW.minusSeconds(30), NOW.minusSeconds(30), null, null);
     }
 
@@ -111,13 +113,13 @@ class CollectTaskReportServiceTest {
         assertEquals(NOW, updated.getValue().startedAt());
         assertNull(updated.getValue().finishedAt());
         assertTrue(updated.getValue().failures().isEmpty());
-        verify(credentials, never()).releaseAfterTask(any(), any(), any(), any());
+        verify(credentials, never()).releaseAfterTask(any(), any(), any(), any(), any());
     }
 
     @Test
     void completedEventPersistsFailuresReleasesCredentialAndTruncatesLongFields() {
         when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(task(CollectTaskStatus.RUNNING)));
-        when(credentials.releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh")).thenAnswer(invocation -> {
+        when(credentials.releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh", "v1")).thenAnswer(invocation -> {
             assertEquals(TENANT.toString(), TenantContext.tenantId(), "清理任务需在节点租户上下文中执行");
             return true;
         });
@@ -135,8 +137,26 @@ class CollectTaskReportServiceTest {
         assertEquals(1, updated.getValue().failures().size());
         assertEquals(1000, updated.getValue().failures().get(0).detail().length());
         verify(releaseExecutor).execute(any(Runnable.class));
-        verify(credentials).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh");
+        verify(credentials).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh", "v1");
         assertNull(TenantContext.tenantId(), "清理任务结束后应恢复调用线程的租户上下文");
+    }
+
+    @Test
+    void staleCompletionAndHistoricalOrSamplingTasksCannotScheduleDeletion() {
+        var event = new TaskEventReport(TASK_ID.toString(), "completed", 100, List.of());
+        var running = task(CollectTaskStatus.RUNNING);
+        when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(running));
+        when(tasks.updateRuntime(any())).thenReturn(false, true, true);
+        service.applyTaskEvent(TENANT, PROJECT, NODE, event);
+        for (boolean enabled : List.of(false, true)) {
+            var options = new CollectTaskOptions("prod-ssh", List.of(), List.of(), 14, 50, enabled,
+                    enabled ? java.util.Map.of("prod-ssh", "v1") : java.util.Map.of());
+            var stored = new CollectTask(TASK_ID, TENANT, PROJECT, NODE, "sample", "ssh", List.of("host"),
+                    options, CollectTaskStatus.RUNNING, 50, List.of(), ACTOR, null, NOW, NOW, NOW, null);
+            when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(stored));
+            service.applyTaskEvent(TENANT, PROJECT, NODE, event);
+        }
+        verify(releaseExecutor, never()).execute(any(Runnable.class));
     }
 
     @Test
@@ -150,7 +170,7 @@ class CollectTaskReportServiceTest {
 
         verify(tasks, times(2)).updateRuntime(any(CollectTask.class));
         verify(releaseExecutor, never()).execute(any(Runnable.class));
-        verify(credentials, never()).releaseAfterTask(any(), any(), any(), any());
+        verify(credentials, never()).releaseAfterTask(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -166,7 +186,7 @@ class CollectTaskReportServiceTest {
             service.applyTaskEvent(TENANT, PROJECT, NODE, new TaskEventReport(TASK_ID.toString(), "completed", 100,
                     List.of()));
 
-            verify(credentials, never()).releaseAfterTask(any(), any(), any(), any());
+            verify(credentials, never()).releaseAfterTask(any(), any(), any(), any(), any());
             assertTrue(submitted.isEmpty(), "任务成功状态提交前不得投递凭据删除");
 
             for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
@@ -174,7 +194,7 @@ class CollectTaskReportServiceTest {
             }
             assertEquals(1, submitted.size(), "事务提交后应投递一次凭据删除");
             submitted.get(0).run();
-            verify(credentials).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh");
+            verify(credentials).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh", "v1");
         } finally {
             TransactionSynchronizationManager.clearSynchronization();
         }
@@ -190,7 +210,7 @@ class CollectTaskReportServiceTest {
             CollectTaskReportService asyncService = new CollectTaskReportService(tasks, hosts, detection,
                     projectGuard, credentials, asyncExecutor, new ObjectMapper(), Clock.fixed(NOW, ZoneOffset.UTC));
             when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(task(CollectTaskStatus.RUNNING)));
-            when(credentials.releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh")).thenAnswer(invocation -> {
+            when(credentials.releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh", "v1")).thenAnswer(invocation -> {
                 entered.countDown();
                 assertTrue(release.await(2, TimeUnit.SECONDS));
                 return true;
@@ -202,7 +222,7 @@ class CollectTaskReportServiceTest {
             assertTrue(entered.await(2, TimeUnit.SECONDS), "凭据删除应在独立线程执行");
             verify(tasks).updateRuntime(any(CollectTask.class));
             release.countDown();
-            verify(credentials, timeout(2000)).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh");
+            verify(credentials, timeout(2000)).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh", "v1");
         } finally {
             release.countDown();
             pool.shutdownNow();
@@ -212,7 +232,7 @@ class CollectTaskReportServiceTest {
     @Test
     void autoDeleteFailureDoesNotBreakCompletedUpdate() {
         when(tasks.find(TENANT, PROJECT, TASK_ID)).thenReturn(Optional.of(task(CollectTaskStatus.RUNNING)));
-        when(credentials.releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh"))
+        when(credentials.releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh", "v1"))
                 .thenThrow(new BizException(ErrorCode.NODE_OFFLINE, "节点离线"));
         runReleaseInline();
 
@@ -223,7 +243,7 @@ class CollectTaskReportServiceTest {
         verify(tasks).updateRuntime(updated.capture());
         assertEquals(CollectTaskStatus.COMPLETED, updated.getValue().status());
         assertEquals(0, updated.getValue().percent(), "进度下限 0");
-        verify(credentials).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh");
+        verify(credentials).releaseAfterTask(TENANT, PROJECT, ACTOR, "prod-ssh", "v1");
     }
 
     @Test

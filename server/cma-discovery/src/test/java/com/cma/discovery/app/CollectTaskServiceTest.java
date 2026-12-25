@@ -1,6 +1,7 @@
 package com.cma.discovery.app;
 
 import com.cma.common.BizException;
+import com.cma.common.FieldViolation;
 import com.cma.common.CollectTaskStatus;
 import com.cma.common.ErrorCode;
 import com.cma.common.PageQuery;
@@ -27,9 +28,11 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -74,10 +77,49 @@ class CollectTaskServiceTest {
                 .thenReturn(Optional.of(new CredentialMetadata(TENANT, PROJECT, alias, type, nodeId, false, NOW, NOW)));
     }
 
+    private CollectTaskService.CreateCommand samplingCommand() {
+        return new CollectTaskService.CreateCommand("sample", NODE, "ssh", List.of("10.0.0.1"), "main",
+                List.of(new CollectTaskJumpHost("jump", "hop")), List.of(), null, null, true);
+    }
+
+    @Test
+    void continuousSamplingRejectsTemporaryMainAndJumpCredentialsBeforeDispatch() {
+        var command = samplingCommand();
+        credential("hop", NODE, CredentialType.SSH_KEY);
+        for (String alias : List.of("main", "hop")) {
+            when(credentialRepository.find(TENANT, PROJECT, alias)).thenReturn(Optional.of(
+                    new CredentialMetadata(TENANT, PROJECT, alias, CredentialType.SSH_KEY, NODE, true, NOW, NOW)));
+            BizException error = assertThrows(BizException.class, () -> service.create(TENANT, PROJECT, ACTOR, command));
+            assertEquals(ErrorCode.BAD_REQUEST, error.errorCode());
+            assertEquals(alias.equals("main") ? "credentialAlias" : "jumpHosts[0].credentialAlias",
+                    ((FieldViolation) ((List<?>) error.data()).getFirst()).field());
+            credential(alias, NODE, CredentialType.SSH_KEY);
+        }
+        verify(repository, never()).insert(any());
+        verify(channel, never()).dispatch(any(), any(), any(), any());
+    }
+
+    @Test
+    void explicitIntentAndPeriodSurviveDispatchAndRetry() {
+        credential("main", NODE, CredentialType.SSH_KEY);
+        credential("hop", NODE, CredentialType.SSH_KEY);
+        var created = service.create(TENANT, PROJECT, ACTOR, samplingCommand());
+        assertTrue(created.options().samplingEnabled());
+        assertEquals(14, created.options().perfDays());
+        assertEquals(Set.of("main", "hop"), created.options().credentialVersions().keySet());
+        var sent = ArgumentCaptor.forClass(CollectTaskDispatch.class);
+        verify(channel).dispatch(eq(TENANT), eq(PROJECT), eq(NODE), sent.capture());
+        assertTrue(sent.getValue().samplingEnabled());
+        var failed = created.withReported(CollectTaskStatus.FAILED, 100,
+                List.of(new CollectTaskFailure("10.0.0.1", "connect_timeout", "")), NOW);
+        when(repository.find(TENANT, PROJECT, created.id())).thenReturn(Optional.of(failed));
+        assertTrue(service.retry(TENANT, PROJECT, ACTOR, created.id()).options().samplingEnabled());
+    }
+
     private CollectTaskService.CreateCommand sshCommand() {
         return new CollectTaskService.CreateCommand("生产采集", NODE, "ssh", List.of("10.0.0.2", "10.0.0.1"),
                 "prod-ssh", List.of(new CollectTaskJumpHost("JUMP:22", "jump-ssh")), List.of("system", "system"),
-                14, 100);
+                14, 100, false);
     }
 
     @Test
@@ -121,8 +163,9 @@ class CollectTaskServiceTest {
         credential("prod-ssh", NODE, CredentialType.SSH_PASSWORD);
         CollectTask created = service.create(TENANT, PROJECT, ACTOR,
                 new CollectTaskService.CreateCommand("默认参数", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh",
-                        null, null, null, null));
+                        null, null, null, null, false));
 
+        assertFalse(created.options().samplingEnabled());
         assertEquals(CollectTaskOptions.DEFAULT_PERF_DAYS, created.options().perfDays());
         assertEquals(CollectTaskOptions.DEFAULT_CONCURRENCY, created.options().concurrency());
         assertTrue(created.options().jumpHosts().isEmpty());
@@ -134,31 +177,31 @@ class CollectTaskServiceTest {
         credential("prod-ssh", NODE, CredentialType.SSH_PASSWORD);
         List<CollectTaskService.CreateCommand> bad = List.of(
                 new CollectTaskService.CreateCommand(" ", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
-                        null, null),
+                        null, null, false),
                 new CollectTaskService.CreateCommand("n", null, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
-                        null, null),
+                        null, null, false),
                 new CollectTaskService.CreateCommand("n", NODE, "telnet", List.of("10.0.0.1"), "prod-ssh", null,
-                        null, null, null),
+                        null, null, null, false),
                 new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("bad host"), "prod-ssh", null, null,
-                        null, null),
+                        null, null, false),
                 new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "missing", null, null,
-                        null, null),
+                        null, null, false),
                 new CollectTaskService.CreateCommand("n", OTHER_NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null,
-                        null, null, null),
+                        null, null, null, false),
                 new CollectTaskService.CreateCommand("n", NODE, "winrm", List.of("10.0.0.1"), "prod-ssh", null, null,
-                        null, null),
+                        null, null, false),
                 new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh",
-                        List.of(new CollectTaskJumpHost("jump:22", "missing-jump")), null, null, null),
+                        List.of(new CollectTaskJumpHost("jump:22", "missing-jump")), null, null, null, false),
                 new CollectTaskService.CreateCommand("n", NODE, "winrm", List.of("10.0.0.1"), "winrm-cred",
-                        List.of(new CollectTaskJumpHost("jump:22", "prod-ssh")), null, null, null),
+                        List.of(new CollectTaskJumpHost("jump:22", "prod-ssh")), null, null, null, false),
                 new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
-                        8, null),
+                        8, null, false),
                 new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
-                        null, 201),
+                        null, 201, false),
                 new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null,
                         List.of("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q",
                                 "r", "s", "t", "u", "v", "w", "x", "y", "z", "aa", "ab", "ac", "ad", "ae", "af",
-                                "ag"), null, null));
+                                "ag"), null, null, false));
         org.mockito.Mockito.lenient().when(credentialRepository.find(TENANT, PROJECT, "winrm-cred")).thenReturn(
                 Optional.of(new CredentialMetadata(TENANT, PROJECT, "winrm-cred", CredentialType.WINRM_PASSWORD, NODE,
                         false, NOW, NOW)));
@@ -176,7 +219,7 @@ class CollectTaskServiceTest {
     void createRejectsMoreThan500TargetsWith40002() {
         BizException error = assertThrows(BizException.class, () -> service.create(TENANT, PROJECT, ACTOR,
                 new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.0/23"), "prod-ssh", null, null,
-                        null, null)));
+                        null, null, false)));
         assertEquals(ErrorCode.TOO_MANY_TARGETS, error.errorCode());
         verify(repository, never()).insert(any());
     }
@@ -189,7 +232,7 @@ class CollectTaskServiceTest {
 
         BizException error = assertThrows(BizException.class, () -> service.create(TENANT, PROJECT, ACTOR,
                 new CollectTaskService.CreateCommand("n", NODE, "ssh", List.of("10.0.0.1"), "prod-ssh", null, null,
-                        null, null)));
+                        null, null, false)));
 
         assertEquals(ErrorCode.NODE_OFFLINE, error.errorCode());
         ArgumentCaptor<CollectTask> inserted = ArgumentCaptor.forClass(CollectTask.class);
@@ -264,6 +307,7 @@ class CollectTaskServiceTest {
         CollectTask running = task(taskId, CollectTaskStatus.RUNNING, List.of());
         when(repository.find(TENANT, PROJECT, taskId)).thenReturn(Optional.of(running));
 
+        when(repository.updateRuntime(any())).thenReturn(true);
         CollectTask cancelled = service.cancel(TENANT, PROJECT, ACTOR, taskId);
 
         verify(channel).cancel(TENANT, PROJECT, NODE, taskId.toString());

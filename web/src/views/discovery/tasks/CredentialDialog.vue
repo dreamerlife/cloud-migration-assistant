@@ -37,7 +37,9 @@
         />
       </el-form-item>
       <el-form-item label="完成后删除">
-        <el-switch v-model="form.autoDelete" />
+        <el-tooltip :disabled="!sampling" content="持续采样需使用保留凭据" placement="top">
+          <el-switch v-model="form.autoDelete" :disabled="sampling" />
+        </el-tooltip>
       </el-form-item>
     </el-form>
     <template #footer>
@@ -63,6 +65,7 @@
     projectId: string
     nodeId: string
     method: CredentialMethod
+    sampling?: boolean
   }>()
 
   const emit = defineEmits<{
@@ -114,6 +117,13 @@
     fieldErrors.value = {}
   }
 
+  watch(
+    () => props.sampling,
+    (value) => {
+      if (value) form.autoDelete = false
+    }
+  )
+
   function clearSensitive() {
     form.username = ''
     form.secret = ''
@@ -159,7 +169,7 @@
         username: form.username.trim(),
         secret: form.secret,
         ...(form.type === 'ssh_key' && form.passphrase ? { passphrase: form.passphrase } : {}),
-        autoDelete: form.autoDelete
+        autoDelete: props.sampling ? false : form.autoDelete
       })
       clearSensitive()
       ElMessage.success('凭据已保存')

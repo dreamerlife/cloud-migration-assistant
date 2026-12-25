@@ -200,6 +200,7 @@ class CredentialIT extends IntegrationTestBase {
                                     .setAlias(request.getAlias())
                                     .setAction("store")
                                     .setOk(storeOk)
+                                    .setStoredVersion(request.getCredentialVersion())
                                     .setError(storeOk ? "" : "credentials: vault write failed")
                                     .build();
                         } else if (message.hasCredentialDeleteRequest()) {
@@ -439,11 +440,21 @@ class CredentialIT extends IntegrationTestBase {
                 .getBody().path("code").asInt());
 
         // 自动删除：autoDelete=true 时任务完成后删除节点与控制台元数据
+        String oldVersion = node.received.getFirst().getCredentialStoreRequest().getCredentialVersion();
+        String version = node.received.get(1).getCredentialStoreRequest().getCredentialVersion();
+        assertFalse(version.isBlank());
+        assertFalse(version.equals(oldVersion));
         int before = node.received.size();
+        assertFalse(TenantContext.callAs(manager.tenantId().toString(), manager.userId().toString(),
+                () -> credentialService.releaseAfterTask(manager.tenantId(), UUID.fromString(projectId),
+                        manager.userId(), "prod-ssh", oldVersion)));
+        assertEquals(before, node.received.size());
         boolean released = TenantContext.callAs(manager.tenantId().toString(), manager.userId().toString(),
                 () -> credentialService.releaseAfterTask(manager.tenantId(), UUID.fromString(projectId),
-                        manager.userId(), "prod-ssh"));
+                        manager.userId(), "prod-ssh", version));
         assertTrue(released);
+        assertEquals(version, node.received.getLast().getCredentialDeleteRequest().getExpectedVersion());
+        assertFalse(oldVersion.isBlank());
         assertEquals(before + 1, node.received.size());
         assertEquals("prod-ssh", node.received.get(node.received.size() - 1).getCredentialDeleteRequest().getAlias());
         assertEquals(0, jdbc.queryForObject("select count(*) from credential where project_id = ?", Integer.class,
@@ -458,7 +469,7 @@ class CredentialIT extends IntegrationTestBase {
                 .getStatusCode());
         assertFalse(TenantContext.callAs(manager.tenantId().toString(), manager.userId().toString(),
                 () -> credentialService.releaseAfterTask(manager.tenantId(), UUID.fromString(projectId),
-                        manager.userId(), "keep-ssh")));
+                        manager.userId(), "keep-ssh", node.received.getLast().getCredentialStoreRequest().getCredentialVersion())));
         assertEquals(1, jdbc.queryForObject("select count(*) from credential where project_id = ?", Integer.class,
                 UUID.fromString(projectId)));
     }

@@ -379,23 +379,27 @@ func parseLsblkText(output string) []Disk {
 func parseDF(output string) []Partition {
 	partitions := []Partition{}
 	for _, line := range strings.Split(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 7 || fields[0] == "Filesystem" {
-			continue
+		if p, ok := parseDFRow(line); ok && !isPseudoFS(p.FSType) {
+			partitions = append(partitions, p)
 		}
-		fsType := fields[1]
-		if isPseudoFS(fsType) {
-			continue
-		}
-		size, _ := strconv.ParseInt(fields[2], 10, 64)
-		used, _ := strconv.ParseInt(fields[3], 10, 64)
-		avail, _ := strconv.ParseInt(fields[4], 10, 64)
-		partitions = append(partitions, Partition{
-			Device: fields[0], FSType: fsType, SizeBytes: size * 1024,
-			UsedBytes: used * 1024, AvailableBytes: avail * 1024, Mountpoint: fields[6],
-		})
 	}
 	return partitions
+}
+
+// 配置清单与性能采样共享字段解析，挂载点筛选由各自的调用方负责。
+func parseDFRow(line string) (Partition, bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 7 || fields[0] == "Filesystem" {
+		return Partition{}, false
+	}
+	size, sizeErr := strconv.ParseInt(fields[2], 10, 64)
+	used, usedErr := strconv.ParseInt(fields[3], 10, 64)
+	avail, _ := strconv.ParseInt(fields[4], 10, 64)
+	if sizeErr != nil || usedErr != nil || used < 0 {
+		return Partition{}, false
+	}
+	return Partition{Device: fields[0], FSType: fields[1], SizeBytes: size * 1024,
+		UsedBytes: used * 1024, AvailableBytes: avail * 1024, Mountpoint: fields[6]}, true
 }
 
 func isPseudoFS(fsType string) bool {

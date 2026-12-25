@@ -164,6 +164,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/collect-tasks/{taskId}/stop-sampling": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stopSampling"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/collect-tasks/{taskId}/retry": {
         parameters: {
             query?: never;
@@ -612,6 +628,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/collect-tasks/{taskId}/sampling": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["jobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/cloud-supplements": {
         parameters: {
             query?: never;
@@ -942,6 +974,8 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            cleanupStatus?: string;
+            inUse?: boolean;
         };
         CreateRequest: {
             name: string;
@@ -956,6 +990,7 @@ export interface components {
             perfDays?: number;
             /** Format: int32 */
             concurrency?: number;
+            samplingEnabled?: boolean;
         };
         JumpHostRequest: {
             address: string;
@@ -984,6 +1019,35 @@ export interface components {
             perfDays?: number;
             /** Format: int32 */
             concurrency?: number;
+            samplingEnabled?: boolean;
+        };
+        SamplingSummary: {
+            enabled?: boolean;
+            /** Format: int32 */
+            days?: number;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** Format: int32 */
+            pending?: number;
+            /** Format: int32 */
+            running?: number;
+            /** Format: int32 */
+            degraded?: number;
+            /** Format: int32 */
+            stopping?: number;
+            /** Format: int32 */
+            completed?: number;
+            /** Format: int32 */
+            stopped?: number;
+            /** Format: int32 */
+            failed?: number;
+            /** Format: int32 */
+            skipped?: number;
+            /** Format: int32 */
+            total?: number;
+            status?: string;
         };
         TaskResponse: {
             /** Format: uuid */
@@ -1012,6 +1076,7 @@ export interface components {
             startedAt?: string;
             /** Format: date-time */
             finishedAt?: string;
+            sampling?: components["schemas"]["SamplingSummary"];
         };
         TriggerRequest: {
             /** Format: uuid */
@@ -1279,6 +1344,7 @@ export interface components {
             ports?: components["schemas"]["PortResponse"][];
             disks?: components["schemas"]["DiskResponse"][];
             partitions?: components["schemas"]["PartitionResponse"][];
+            sampling?: components["schemas"]["SamplingResponse"];
         };
         DiskResponse: {
             name?: string;
@@ -1323,6 +1389,20 @@ export interface components {
             user?: string;
             comm?: string;
             args?: string;
+        };
+        SamplingResponse: {
+            status?: string;
+            method?: string;
+            /** Format: date-time */
+            lastSampledAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** Format: int32 */
+            failureCount?: number;
+            failureReason?: string;
+            stopReason?: string;
+            /** Format: date-time */
+            updatedAt?: string;
         };
         ApiResponseHostMetricsResponse: {
             /** Format: int32 */
@@ -1878,6 +1958,29 @@ export interface operations {
                 "application/json": components["schemas"]["CreateRequest"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseTaskResponse"];
+                };
+            };
+        };
+    };
+    stopSampling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
@@ -2536,6 +2639,31 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseTaskResponse"];
+                };
+            };
+        };
+    };
+    jobs: {
+        parameters: {
+            query: {
+                page: components["schemas"]["PageQuery"];
+            };
+            header?: never;
+            path: {
+                projectId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseDetailResponse"];
                 };
             };
         };

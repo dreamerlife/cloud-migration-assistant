@@ -18,6 +18,33 @@ func newService(t *testing.T) (*Service, *vault.Store) {
 	return NewService(store), store
 }
 
+func TestDelayedDeleteCannotRemoveReplacement(t *testing.T) {
+	svc, _ := newService(t)
+	for _, version := range []string{"v1", "v2"} {
+		resp := svc.storeCredential(&nodev1.CredentialStoreRequest{
+			Alias: "alias", Type: "ssh_password", Secret: []byte("fixture"), CredentialVersion: version,
+		})
+		if !resp.GetOk() || resp.GetStoredVersion() != version {
+			t.Fatal("store failed")
+		}
+	}
+	for _, version := range []string{"", "v1"} {
+		resp := svc.deleteCredential(&nodev1.CredentialDeleteRequest{Alias: "alias", ExpectedVersion: version})
+		if resp.GetOk() {
+			t.Fatal("stale delete accepted")
+		}
+	}
+	if current, err := svc.Lookup("alias"); err != nil || current.Version != "v2" {
+		t.Fatal("replacement was removed")
+	}
+	for range 2 {
+		resp := svc.deleteCredential(&nodev1.CredentialDeleteRequest{Alias: "alias", ExpectedVersion: "v2"})
+		if !resp.GetOk() {
+			t.Fatal("matching or repeated delete failed")
+		}
+	}
+}
+
 func TestHandleStoreAndDeleteCredential(t *testing.T) {
 	svc, store := newService(t)
 	msg := &nodev1.ConsoleMessage{

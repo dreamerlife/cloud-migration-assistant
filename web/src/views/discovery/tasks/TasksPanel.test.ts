@@ -9,6 +9,9 @@ import type { NodeInfo } from '@/api/nodes'
 import type { CollectTask } from '@/api/collectTasks'
 
 const nodeApi = vi.hoisted(() => ({ list: vi.fn() }))
+vi.mock('@/api/agents', () => ({
+  agentApi: { installInfo: vi.fn().mockResolvedValue({ serverAddr: '', insecure: false }) }
+}))
 const hostApi = vi.hoisted(() => ({
   list: vi.fn(),
   detail: vi.fn(),
@@ -20,14 +23,16 @@ const taskApi = vi.hoisted(() => ({
   detail: vi.fn(),
   create: vi.fn(),
   retry: vi.fn(),
-  cancel: vi.fn()
+  cancel: vi.fn(),
+  stopSampling: vi.fn(),
+  sampling: vi.fn()
 }))
 const cloudSyncApi = vi.hoisted(() => ({
   trigger: vi.fn(),
   listResources: vi.fn(),
   listSupplements: vi.fn()
 }))
-const credentialApi = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn() }))
+const credentialApi = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), remove: vi.fn() }))
 const stream = vi.hoisted(() => ({ subscribeCollectTaskStream: vi.fn() }))
 const message = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const confirm = vi.hoisted(() => vi.fn())
@@ -158,6 +163,7 @@ describe('采集任务面板', () => {
     expect(wrapper.text()).toContain('进行中')
     expect(wrapper.text()).toContain('采集节点-1')
     expect(wrapper.text()).toContain('50%')
+    expect(wrapper.text()).not.toContain('创建时间')
   })
 
   it('收到推送后更新任务状态与进度', async () => {
@@ -191,6 +197,7 @@ describe('采集任务面板', () => {
 
     expect(taskApi.detail).toHaveBeenCalledWith('p1', 't1')
     expect(screenText(wrapper)).toContain('失败主机 (1)')
+    expect(screenText(wrapper)).toContain('创建时间')
     expect(screenText(wrapper)).toContain('凭据错误')
     expect(screenText(wrapper)).toContain('authentication failed')
 
@@ -213,6 +220,37 @@ describe('采集任务面板', () => {
     expect(confirm).toHaveBeenCalled()
     expect(taskApi.cancel).toHaveBeenCalledWith('p1', 't1')
     expect(message.success).toHaveBeenCalledWith('任务已取消')
+  })
+
+  it('展示采样列并支持停止采样（仅 TASK 权限）', async () => {
+    const sampling = {
+      enabled: true,
+      days: 14,
+      startedAt: '2026-12-22T02:00:00Z',
+      expiresAt: '2027-01-05T02:00:00Z',
+      status: 'running',
+      total: 2,
+      pending: 0,
+      running: 1,
+      degraded: 0,
+      stopping: 0,
+      completed: 0,
+      stopped: 0,
+      failed: 0,
+      skipped: 1
+    }
+    const task = makeTask({ status: 'completed', percent: 100, sampling })
+    taskApi.list.mockResolvedValue({ items: [task], total: 1, page: 1, size: 20 })
+    taskApi.detail.mockResolvedValue(task)
+    taskApi.stopSampling.mockResolvedValue({ ...task, sampling: { ...sampling, status: 'stopping' } })
+    taskApi.sampling.mockResolvedValue({ jobs: { items: [], total: 0, page: 1, size: 10 }, skips: [] })
+    confirm.mockResolvedValue(undefined)
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    expect(wrapper.text()).toContain('采样中')
+    await button(wrapper, '停止采样').trigger('click')
+    await flushPromises()
+    expect(taskApi.stopSampling).toHaveBeenCalledWith('p1', 't1')
   })
 
   it('非工程师角色写操作置灰并提示无权限', async () => {

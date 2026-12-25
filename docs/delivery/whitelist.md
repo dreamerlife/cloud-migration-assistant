@@ -51,6 +51,8 @@
 | `openssl x509 -in /* -noout -subject -enddate -ext subjectAltName` | 读取证书主题、到期时间与 SAN（T2-03） |
 | `openssl x509 -in /* -noout -subject -enddate` | 老系统 openssl 不支持 `-ext` 时回退（T2-03） |
 
+`cat /proc/stat`、`cat /proc/meminfo`、`cat /proc/diskstats`、`cat /proc/net/dev`、`df -PT` 同时用于无代理 SSH 60 秒性能采样（A-01）：每轮仅执行这 5 条只读命令，逐条经白名单精确校验并生成审计条目（`AuditEntry.sampling_id` 关联采样作业），不新增写操作或 shell 命令。
+
 ## Agent 安装动作（T3-02）
 
 Agent 批量安装（`CollectTask.method = agent`）除上述只读探测命令（`uname -a`、`cat /etc/os-release`、`cat /etc/redhat-release`，Windows 为 `Win32_OperatingSystem` 查询）外，还需在目标主机执行两类受控动作：
@@ -105,6 +107,17 @@ Windows 命令按整条只读 PowerShell 精确匹配（允许管道与 `$` 变�
 | `Import-Module WebAdministration; Get-Website \| Select-Object Name,State,PhysicalPath \| ConvertTo-Json -Compress` | IIS 站点 |
 | `Get-ChildItem Cert:\LocalMachine\My \| Select-Object Subject,Thumbprint,NotAfter,DnsNameList \| ConvertTo-Json -Compress -Depth 4` | 本机证书（匹配 IIS 绑定域名与到期时间） |
 | `Get-CimInstance Win32_OperatingSystem`、`Get-CimInstance Win32_Processor`、`Get-Counter '\Processor(_Total)\% Processor Time'`、`Get-Volume`、`Get-NetIPAddress`、`Get-NetTCPConnection`、`Get-Process`、`Get-Service`、`Get-ScheduledTask`、`Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*` | 保留的只读基础命令 |
+
+### Windows 性能采样命令（A-02）
+
+无代理 WinRM 60 秒性能采样使用单次受控 PowerShell 调用返回全部原始计数（单行 JSON），已加入 `windowsCommands` 白名单并精确匹配：
+
+```powershell
+[pscustomobject]@{ cpu = @(Get-CimInstance Win32_PerfRawData_PerfOS_Processor -ErrorAction SilentlyContinue | Select-Object Name,PercentIdleTime,Timestamp_Sys100NS); mem = @(Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue | Select-Object TotalVisibleMemorySize,FreePhysicalMemory); disk = @(Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk -ErrorAction SilentlyContinue | Select-Object Name,DiskReadsPerSec,DiskWritesPerSec,DiskReadBytesPerSec,DiskWriteBytesPerSec); net = @(Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface -ErrorAction SilentlyContinue | Select-Object Name,BytesReceivedPerSec,BytesSentPerSec); volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction SilentlyContinue | Select-Object DeviceID,Size,FreeSpace) } | ConvertTo-Json -Compress -Depth 4
+```
+
+- 仅查询 `Win32_PerfRawData_PerfOS_Processor`、`Win32_OperatingSystem`、`Win32_PerfRawData_PerfDisk_PhysicalDisk`、`Win32_PerfRawData_Tcpip_NetworkInterface`、`Win32_LogicalDisk` 的英文类名/属性名数值字段，避免中文系统 PDH 计数器名称本地化；不写目标磁盘、不修改配置。
+- 每轮仅执行这一条命令，经白名单精确校验并生成审计条目（`AuditEntry.sampling_id` 关联采样作业）；命令带额外参数、分号追加命令或换行均拒绝。
 
 ## 审计
 

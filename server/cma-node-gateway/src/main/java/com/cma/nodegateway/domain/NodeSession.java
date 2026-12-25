@@ -12,12 +12,19 @@ public final class NodeSession {
     private final String version;
     private final String protocol;
     private final Instant connectedAt;
+    private final boolean samplingNegotiated;
 
     private volatile Instant lastSeen;
     private volatile int runningTasks;
     private long lastAckedSeq;
 
     public NodeSession(String nodeId, String mode, String version, String protocol, Instant connectedAt) {
+        this(nodeId, mode, version, protocol, connectedAt, false);
+    }
+
+    public NodeSession(String nodeId, String mode, String version, String protocol, Instant connectedAt,
+                       boolean samplingNegotiated) {
+        this.samplingNegotiated = samplingNegotiated;
         if (nodeId == null || nodeId.isBlank()) {
             throw new IllegalArgumentException("nodeId is required");
         }
@@ -78,6 +85,10 @@ public final class NodeSession {
 
     public String getProtocol() {
         return protocol;
+    }
+
+    public boolean isSamplingNegotiated() {
+        return samplingNegotiated;
     }
 
     public Instant getConnectedAt() {
