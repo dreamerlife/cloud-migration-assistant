@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -89,17 +87,4 @@ func ParseCmdlineBytes(data []byte) []string {
 		}
 	}
 	return out
-}
-
-// ReadProcessArgs 读取指定 PID 的启动参数列表（支持自定义 procRoot 便于单测）。
-func ReadProcessArgs(procRoot string, pid uint32) ([]string, error) {
-	if procRoot == "" {
-		procRoot = "/proc"
-	}
-	path := filepath.Join(procRoot, strconv.FormatUint(uint64(pid), 10), "cmdline")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCmdlineBytes(data), nil
 }

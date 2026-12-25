@@ -258,7 +258,7 @@ grpc:
 限流、失败重试（3 次指数退避）与 API 版本锁定已内置，无需额外配置；实测冒烟测试通过 `CMA_CLOUD_REAL_TEST=1` 启用，另可用 `CMA_CLOUD_REAL_PROVIDER=aliyun|huawei|tencent|ctyun` 只测单家云。
 ## Agent 配置（`cma-agent` 启动参数，T0-07 / T3-01，ADR-10）
 
-Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443：首次使用安装令牌调用 `AgentService.Enroll` 换取客户端证书（私钥不离开 Agent 主机），随后以 mTLS 调用 `AgentService.Report`（T3-01 上报、T3-03 采集节点 8443 mTLS 接入与令牌换证）。当前实现面向 Linux（procfs / sock_diag / eBPF，x86_64 与 ARM64）；Windows 主机由无代理 WinRM 采集覆盖。
+Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443：首次使用安装令牌调用 `AgentService.Enroll` 换取客户端证书（私钥不离开 Agent 主机），随后以 mTLS 调用 `AgentService.Report`（T3-01 上报、T3-03 采集节点 8443 mTLS 接入与令牌换证）。Linux 实现面向 procfs / sock_diag / eBPF（x86_64 与 ARM64）；Windows 实现已补齐性能采样与连接/进程采集（B-01、B-02，Win32 计数器 + `GetExtendedTcpTable`），Windows Service 托管、构建分发与批量下发见 B-04～B-06；Windows 主机在原生 Agent 交付前仍由无代理 WinRM 采集覆盖。
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
@@ -272,9 +272,9 @@ Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端�
 | `--token-file` | （空） | 安装令牌文件路径（T3-02 安装脚本写入 `/etc/cma-agent/token`，权限 600）；仅读入内存，不写日志，T3-03 用于换取 Agent 证书 |
 | `--service-unit` | （空） | systemd 服务单元文件路径；远程 `uninstall` 时删除并执行 `systemctl daemon-reload` |
 | `--config-interval` | `5m` | 本机 PRD 3.2.1 配置项采集上报间隔；`0` 关闭 |
-| `--disk-path` | `/` | 磁盘使用率（`disk_used`）采样挂载点 |
+| `--disk-path` | （空） | 磁盘使用率（`disk_used`）采样位置；为空时 Linux/darwin 使用 `/`，Windows 使用 `C:\` |
 | `--interval` | `10s` | 性能采样间隔（CPU / 内存 / 磁盘 IOPS 与吞吐 / 磁盘使用率 / 网络收发 9 类指标） |
-| `--poll-interval` | `1s` | `/proc/net/tcp{,6}`、`/proc/net/udp{,6}` + netlink `sock_diag` 连接轮询间隔；CPU 自限触发时自动放大（最大 4 倍） |
+| `--poll-interval` | `1s` | 连接轮询间隔（Linux/darwin：`/proc/net/tcp{,6}`、`/proc/net/udp{,6}` + netlink `sock_diag`；Windows：`GetExtendedTcpTable` / `GetExtendedUdpTable`）；CPU 自限触发时自动放大（最大 4 倍） |
 | `--enable-ebpf` | `true` | 内核 ≥ 4.18 且具备 BTF/权限时启用 eBPF（`raw_tracepoint/inet_sock_set_state`）补充捕获短连接；加载或运行失败自动回退轮询并在能力结构上报原因 |
 | `--disable-sock-diag` | `false` | 禁用 netlink `sock_diag`，仅使用 `/proc/net` |
 | `--cpu-limit` | `2` | CPU 自限百分比（100 = 1 核）；基于进程 CPU 时间自适应放大轮询间隔 |
@@ -286,6 +286,8 @@ Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端�
 | `--duration` / `--events-out` / `--summary-out` / `--proc-net-dir` / `--cpuprofile` | — | 验证与自测参数：最长运行时长、事件 JSONL、汇总 JSON、`/proc/net` 目录、CPU profile |
 
 Agent 运行条件（能力上报字段）：内核 ≥ 4.18 且内核提供 BTF（`/sys/kernel/btf/vmlinux`）并具备 `CAP_BPF`/`CAP_SYS_ADMIN`（或 root）时 `ebpf.active=true`、`mode="ebpf+poll"`；否则 `mode="poll"`、`fallback=true` 并给出 `fallback_reason`。eBPF 挂载点为 `raw_tracepoint/inet_sock_set_state`，加载器自动兼容 3 参数（sk, oldstate, newstate）与 4 参数（sk, other, oldstate, newstate）两种 tracepoint 签名。最小内核（4.18 但无 BTF）与 < 4.18 内核（如 CentOS 7 3.10）自动仅用轮询，短连接捕获率会低于 eBPF 模式（见 ADR-10）。
+
+Windows 版（B-01、B-02）：性能指标通过 Win32 计数器获取（首轮 `mem`/`disk_used`，次轮起 `cpu` 与磁盘/网络速率，计数器回退时重建基线）；连接通过 `GetExtendedTcpTable` 采集（`mode="poll"`、`fallback=true`、`fallback_reason="windows_no_ebpf"`）；`GetExtendedUdpTable` 仅返回本地端点与 `OwningPid`（无远端地址），UDP 端点不进入 `connection` 上报。
 
 上报与远程控制（T3-01）：
 
