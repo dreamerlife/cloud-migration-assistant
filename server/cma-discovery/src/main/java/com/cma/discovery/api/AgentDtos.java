@@ -32,10 +32,11 @@ public final class AgentDtos {
     }
 
     public record InstallTokenResponse(UUID id, String token, Instant expiresAt, int maxUses,
-                                       String serverAddr, String installCommand) {
+                                       String serverAddr, String installCommand, String installCommandWindows) {
         public static InstallTokenResponse of(CreatedInstallToken created) {
             return new InstallTokenResponse(created.id(), created.token(), created.expiresAt(),
-                    created.maxUses(), created.serverAddr(), created.installCommand());
+                    created.maxUses(), created.serverAddr(), created.installCommand(),
+                    created.installCommandWindows());
         }
     }
 

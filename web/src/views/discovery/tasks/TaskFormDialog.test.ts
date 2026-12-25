@@ -331,7 +331,8 @@ describe('新建采集任务弹窗', () => {
       expiresAt: '2026-12-28T00:00:00Z',
       maxUses: 100,
       serverAddr: '127.0.0.1:8443',
-      installCommand: 'curl -fsSL http://console/api/v1/public/agents/install.sh | sudo bash -s -- --token plain-token'
+      installCommand: 'curl -fsSL http://console/api/v1/public/agents/install.sh | sudo bash -s -- --token plain-token',
+      installCommandWindows: 'powershell -NoProfile -ExecutionPolicy Bypass -Command "& { & ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing \'http://console/api/v1/public/agents/install.ps1\'))) -Token plain-token -Server 10.0.0.10:8443 -Console http://console }"'
     })
     const wrapper = mountDialog()
     await flushPromises()
@@ -350,8 +351,12 @@ describe('新建采集任务弹窗', () => {
       insecure: false
     })
     expect(message.success).toHaveBeenCalledWith('安装命令已生成')
-    const commandArea = wrapper.find<HTMLTextAreaElement>('textarea[readonly]')
-    expect(commandArea.element.value).toContain('--token plain-token')
+    const commandAreas = wrapper.findAll<HTMLTextAreaElement>('textarea[readonly]')
+    expect(commandAreas).toHaveLength(2)
+    expect(commandAreas[0].element.value).toContain('--token plain-token')
+    expect(commandAreas[1].element.value).toContain('/api/v1/public/agents/install.ps1')
+    expect(commandAreas[1].element.value).toContain('-Token plain-token')
+    expect(wrapper.text()).toContain('Windows 安装命令')
     expect(wrapper.text()).toContain('2026-12-28')
     expect(button(wrapper, '完成')).toBeTruthy()
   })

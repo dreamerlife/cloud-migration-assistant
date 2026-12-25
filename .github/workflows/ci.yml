@@ -159,6 +159,7 @@ jobs:
             server/node-dist/cma-node-linux-arm64
             server/node-dist/cma-agent-linux-amd64
             server/node-dist/cma-agent-linux-arm64
+            server/node-dist/cma-agent-windows-amd64.exe
           if-no-files-found: error
 
   # ---------- scan ----------

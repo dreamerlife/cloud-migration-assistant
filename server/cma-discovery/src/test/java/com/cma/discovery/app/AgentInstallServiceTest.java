@@ -98,6 +98,14 @@ class AgentInstallServiceTest {
         assertTrue(created.installCommand().contains(
                 "https://cma.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
         assertTrue(created.installCommand().contains("--console https://cma.example.com"));
+        assertTrue(created.installCommandWindows().startsWith(
+                "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& { "));
+        assertTrue(created.installCommandWindows().contains(
+                "https://cma.example.com/api/v1/public/agents/install.ps1"));
+        assertTrue(created.installCommandWindows().contains("-Token " + created.token()));
+        assertTrue(created.installCommandWindows().contains("-Server 10.0.0.10:8443"));
+        assertTrue(created.installCommandWindows().contains("-Console https://cma.example.com"));
+        assertFalse(created.installCommandWindows().contains("ServerCertificateValidationCallback"));
     }
 
     @Test
@@ -217,6 +225,9 @@ class AgentInstallServiceTest {
         assertTrue(created.installCommand().startsWith(
                 "curl -fsSL -k https://cma.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
         assertTrue(created.installCommand().endsWith("--console https://cma.example.com --insecure"));
+        assertTrue(created.installCommandWindows().contains(
+                "ServerCertificateValidationCallback = { 1 -eq 1 };"));
+        assertTrue(created.installCommandWindows().endsWith("-Insecure }\""));
     }
 
     @Test

@@ -51,8 +51,9 @@
 | GET | `/public/nodes/install.sh` | 节点一键安装与注册脚本 | 免认证 | 已实现 |
 | GET | `/public/nodes/bin/{artifact}` | 节点二进制（`cma-node-linux-amd64`、`cma-node-linux-arm64`） | 免认证 | 已实现 |
 | GET | `/public/nodes/bin/{artifact}.sha256` | 节点二进制 SHA-256 校验和（`<hex>  cma-node`） | 免认证 | 已实现 |
-| GET | `/public/agents/install.sh` | Agent 一键安装脚本（T3-02） | 免认证 | 已实现（T3-02） |
-| GET | `/public/agents/bin/{artifact}` | Agent 二进制（`cma-agent-linux-amd64`、`cma-agent-linux-arm64`） | 免认证 | 已实现（T3-02） |
+| GET | `/public/agents/install.sh` | Agent 一键安装脚本（Linux，T3-02） | 免认证 | 已实现（T3-02） |
+| GET | `/public/agents/install.ps1` | Agent 一键安装脚本（Windows PowerShell，B-05） | 免认证 | 已实现（B-05） |
+| GET | `/public/agents/bin/{artifact}` | Agent 二进制（`cma-agent-linux-amd64`、`cma-agent-linux-arm64`、`cma-agent-windows-amd64.exe`） | 免认证 | 已实现（T3-02、B-05） |
 | GET | `/public/agents/bin/{artifact}.sha256` | Agent 二进制 SHA-256 校验和（`<hex>  cma-agent`） | 免认证 | 已实现（T3-02） |
 | GET | `/public/agents/ca.crt` | 控制台 CA 证书（PEM，Agent 校验节点证书链，T3-03） | 免认证 | 已实现（T3-03） |
 | GET | `/stream/nodes?projectId={projectId}` | 节点状态推送（SSE） | WORKBENCH | 已实现（T1-12） |
@@ -201,17 +202,18 @@ A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要；A-03 �
 | POST | `/projects/{projectId}/agents/install-tokens` | 生成 7 天安装令牌与一键安装命令 | TASK | 已实现（T3-02） |
 | POST | `/projects/{projectId}/agents/deploy` | 批量下发：经 SSH/WinRM 探测系统，自动跳过 3.2.2 不支持主机改走无代理并计数 | TASK | 已实现（T3-02） |
 | POST | `/projects/{projectId}/agents/control` | Agent 远程控制：`stop` 停止采集 / `uninstall` 卸载并清理服务、证书与工作目录（广播到项目在线采集节点，Agent 下次上报 Ack 返回） | TASK | 已实现（T3-01、T3-03） |
-| GET | `/public/agents/install.sh` | Agent 一键安装脚本 | 免认证 | 已实现（T3-02） |
-| GET | `/public/agents/bin/{artifact}` | Agent 二进制（`cma-agent-linux-amd64`、`cma-agent-linux-arm64`） | 免认证 | 已实现（T3-02） |
+| GET | `/public/agents/install.sh` | Agent 一键安装脚本（Linux） | 免认证 | 已实现（T3-02） |
+| GET | `/public/agents/install.ps1` | Agent 一键安装脚本（Windows PowerShell） | 免认证 | 已实现（B-05） |
+| GET | `/public/agents/bin/{artifact}` | Agent 二进制（`cma-agent-linux-amd64`、`cma-agent-linux-arm64`、`cma-agent-windows-amd64.exe`） | 免认证 | 已实现（T3-02、B-05） |
 | GET | `/public/agents/bin/{artifact}.sha256` | Agent 二进制 SHA-256 校验和（`<hex>  cma-agent`） | 免认证 | 已实现（T3-02） |
 | GET | `/public/agents/ca.crt` | 控制台 CA 证书（PEM，仅公钥证书，T3-03） | 免认证 | 已实现（T3-03） |
 
 - 安装默认参数 `GET /projects/{projectId}/agents/install-info` 返回 `{ serverAddr, consoleUrl, insecure }`：取控制台配置 `CMA_AGENT_DEFAULT_SERVER_ADDR` / `CMA_AGENT_DEFAULT_CONSOLE_URL` / `CMA_AGENT_DEFAULT_INSECURE`，未配置时为空字符串与 `false`，页面据此预填「Agent 接入地址」与「跳过校验」，不再内置 `127.0.0.1` 默认值。
-- 生成安装令牌请求体 `{ "nodeId"?, "maxUses"?, "serverAddr"?, "consoleUrl"?, "insecure"? }`（`maxUses` 1~1000，默认 100；`serverAddr` / `consoleUrl` 至少由请求提供或控制台配置提供，缺失返回 `40001`；页面始终传当前 `window.location.origin` 作为 `consoleUrl`），返回 `{ id, token, expiresAt, maxUses, serverAddr, installCommand }`；令牌明文只返回一次，仓储只保存 SHA-256 摘要，有效期 7 天；`installCommand` 形如 `curl -fsSL [-k] <console>/api/v1/public/agents/install.sh | sudo bash -s -- --token <令牌> --server <采集节点地址> --console <console> [--insecure]`。
+- 生成安装令牌请求体 `{ "nodeId"?, "maxUses"?, "serverAddr"?, "consoleUrl"?, "insecure"? }`（`maxUses` 1~1000，默认 100；`serverAddr` / `consoleUrl` 至少由请求提供或控制台配置提供，缺失返回 `40001`；页面始终传当前 `window.location.origin` 作为 `consoleUrl`），返回 `{ id, token, expiresAt, maxUses, serverAddr, installCommand, installCommandWindows }`；令牌明文只返回一次，仓储只保存 SHA-256 摘要，有效期 7 天；`installCommand` 形如 `curl -fsSL [-k] <console>/api/v1/public/agents/install.sh | sudo bash -s -- --token <令牌> --server <采集节点地址> --console <console> [--insecure]`；`installCommandWindows` 为 Windows PowerShell 一键命令（`powershell -NoProfile -ExecutionPolicy Bypass -Command "& { ... Invoke-RestMethod -UseBasicParsing '<console>/api/v1/public/agents/install.ps1' ... -Token <令牌> -Server <采集节点地址> -Console <console> [-Insecure] }"`，`insecure` 时附加 `ServerCertificateValidationCallback` 跳过控制台证书校验）。
 - 批量下发请求体 `{ "nodeId", "method": "ssh"|"winrm", "targets", "credentialAlias", "jumpHosts"?, "concurrency"?, "fallbackToAgentless"? }`，返回 `{ deployTaskId, agentlessTaskId, tokenId, tokenExpiresAt, supportedTargets, unsupportedSkipped, unsupportedSkippedCount, agentlessFallbackCount, ebpfFallbackCount }`：已采集过的目标按 `host` 表 OS 信息预筛选 PRD 3.2.2 不支持系统（CentOS 6 及更早、RHEL 6 及更早、Windows Server 2008 R2 及更早、32 位），跳过安装并为这些目标创建无代理采集任务（`method = 请求 method`）；支持的目标创建 `method = agent` 任务并随 `CollectTask.install_token` 下发安装令牌。节点侧探测到的不支持系统经 `AgentInstallBatch` 上报后自动创建无代理回退任务。
 - 远程控制请求体 `{ "hostId", "action": "stop"|"uninstall" }`，返回 `{ hostId, hostIp, action }`：按主机当前 IP 经项目内在线的采集节点下发 `ConsoleMessage.agent_control_request`，无在线采集节点返回 `50301`，主机不存在或缺少 IP 返回 `40401`，参数非法 `40001`；写审计 `AGENT_CONTROL`（只记 hostId/hostIp/action）。
 - 归档项目写操作返回 `40302`；仅交付工程师（`TASK`）可调用；跨项目不可用（`40301`/`40401`）。
-- 安装包分发为免认证接口：`GET /public/agents/install.sh` 返回一键安装脚本（`text/x-shellscript`）；`GET /public/agents/bin/cma-agent-linux-{amd64,arm64}` 返回二进制，`.sha256` 后缀返回 `<hex>  cma-agent` 校验和；`GET /public/agents/ca.crt` 返回 CA 证书（PEM，安装脚本写入 `/etc/cma-agent/ca.crt` 供 Agent 校验节点证书链，T3-03）。控制台镜像未随附对应二进制时返回 `50305`，未知文件名返回 `40401`。
+- 安装包分发为免认证接口：`GET /public/agents/install.sh` 返回 Linux 一键安装脚本（`text/x-shellscript`）；`GET /public/agents/install.ps1` 返回 Windows 一键安装脚本（`text/plain;charset=UTF-8`，B-05）；`GET /public/agents/bin/cma-agent-linux-{amd64,arm64}` 与 `cma-agent-windows-amd64.exe` 返回二进制，`.sha256` 后缀返回 `<hex>  cma-agent` 校验和；`GET /public/agents/ca.crt` 返回 CA 证书（PEM，安装脚本写入配置目录供 Agent 校验节点证书链，T3-03）。控制台镜像未随附任一 Agent 二进制时返回 `50305`，未知文件名返回 `40401`。
 
 ## 应用与依赖
 

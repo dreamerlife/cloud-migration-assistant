@@ -143,13 +143,17 @@
             <el-checkbox v-model="form.agentInsecure" :disabled="!!tokenResult">跳过校验</el-checkbox>
           </el-form-item>
           <template v-if="tokenResult">
-            <el-form-item label="安装命令">
-              <el-input :model-value="tokenResult.installCommand ?? ''" type="textarea" :rows="4" readonly />
+            <el-form-item label="Linux 安装命令">
+              <el-input :model-value="tokenResult.installCommand ?? ''" type="textarea" :rows="3" readonly />
+            </el-form-item>
+            <el-form-item label="Windows 安装命令">
+              <el-input :model-value="tokenResult.installCommandWindows ?? ''" type="textarea" :rows="3" readonly />
             </el-form-item>
             <el-form-item label="有效期至">
               <div class="flex-c gap-2">
                 <span>{{ formatTime(tokenResult.expiresAt ?? null) }}</span>
-                <el-button link type="primary" @click="copyText(tokenResult.installCommand ?? '')">复制</el-button>
+                <el-button link type="primary" @click="copyText(tokenResult.installCommand ?? '')">复制 Linux</el-button>
+                <el-button link type="primary" @click="copyText(tokenResult.installCommandWindows ?? '')">复制 Windows</el-button>
               </div>
             </el-form-item>
           </template>

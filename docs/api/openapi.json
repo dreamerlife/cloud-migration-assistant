@@ -1097,6 +1097,24 @@
         }
       }
     },
+    "/api/v1/public/agents/install.ps1" : {
+      "get" : {
+        "tags" : [ "agent-distribution-controller" ],
+        "operationId" : "installScriptPs1",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/public/agents/ca.crt" : {
       "get" : {
         "tags" : [ "agent-enrollment-controller" ],
@@ -2686,6 +2704,9 @@
             "type" : "string"
           },
           "installCommand" : {
+            "type" : "string"
+          },
+          "installCommandWindows" : {
             "type" : "string"
           }
         }

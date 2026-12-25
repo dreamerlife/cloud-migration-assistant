@@ -305,6 +305,15 @@ class AgentInstallIT extends IntegrationTestBase {
         assertTrue(installCommand.contains("--server 172.31.39.182:8443"));
         assertTrue(installCommand.contains("--console https://console.example.com"));
         assertTrue(installCommand.endsWith("--insecure"));
+        String installCommandWindows = data.path("installCommandWindows").asText();
+        assertTrue(installCommandWindows.startsWith(
+                "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& { "));
+        assertTrue(installCommandWindows.contains(
+                "https://console.example.com/api/v1/public/agents/install.ps1"));
+        assertTrue(installCommandWindows.contains("-Token " + token));
+        assertTrue(installCommandWindows.contains("-Server 172.31.39.182:8443"));
+        assertTrue(installCommandWindows.contains("-Console https://console.example.com"));
+        assertTrue(installCommandWindows.endsWith("-Insecure }\""));
 
         String storedHash = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
                 "select token_hash from agent_install_token where id = ?",

@@ -25,40 +25,58 @@ import java.util.HexFormat;
 import java.util.Set;
 
 /**
- * Agent 安装包分发（免认证，T3-02）：一键安装命令先取安装脚本，再由脚本下载与当前控制台同版本的
- * cma-agent（linux amd64 / arm64）并校验 SHA-256。
+ * Agent 安装包分发（免认证，T3-02 / B-05）：一键安装命令先取安装脚本（Linux install.sh / Windows install.ps1），
+ * 再由脚本下载与当前控制台同版本的 cma-agent（linux amd64 / arm64、windows amd64）并校验 SHA-256。
  * 二进制随控制台镜像发布（与 cma-node 共用 node-dist 目录），SaaS 与私有化都从控制台获取，不依赖外网。
  */
 @RestController
 @RequestMapping("/api/v1/public/agents")
 public class AgentDistributionController {
 
-    private static final Set<String> ARTIFACTS = Set.of("cma-agent-linux-amd64", "cma-agent-linux-arm64");
+    private static final Set<String> ARTIFACTS = Set.of(
+            "cma-agent-linux-amd64", "cma-agent-linux-arm64", "cma-agent-windows-amd64.exe");
     private static final String SHA256_SUFFIX = ".sha256";
 
     private final Path distDir;
     private final String installScript;
+    private final String installScriptPs1;
 
     public AgentDistributionController(
             @Value("${cma.agent.agent-dist-dir:${cma.node-gateway.node-dist-dir:node-dist}}") String distDir,
-            @Value("classpath:com/cma/discovery/api/agent-install.sh") Resource script) throws IOException {
+            @Value("classpath:com/cma/discovery/api/agent-install.sh") Resource script,
+            @Value("classpath:com/cma/discovery/api/agent-install.ps1") Resource ps1Script) throws IOException {
         String dir = distDir == null || distDir.isBlank() ? "node-dist" : distDir.trim();
         this.distDir = Path.of(dir).toAbsolutePath().normalize();
         this.installScript = script.getContentAsString(StandardCharsets.UTF_8);
+        this.installScriptPs1 = ps1Script.getContentAsString(StandardCharsets.UTF_8);
     }
 
-    /** 一键安装脚本；目标主机用 curl 获取后执行。 */
+    /** Linux 一键安装脚本；目标主机用 curl 获取后执行。 */
     @GetMapping("/install.sh")
     public ResponseEntity<String> installScript() {
+        requireAllArtifacts();
+        return ResponseEntity.ok()
+                .contentType(new MediaType("text", "x-shellscript", StandardCharsets.UTF_8))
+                .cacheControl(CacheControl.noStore())
+                .body(installScript);
+    }
+
+    /** Windows 一键安装脚本（PowerShell）；目标主机用 Invoke-RestMethod 获取后执行。 */
+    @GetMapping("/install.ps1")
+    public ResponseEntity<String> installScriptPs1() {
+        requireAllArtifacts();
+        return ResponseEntity.ok()
+                .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                .cacheControl(CacheControl.noStore())
+                .body(installScriptPs1);
+    }
+
+    private void requireAllArtifacts() {
         for (String artifact : ARTIFACTS) {
             if (!Files.isRegularFile(distDir.resolve(artifact))) {
                 throw new BizException(ErrorCode.AGENT_DIST_UNAVAILABLE);
             }
         }
-        return ResponseEntity.ok()
-                .contentType(new MediaType("text", "x-shellscript", StandardCharsets.UTF_8))
-                .cacheControl(CacheControl.noStore())
-                .body(installScript);
     }
 
     /** Agent 二进制或其 SHA-256 校验和（`<artifact>.sha256`） */

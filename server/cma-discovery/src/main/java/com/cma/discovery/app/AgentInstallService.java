@@ -112,7 +112,7 @@ public class AgentInstallService {
     }
 
     public record CreatedInstallToken(UUID id, String token, Instant expiresAt, int maxUses,
-                                      String serverAddr, String installCommand) {
+                                      String serverAddr, String installCommand, String installCommandWindows) {
     }
 
     public record DeployCommand(UUID nodeId, String method, List<String> targets, String credentialAlias,
@@ -179,13 +179,25 @@ public class AgentInstallService {
                 + " | sudo bash -s -- --token " + plainToken
                 + " --server " + serverAddr + " --console " + consoleUrl
                 + (insecure ? " --insecure" : "");
+        String installCommandWindows = "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& { "
+                + (insecure
+                ? "[System.Net.ServicePointManager]::ServerCertificateValidationCallback = { 1 -eq 1 }; "
+                : "")
+                + "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing '"
+                + consoleUrl + "/api/v1/public/agents/install.ps1')))"
+                + " -Token " + plainToken
+                + " -Server " + serverAddr
+                + " -Console " + consoleUrl
+                + (insecure ? " -Insecure" : "")
+                + " }\"";
 
         auditService.record(tenantId, actor, projectId, AuditActions.AGENT_INSTALL_TOKEN,
                 record.id().toString(), Map.of(
                         "nodeId", nodeId == null ? "" : nodeId.toString(),
                         "maxUses", maxUses,
                         "expiresAt", expiresAt.toString()));
-        return new CreatedInstallToken(record.id(), plainToken, expiresAt, maxUses, serverAddr, installCommand);
+        return new CreatedInstallToken(record.id(), plainToken, expiresAt, maxUses, serverAddr,
+                installCommand, installCommandWindows);
     }
 
     public AgentDeployResult deploy(UUID tenantId, UUID projectId, UUID actor, DeployCommand command) {
