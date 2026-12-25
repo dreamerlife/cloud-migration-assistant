@@ -53,7 +53,7 @@ func main() {
 	tokenFile := flag.String("token-file", "", "安装令牌文件路径（T3-02 安装脚本写入，T3-03 用于换取 Agent 证书）")
 	serviceUnit := flag.String("service-unit", "", "systemd 服务单元文件路径（远程 uninstall 清理，可空）")
 	configInterval := flag.Duration("config-interval", 5*time.Minute, "本机配置项（PRD 3.2.1）采集上报间隔，0 表示关闭")
-	diskPath := flag.String("disk-path", "/", "磁盘使用率采样挂载点")
+	diskPath := flag.String("disk-path", "", "磁盘使用率采样位置（空则 Linux/darwin 为 /，Windows 为 C:\\）")
 	interval := flag.Duration("interval", 10*time.Second, "性能采样间隔")
 	pollInterval := flag.Duration("poll-interval", time.Second, "连接轮询间隔")
 	enableEBPF := flag.Bool("enable-ebpf", true, "内核 >= 4.18 时尝试启用 eBPF 短连接补充（失败自动回退轮询）")
@@ -245,23 +245,11 @@ func main() {
 	}
 
 	procRoot := filepath.Dir(cfg.ProcNetDir)
-	sampler := &agent.MetricSampler{}
+	platformSampler := agent.NewPlatformMetricSampler(cfg.ProcNetDir)
 	connFilter := agent.NewConnectionFilter()
 	sampleOnce := func() {
 		now := time.Now()
-		readOptional := func(path string) []byte {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return nil
-			}
-			return data
-		}
-		statData := readOptional(filepath.Join(procRoot, "stat"))
-		memData := readOptional(filepath.Join(procRoot, "meminfo"))
-		diskData := readOptional(filepath.Join(procRoot, "diskstats"))
-		netData := readOptional(filepath.Join(cfg.ProcNetDir, "dev"))
-		diskUsed := agent.DiskUsagePercent(*diskPath)
-		samples, err := sampler.SampleFromProcData(now, statData, memData, diskData, netData, diskUsed)
+		samples, err := platformSampler.Sample(now, *diskPath)
 		if err != nil {
 			log.Printf("agent: sample metrics: %v", err)
 		}
