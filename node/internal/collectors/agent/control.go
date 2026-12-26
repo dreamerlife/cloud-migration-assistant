@@ -3,10 +3,12 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -137,22 +139,34 @@ func (h *ControlHandler) Handle(action string) error {
 		}
 		return nil
 	case ControlActionUninstall:
+		// 校验全部归属后才允许改变服务或文件。绝不递归删除调用方传入的路径。
+		if err := checkAgentDir(h.WorkDir, "work"); err != nil {
+			return err
+		}
+		if err := checkAgentDir(h.ConfigDir, "config"); err != nil {
+			return err
+		}
+		if h.ServiceUnit != "" && (h.WindowsServiceName != "" || filepath.Base(h.ServiceUnit) != "cma-agent.service") {
+			return errors.New("invalid agent unit")
+		}
 		rm := h.RemoveFunc
 		if rm == nil {
-			rm = os.RemoveAll
+			rm = os.Remove
 		}
 		if h.ServiceUnit != "" {
 			_ = h.systemctl("disable", filepath.Base(h.ServiceUnit))
 		}
-		if h.WorkDir != "" {
-			if err := rm(h.WorkDir); err != nil {
-				return fmt.Errorf("cleanup workdir %q: %w", h.WorkDir, err)
-			}
+		if err := h.controlPlatformUninstall(); err != nil {
+			return err
 		}
-		if h.ConfigDir != "" {
-			if err := rm(h.ConfigDir); err != nil {
-				return fmt.Errorf("cleanup config dir %q: %w", h.ConfigDir, err)
-			}
+		if h.OnStop != nil {
+			defer h.OnStop()
+		}
+		if err := cleanAgentDir(h.WorkDir, rm, "online"); err != nil {
+			return err
+		}
+		if err := cleanAgentDir(h.ConfigDir, rm, "token", "agent.key", "agent.crt", "ca.crt"); err != nil {
+			return err
 		}
 		if h.ServiceUnit != "" {
 			if err := rm(h.ServiceUnit); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -167,14 +181,64 @@ func (h *ControlHandler) Handle(action string) error {
 			}
 			_ = h.systemctl("stop", "--no-block", filepath.Base(h.ServiceUnit))
 		}
-		if err := h.controlPlatformUninstall(); err != nil {
-			return err
-		}
-		if h.OnStop != nil {
-			h.OnStop()
-		}
 		return nil
 	default:
 		return fmt.Errorf("unknown control action %q", action)
 	}
+}
+
+func checkAgentDir(dir, kind string) error {
+	if dir == "" {
+		return nil
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || filepath.Dir(dir) == dir {
+		return fmt.Errorf("unsafe agent %s directory", kind)
+	}
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("invalid agent %s directory", kind)
+	}
+	marker := filepath.Join(dir, ".cma-agent")
+	meta, err := os.Lstat(marker)
+	if err != nil || !meta.Mode().IsRegular() || meta.Size() > 16 {
+		return fmt.Errorf("unowned agent %s directory", kind)
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil || strings.TrimSpace(string(data)) != kind {
+		return fmt.Errorf("invalid agent %s marker", kind)
+	}
+	return nil
+}
+
+func cleanAgentDir(dir string, remove func(string) error, names ...string) error {
+	if dir == "" {
+		return nil
+	}
+	for _, name := range append(names, ".cma-agent") {
+		if err := remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove agent file %s: %w", name, err)
+		}
+	}
+	// 非空目录可能有客户文件，留在原处。
+	d, err := os.Open(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, readErr := d.Readdirnames(1)
+	if err := d.Close(); err != nil {
+		return err
+	}
+	if errors.Is(readErr, io.EOF) {
+		return remove(dir)
+	}
+	return readErr
 }

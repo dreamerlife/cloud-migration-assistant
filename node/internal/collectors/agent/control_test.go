@@ -30,6 +30,9 @@ func TestControlHandler(t *testing.T) {
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(workDir, ".cma-agent"), []byte("work"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	stopped := 0
 	h := &ControlHandler{
 		WorkDir: workDir,
@@ -61,6 +64,11 @@ func TestControlHandlerUninstallRemovesServiceUnit(t *testing.T) {
 	configDir := filepath.Join(dir, "config")
 	for _, path := range []string{workDir, configDir} {
 		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, kind := range map[string]string{workDir: "work", configDir: "config"} {
+		if err := os.WriteFile(filepath.Join(name, ".cma-agent"), []byte(kind), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,5 +125,40 @@ func TestControlHandlerStopDisablesSystemdService(t *testing.T) {
 	}
 	if stopped != 1 || len(calls) < 2 || calls[0][0] != "disable" || calls[1][0] != "stop" {
 		t.Fatalf("unexpected stop behavior: stopped=%d calls=%v", stopped, calls)
+	}
+}
+
+func TestUninstallRejectsUnownedDirectoryBeforeAnyChange(t *testing.T) {
+	dir := t.TempDir()
+	shared := filepath.Join(dir, "shared")
+	if err := os.Mkdir(shared, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "token"), []byte("unrelated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, unsafe := range []string{shared, filepath.Dir(dir), filepath.VolumeName(dir) + string(os.PathSeparator), "."} {
+		called := false
+		h := ControlHandler{ConfigDir: unsafe, RemoveFunc: func(string) error { called = true; return nil }}
+		if err := h.Handle(ControlActionUninstall); err == nil || called {
+			t.Fatal("unsafe path accepted")
+		}
+	}
+}
+
+func TestUninstallOnlyAgentFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{".cma-agent", "token", "agent.crt", "agent.key", "ca.crt", "business.data"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("config"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := ControlHandler{ConfigDir: dir}
+	if err := h.Handle(ControlActionUninstall); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "business.data" {
+		t.Fatal("unrelated file removed or credentials retained")
 	}
 }

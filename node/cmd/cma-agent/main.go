@@ -180,11 +180,13 @@ func main() {
 	}
 
 	// Windows 服务模式：由 SCM 启动时通过 svc.Run 接收 Stop/Shutdown 并取消运行上下文。
-	serviceDone := make(chan struct{})
-	defer close(serviceDone)
 	runningAsService := agent.IsWindowsService()
 	if runningAsService {
+		serviceDone := make(chan struct{})
+		exited := make(chan struct{})
+		defer func() { close(serviceDone); <-exited }()
 		go func() {
+			defer close(exited)
 			if err := agent.RunAsWindowsService(agent.WindowsServiceName, cancel, serviceDone); err != nil {
 				log.Printf("agent: run as windows service: %v", err)
 				cancel()
@@ -295,8 +297,9 @@ func main() {
 		notify()
 	}
 
+	var workers sync.WaitGroup
 	if !runReturned && runErr == nil {
-		go func() {
+		workers.Go(func() {
 			sampleOnce()
 			ticker := time.NewTicker(cfg.SampleInterval)
 			defer ticker.Stop()
@@ -308,10 +311,10 @@ func main() {
 					sampleOnce()
 				}
 			}
-		}()
+		})
 
 		if reporter != nil && *configInterval > 0 {
-			go func() {
+			workers.Go(func() {
 				collectConfig := func() {
 					payload, err := c.CollectHostPayload(ctx, reportHost, time.Now().UTC(),
 						agent.LocalCommandRunner{})
@@ -339,11 +342,12 @@ func main() {
 						collectConfig()
 					}
 				}
-			}()
+			})
 		}
 
 		if reporter != nil {
-			go func() {
+			workers.Go(func() {
+				online := false
 				backoff := time.Second
 				for {
 					if ctx.Err() != nil {
@@ -365,6 +369,13 @@ func main() {
 						}
 						continue
 					}
+					if runningAsService && !online && ctx.Err() == nil && reporter.Sent() > 0 && *workDir != "" {
+						if err := os.WriteFile(filepath.Join(*workDir, "online"), []byte(fmt.Sprint(os.Getpid())), 0600); err != nil {
+							log.Printf("agent: write online marker: %v", err)
+						} else {
+							online = true
+						}
+					}
 					backoff = time.Second
 					select {
 					case <-ctx.Done():
@@ -373,13 +384,16 @@ func main() {
 					case <-time.After(time.Second):
 					}
 				}
-			}()
+			})
 		}
 	}
 
 	if !runReturned {
 		runErr = <-runErrCh
 	}
+	unexpectedExit := runErr != nil && ctx.Err() == nil
+	cancel()
+	workers.Wait()
 	ended := time.Now()
 
 	if eventsFile != nil {
@@ -420,7 +434,7 @@ func main() {
 	} else {
 		fmt.Println(string(b))
 	}
-	if runErr != nil && ctx.Err() == nil {
+	if unexpectedExit {
 		log.Fatalf("collector run: %v", runErr)
 	}
 	log.Printf("agent collector stopped mode=%s events=%d stats.new=%d captured_records=%d reports_sent=%d",

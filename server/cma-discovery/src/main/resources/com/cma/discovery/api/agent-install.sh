@@ -188,7 +188,27 @@ if [ "$(id -u)" -ne 0 ] && ! command -v sudo >/dev/null 2>&1; then
 fi
 
 INSTALL_DIR="${CMA_AGENT_INSTALL_DIR:-/usr/local/bin}"
-as_root mkdir -p "$INSTALL_DIR" "$CONFIG_DIR" "$WORK_DIR"
+# 自定义目录只能是新建或由本安装器管理的专属目录。
+prepare_agent_dir() {
+  local dir="$1" kind="$2" standard="$3"
+  if [[ "$dir" != /* || "$dir" == / || "$dir" == */ || "$dir" == *//* || "/$dir/" == */../* || "/$dir/" == */./* ]] || as_root test -L "$dir"; then
+    echo "Agent 目录无效" >&2
+    exit 2
+  fi
+  if as_root test -d "$dir" && [ "$dir" != "$standard" ]; then
+    if ! as_root test -f "$dir/.cma-agent" || [ "$(as_root cat "$dir/.cma-agent")" != "$kind" ]; then
+      echo "请指定 Agent 专属目录" >&2
+      exit 2
+    fi
+  fi
+  as_root mkdir -p "$dir"
+  printf '%s\n' "$kind" > "$TMP_DIR/marker"
+  as_root install -m 0600 "$TMP_DIR/marker" "$dir/.cma-agent"
+}
+[ "$CONFIG_DIR" != "$WORK_DIR" ] || { echo "配置目录与工作目录不能相同" >&2; exit 2; }
+prepare_agent_dir "$CONFIG_DIR" config /etc/cma-agent
+prepare_agent_dir "$WORK_DIR" work /var/lib/cma-agent
+as_root mkdir -p "$INSTALL_DIR"
 as_root install -m 0755 "$TMP_DIR/cma-agent" "$INSTALL_DIR/cma-agent"
 as_root chmod 0700 "$CONFIG_DIR"
 TOKEN_FILE="$CONFIG_DIR/token"

@@ -19,6 +19,7 @@ type mockAgentServer struct {
 	received []*nodev1.AgentReport
 	action   string
 	ackErr   error
+	reject   bool
 }
 
 func (m *mockAgentServer) Report(stream nodev1.AgentService_ReportServer) error {
@@ -32,7 +33,7 @@ func (m *mockAgentServer) Report(stream nodev1.AgentService_ReportServer) error 
 	if m.ackErr != nil {
 		return m.ackErr
 	}
-	return stream.SendAndClose(&nodev1.AgentAck{Ok: true, ControlAction: m.action})
+	return stream.SendAndClose(&nodev1.AgentAck{Ok: !m.reject, ControlAction: m.action})
 }
 
 func TestReporterFlushOnceAndControl(t *testing.T) {
@@ -143,6 +144,11 @@ func TestReporterAckFailureRequeuesAllUnconfirmedReportsInOrder(t *testing.T) {
 	// 失败重试期间新采样继续入队，重试应保持旧批次在前、新批次在后。
 	r.Enqueue(&nodev1.AgentReport{HostIp: "10.0.0.10", CollectedAt: 103})
 	mock.ackErr = nil
+	mock.reject = true
+	if err := r.FlushOnce(context.Background(), Capabilities{OS: "windows"}); err == nil || r.Sent() != 0 || r.QueueLen() != 3 {
+		t.Fatal("negative ack counted as online")
+	}
+	mock.reject = false
 	mock.received = nil
 	if err := r.FlushOnce(context.Background(), Capabilities{OS: "linux"}); err != nil {
 		t.Fatalf("retry FlushOnce: %v", err)
@@ -172,6 +178,9 @@ func TestReporterUninstallControlAction(t *testing.T) {
 	dir := t.TempDir()
 	workDir := filepath.Join(dir, "work")
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, ".cma-agent"), []byte("work"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	stopped := false

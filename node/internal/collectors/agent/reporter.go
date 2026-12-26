@@ -217,6 +217,10 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 		requeue(batch)
 		return err
 	}
+	if !ack.GetOk() {
+		requeue(batch)
+		return fmt.Errorf("agent: report rejected")
+	}
 	if needCap {
 		r.sentMu.Lock()
 		r.sentCap = true

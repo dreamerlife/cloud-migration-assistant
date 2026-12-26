@@ -58,14 +58,15 @@ func InstallWindowsService(exePath string, args []string) error {
 		return fmt.Errorf("open existing service: %w", openErr)
 	}
 
-	if _, err := m.CreateService(WindowsServiceName, exePath, mgr.Config{
+	created, err := m.CreateService(WindowsServiceName, exePath, mgr.Config{
 		StartType:   mgr.StartAutomatic,
 		DisplayName: windowsServiceDisplayName,
 		Description: windowsServiceDescription,
-	}, args...); err != nil {
+	}, args...)
+	if err != nil {
 		return fmt.Errorf("create service: %w", err)
 	}
-	return nil
+	return created.Close()
 }
 
 // serviceCommandLine 按 Windows 命令行转义规则拼装服务二进制路径与启动参数。
@@ -94,10 +95,22 @@ func UninstallWindowsService() error {
 	}
 	defer func() { _ = s.Close() }()
 
-	_ = disableWindowsService(s)
-	if st, qErr := s.Query(); qErr == nil && st.State != svc.Stopped {
-		_, _ = s.Control(svc.Stop)
-		waitForServiceStopped(s, windowsServiceStopTimeout)
+	if err := disableWindowsService(s); err != nil {
+		return err
+	}
+	st, err := s.Query()
+	if err != nil {
+		return err
+	}
+	if st.State != svc.Stopped {
+		if st.State != svc.StopPending {
+			if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+				return err
+			}
+		}
+		if !waitForServiceStopped(s, windowsServiceStopTimeout) {
+			return errors.New("service stop timeout")
+		}
 	}
 	if err := s.Delete(); err != nil {
 		return fmt.Errorf("delete service: %w", err)
@@ -145,32 +158,44 @@ func (h *windowsServiceHandler) Execute(_ []string, requests <-chan svc.ChangeRe
 	const accepted = svc.AcceptStop | svc.AcceptShutdown
 	status <- svc.Status{State: svc.StartPending}
 	status <- svc.Status{State: svc.Running, Accepts: accepted}
-	for req := range requests {
-		switch req.Cmd {
-		case svc.Interrogate:
-			status <- req.CurrentStatus
-		case svc.Stop, svc.Shutdown:
+	for {
+		select {
+		case <-h.finished:
 			status <- svc.Status{State: svc.StopPending}
-			if h.onStop != nil {
-				h.onStop()
-			}
-			if h.finished != nil {
-				select {
-				case <-h.finished:
-				case <-time.After(windowsServiceExitWait):
-				}
-			}
-			status <- svc.Status{State: svc.Stopped}
 			return false, 0
-		default:
-			status <- req.CurrentStatus
+		case req, ok := <-requests:
+			if !ok {
+				return false, 1
+			}
+			switch req.Cmd {
+			case svc.Interrogate:
+				status <- req.CurrentStatus
+			case svc.Stop, svc.Shutdown:
+				status <- svc.Status{State: svc.StopPending}
+				if h.onStop != nil {
+					h.onStop()
+				}
+				if h.finished != nil {
+					select {
+					case <-h.finished:
+					case <-time.After(windowsServiceExitWait):
+						return false, 1
+					}
+				}
+				// svc.Run 在 Execute 返回时向 SCM 唯一一次报告 Stopped。
+				return false, 0
+			default:
+				status <- req.CurrentStatus
+			}
 		}
 	}
-	return false, 0
 }
 
-// controlPlatformStop 远程 stop：禁用服务启动并请求 SCM 停止（仅 Windows 服务模式有效）。
-func (h *ControlHandler) controlPlatformStop() error {
+// 远程控制不向自身发送 Stop。先提交 SCM 变更，再由 Handle 取消主流程。
+func (h *ControlHandler) controlPlatformStop() error      { return h.updateWindowsService(false) }
+func (h *ControlHandler) controlPlatformUninstall() error { return h.updateWindowsService(true) }
+
+func (h *ControlHandler) updateWindowsService(uninstall bool) error {
 	if h.WindowsServiceName == "" {
 		return nil
 	}
@@ -190,36 +215,10 @@ func (h *ControlHandler) controlPlatformStop() error {
 	if err := disableWindowsService(s); err != nil {
 		return err
 	}
-	if st, qErr := s.Query(); qErr == nil && st.State != svc.Stopped {
-		_, _ = s.Control(svc.Stop)
-	}
-	return nil
-}
-
-// controlPlatformUninstall 远程 uninstall：禁用并删除服务记录（工作目录与配置目录由 Handle 清理）。
-func (h *ControlHandler) controlPlatformUninstall() error {
-	if h.WindowsServiceName == "" {
-		return nil
-	}
-	m, err := mgr.Connect()
-	if err != nil {
-		return fmt.Errorf("connect service manager: %w", err)
-	}
-	defer func() { _ = m.Disconnect() }()
-	s, err := m.OpenService(h.WindowsServiceName)
-	if err != nil {
-		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-			return nil
+	if uninstall {
+		if err := s.Delete(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
+			return fmt.Errorf("delete service: %w", err)
 		}
-		return fmt.Errorf("open service: %w", err)
-	}
-	defer func() { _ = s.Close() }()
-	_ = disableWindowsService(s)
-	if st, qErr := s.Query(); qErr == nil && st.State != svc.Stopped {
-		_, _ = s.Control(svc.Stop)
-	}
-	if err := s.Delete(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
-		return fmt.Errorf("delete service: %w", err)
 	}
 	return nil
 }
