@@ -2,17 +2,14 @@
 
 package agent
 
-// windowsNoEBPFReason Windows 首版采用 1 秒 poll 采集，不启用 eBPF 补充（与 PRD/ADR-10 口径一致）。
-const windowsNoEBPFReason = "windows_no_ebpf"
-
 // probePlatformCapabilities Windows：固定 poll 模式，上报回退原因 windows_no_ebpf。
 func (c *Collector) probePlatformCapabilities(caps Capabilities, _ KernelVersion, _ error) (Capabilities, ebpfSource) {
 	caps.ProcNetAvailable = false
 	caps.SockDiagAvailable = false
-	caps.EBPF = EBPFCapability{KernelEligible: false, Active: false, Reason: windowsNoEBPFReason}
+	caps.EBPF = EBPFCapability{KernelEligible: false, Active: false, Reason: WindowsNoEBPFReason}
 	caps.Mode = ModePoll
 	caps.Fallback = true
-	caps.FallbackReason = windowsNoEBPFReason
+	caps.FallbackReason = WindowsNoEBPFReason
 	return caps, nil
 }
 

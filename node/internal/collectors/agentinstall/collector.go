@@ -179,15 +179,13 @@ func (c *Collector) collectLinux(ctx context.Context, req executor.Request, sess
 	installRes, err := session.Exec(ctx, installCmd, false)
 	audit = append(audit, auditEntry(req, maskToken(installCmd, req.InstallToken), installRes, err, now))
 	if err != nil || installRes.ExitCode != 0 {
-		return executor.CollectResult{Audits: audit}, fmt.Errorf("agentinstall: install failed: %s",
-			commandFailure(installRes, err))
+		return executor.CollectResult{Audits: audit}, commandFailure("Agent 安装", installRes, err)
 	}
 	capCmd := c.agentPath() + " --capabilities"
 	capRes, err := session.Exec(ctx, capCmd, false)
 	audit = append(audit, auditEntry(req, capCmd, capRes, err, now))
 	if err != nil || capRes.ExitCode != 0 {
-		return executor.CollectResult{Audits: audit}, fmt.Errorf("agentinstall: capabilities probe failed: %s",
-			commandFailure(capRes, err))
+		return executor.CollectResult{Audits: audit}, commandFailure("探测 Agent 能力", capRes, err)
 	}
 	caps, err := agent.ParseCapabilitiesJSON(capRes.Stdout)
 	if err != nil {
@@ -255,19 +253,18 @@ func (c *Collector) collectWindows(ctx context.Context, req executor.Request, se
 	installRes, execErr := session.Exec(ctx, installCmd, false)
 	audit = append(audit, auditEntry(req, maskToken(installCmd, req.InstallToken), installRes, execErr, now))
 	if execErr != nil || installRes.ExitCode != 0 {
-		return executor.CollectResult{Audits: audit}, fmt.Errorf("agentinstall: install failed: %s",
-			commandFailure(installRes, execErr))
+		return executor.CollectResult{Audits: audit}, commandFailure("Agent 安装", installRes, execErr)
 	}
 	capCmd := "& '" + c.windowsAgentPath() + "' --capabilities"
 	capRes, capErr := session.Exec(ctx, capCmd, false)
 	audit = append(audit, auditEntry(req, capCmd, capRes, capErr, now))
 	if capErr != nil || capRes.ExitCode != 0 {
-		return executor.CollectResult{Audits: audit}, fmt.Errorf("agentinstall: capabilities probe failed: %s",
-			commandFailure(capRes, capErr))
+		return executor.CollectResult{Audits: audit}, commandFailure("探测 Agent 能力", capRes, capErr)
 	}
 	caps, err := agent.ParseCapabilitiesJSON(capRes.Stdout)
-	if err != nil {
-		return executor.CollectResult{Audits: audit}, err
+	if err != nil || caps.OS != "windows" || caps.Arch != arch || caps.Mode != agent.ModePoll || !caps.Fallback || caps.FallbackReason != agent.WindowsNoEBPFReason || caps.EBPF.Active {
+		audit[len(audit)-1].Result = executor.AuditResultError
+		return executor.CollectResult{Audits: audit}, errors.New("Windows Agent 能力探测结果无效")
 	}
 	decision := agent.PlanInstall(info.Caption, info.Version, arch, &caps)
 	return executor.CollectResult{
@@ -394,18 +391,12 @@ func auditEntry(req executor.Request, command string, res executor.CommandResult
 	}
 }
 
-func commandFailure(res executor.CommandResult, err error) string {
+// 远程输出和传输异常可能回显整条安装命令。只传递固定动作、退出码和结构化原因。
+func commandFailure(action string, res executor.CommandResult, err error) error {
 	if err != nil {
-		return err.Error()
+		return executor.NewFailure(executor.DefaultClassifier{}.Classify(err), errors.New(action+"失败，远程执行异常"))
 	}
-	detail := strings.TrimSpace(string(res.Stderr))
-	if detail == "" {
-		detail = fmt.Sprintf("exit code %d", res.ExitCode)
-	}
-	if len(detail) > 200 {
-		detail = detail[:200]
-	}
-	return detail
+	return fmt.Errorf("%s失败，退出码 %d", action, res.ExitCode)
 }
 
 func probeLinuxOS(ctx context.Context, exec executor.CommandRunner) (string, string) {
@@ -466,9 +457,9 @@ func parseRedHatRelease(output string) (string, string) {
 
 func windowsArch(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "64-bit", "amd64", "x86_64":
+	case "64-bit", "64bit", "64 位", "64位", "x64", "amd64", "x86_64":
 		return "x86_64"
-	case "32-bit", "x86":
+	case "32-bit", "32bit", "32 位", "32位", "x86":
 		return "i686"
 	default:
 		return raw

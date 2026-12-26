@@ -9,6 +9,9 @@ import (
 )
 
 const (
+	// WindowsNoEBPFReason 是 Windows 安装探测和上报共用的回退原因。
+	WindowsNoEBPFReason = "windows_no_ebpf"
+
 	// InstallActionInstall 执行 Agent 安装。
 	InstallActionInstall = "install"
 	// InstallActionSkipAgentless 3.2.2 不支持的系统，跳过安装并自动改用无代理采集。
@@ -58,32 +61,35 @@ func CheckOSSupport(osName, osVersion, arch string) OSSupportResult {
 
 	if strings.Contains(combined, "centos") {
 		if major, ok := parseMajor(normVer); ok && major <= 6 {
-			return OSSupportResult{Supported: false, Reason: fmt.Sprintf("PRD 3.2.2 不支持 %s %s", osName, osVersion)}
+			return OSSupportResult{Supported: false, Reason: fmt.Sprintf("不支持在 %s %s 上安装 Agent", osName, osVersion)}
 		}
 		if major, ok := parseMajorAfter(combined, "centos"); ok && major <= 6 {
-			return OSSupportResult{Supported: false, Reason: fmt.Sprintf("PRD 3.2.2 不支持 %s %s", osName, osVersion)}
+			return OSSupportResult{Supported: false, Reason: fmt.Sprintf("不支持在 %s %s 上安装 Agent", osName, osVersion)}
 		}
 	}
 
 	if strings.Contains(combined, "rhel") || strings.Contains(combined, "red hat") {
 		if major, ok := parseMajor(normVer); ok && major <= 6 {
-			return OSSupportResult{Supported: false, Reason: fmt.Sprintf("PRD 3.2.2 不支持 %s %s", osName, osVersion)}
+			return OSSupportResult{Supported: false, Reason: fmt.Sprintf("不支持在 %s %s 上安装 Agent", osName, osVersion)}
 		}
 		if strings.Contains(combined, "rhel") {
 			if major, ok := parseMajorAfter(combined, "rhel"); ok && major <= 6 {
-				return OSSupportResult{Supported: false, Reason: fmt.Sprintf("PRD 3.2.2 不支持 %s %s", osName, osVersion)}
+				return OSSupportResult{Supported: false, Reason: fmt.Sprintf("不支持在 %s %s 上安装 Agent", osName, osVersion)}
 			}
 		}
 		if strings.Contains(combined, "red hat") {
 			if major, ok := parseMajorAfter(combined, "red hat"); ok && major <= 6 {
-				return OSSupportResult{Supported: false, Reason: fmt.Sprintf("PRD 3.2.2 不支持 %s %s", osName, osVersion)}
+				return OSSupportResult{Supported: false, Reason: fmt.Sprintf("不支持在 %s %s 上安装 Agent", osName, osVersion)}
 			}
 		}
 	}
 
 	if strings.Contains(combined, "windows") {
+		if normArch != "x86_64" && normArch != "amd64" || normVer == "6.2" || strings.HasPrefix(normVer, "6.2.") {
+			return OSSupportResult{Reason: "系统版本或架构不支持安装 Agent"}
+		}
 		if year, ok := parseWindowsServerYear(combined); ok && year <= 2008 {
-			return OSSupportResult{Supported: false, Reason: fmt.Sprintf("PRD 3.2.2 不支持 %s %s", osName, osVersion)}
+			return OSSupportResult{Supported: false, Reason: fmt.Sprintf("不支持在 %s %s 上安装 Agent", osName, osVersion)}
 		}
 	}
 
@@ -96,12 +102,8 @@ func ParseCapabilitiesJSON(raw []byte) (Capabilities, error) {
 	if err := json.Unmarshal(raw, &caps); err != nil {
 		return Capabilities{}, fmt.Errorf("agent: parse capabilities json: %w", err)
 	}
-	if caps.Mode == "" {
-		if caps.Fallback {
-			caps.Mode = ModePoll
-		} else {
-			caps.Mode = ModeEBPFPoll
-		}
+	if caps.Mode != ModePoll && caps.Mode != ModeEBPFPoll {
+		return Capabilities{}, fmt.Errorf("Agent 能力探测未返回有效模式")
 	}
 	return caps, nil
 }

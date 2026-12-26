@@ -111,6 +111,7 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 
 - 节点按 vault 凭据类型选择传输通道：`winrm_password` 走 WinRM（T2-05），其余走 SSH（T2-03，支持 T2-04 多级跳板机）。
 - 安装脚本从控制台 `/api/v1/public/agents/install.sh` 获取，下载同版本 `cma-agent` 并校验 SHA-256，写入安装令牌文件与 systemd 服务单元（`--token-file`）。
+- 安装与能力探测异常只上报固定动作、结构化原因或退出码，禁止透传可能回显令牌的远端错误。任务失败详情按 UTF-8 字符边界限制为 300 字节。终态入队最多尝试 3 次，持续失败保留已有检查点并告警，取消任务保留检查点。
 - 节点执行安装动作与 `--capabilities` 探测时生成 `AuditEntry`（命令中令牌以 `***` 脱敏）随 `AuditBatch` 上报；`result` 取 `ok` / `error`。
 - `AgentInstallBatch` 按 `(node_id, seq)` 幂等入账；重复序号不重复创建回退任务。
 

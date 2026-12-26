@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	nodev1 "cma/node/internal/pb/nodev1"
 	"cma/node/internal/whitelist"
@@ -254,15 +256,17 @@ func (e *Executor) Run(ctx context.Context, task Task) Summary {
 	e.emitTaskEvent(task.TaskID, StatusRunning, percentOf(skipped, total), nil)
 	if total == 0 {
 		summary.Status = StatusCompleted
-		tracker.delete()
-		e.emitTaskEvent(task.TaskID, StatusCompleted, 100, nil)
+		if e.emitTaskEvent(task.TaskID, StatusCompleted, 100, nil) {
+			tracker.delete()
+		}
 		return summary
 	}
 	if len(pending) == 0 {
 		summary.Completed = total
 		summary.Status = StatusCompleted
-		tracker.delete()
-		e.emitTaskEvent(task.TaskID, StatusCompleted, 100, nil)
+		if e.emitTaskEvent(task.TaskID, StatusCompleted, 100, nil) {
+			tracker.delete()
+		}
 		return summary
 	}
 
@@ -324,19 +328,18 @@ func (e *Executor) Run(ctx context.Context, task Task) Summary {
 		summary.Connections += len(out.result.Connections)
 		summary.Audits += len(out.audits)
 	}
-	processed := int(atomic.LoadInt32(&done))
+	percent := 100
 	switch {
 	case ctx.Err() != nil:
 		summary.Status = StatusCancelled
-		e.emitTaskEvent(task.TaskID, StatusCancelled, percentOf(processed, total), failures)
+		percent = percentOf(int(atomic.LoadInt32(&done)), total)
 	case summary.Failed > 0 && summary.Completed == 0:
 		summary.Status = StatusFailed
-		tracker.delete()
-		e.emitTaskEvent(task.TaskID, StatusFailed, 100, failures)
 	default:
 		summary.Status = StatusCompleted
+	}
+	if e.emitTaskEvent(task.TaskID, summary.Status, percent, failures) && summary.Status != StatusCancelled {
 		tracker.delete()
-		e.emitTaskEvent(task.TaskID, StatusCompleted, 100, failures)
 	}
 	return summary
 }
@@ -399,9 +402,13 @@ func (e *Executor) failure(target string, err error) *Failure {
 	reason := e.opts.Classifier.Classify(err)
 	detail := ""
 	if err != nil {
-		detail = err.Error()
+		detail = strings.ToValidUTF8(err.Error(), "�")
 		if len(detail) > 300 {
-			detail = detail[:300]
+			end := 300
+			for !utf8.RuneStart(detail[end]) {
+				end--
+			}
+			detail = detail[:end]
 		}
 	}
 	return &Failure{Target: target, Reason: string(reason), Detail: detail}
@@ -418,14 +425,25 @@ func (e *Executor) emit(body *nodev1.NodeMessage) bool {
 	return true
 }
 
-func (e *Executor) emitTaskEvent(taskID, status string, percent int, failures []Failure) {
+func (e *Executor) emitTaskEvent(taskID, status string, percent int, failures []Failure) bool {
 	event := &nodev1.TaskEvent{TaskId: taskID, Status: status, Percent: int32(percent)}
 	for _, failure := range failures {
 		event.Failures = append(event.Failures, &nodev1.HostFailure{
 			Target: failure.Target, Reason: failure.Reason, Detail: failure.Detail,
 		})
 	}
-	e.emit(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_TaskEvent{TaskEvent: event}})
+	msg := &nodev1.NodeMessage{Body: &nodev1.NodeMessage_TaskEvent{TaskEvent: event}}
+	if status == StatusRunning {
+		return e.emit(msg)
+	}
+	// 终态先入队再清检查点。持久化持续失败时保留恢复边界。
+	for attempt := 0; attempt < 3; attempt++ {
+		if e.emit(msg) {
+			return true
+		}
+	}
+	e.opts.Logf("executor: task %s terminal event %s not persisted", taskID, status)
+	return false
 }
 
 func (e *Executor) emitHostResults(taskID string, out outcome) bool {

@@ -114,6 +114,7 @@
 - db-sync 升级 Debezium 2.7.3.Final → 3.7.1.Final，移除 Kafka/Guava/protobuf 等旧依赖覆盖，仅保留 Jackson 2.21.7、lz4-java 1.11.4、snappy-java 1.1.10.9、Jetty 12.0.36 四组修复覆盖；`.trivyignore` 删除 Jetty 9.4 的 `CVE-2026-2332`、`CVE-2026-10050` 两条豁免；Trivy HIGH/CRITICAL 扫描通过（T0-08）
 
 ### 修复
+- **安装失败与终态上报（B-06、D-03）** SSH / WinRM 安装失败仅返回受控原因和退出码。任务详情安全截断中文，终态持久化后再清理检查点。识别本地化位数并拒绝缺失或矛盾的 Windows 能力报告。
 
 - 主机详情云盘回退修复（T3-16、D-02，2026-12-22）：`HostQueryService` 在主机快照无 OS 磁盘信息（如纯云 API 同步主机）时，按快照 `cloud.provider/region/instance_id` 从 `cloud_resource(kind=disk)` 回填同实例云盘到主机详情磁盘列表，保留原有 OS 磁盘优先逻辑；补充 `HostQueryServiceTest` 覆盖云盘回填与 OS 磁盘优先不查询云资源
 - Agent 一键安装命令地址与证书修复（T3-02，2026-12-21）：新增 `GET /api/v1/projects/{projectId}/agents/install-info` 返回 `{ serverAddr, consoleUrl, insecure }`，前端在 Agent 一键安装表单展示并提交「Agent 接入地址」与「控制台证书 跳过校验」，`consoleUrl` 始终取当前 `window.location.origin`；`AgentInstallService` 移除 `127.0.0.1:8443` / `http://127.0.0.1:8080` 静默默认值，请求与配置均缺失时返回 `40001`，新增 `cma.agent.default-insecure`（`CMA_AGENT_DEFAULT_INSECURE`）与请求 `insecure` 字段，`insecure=true` 时命令带 `curl -fsSL -k` 与 `--insecure`；节点侧 `agentInstallConsoleURL` 回退去掉 gRPC 端口（不再生成 `https://<host>:9090`），批量下发 `buildInstallCommand` 在 `insecure=true` 时为外层 `curl` 加 `-k`；`deploy/aws/deploy-app.sh` 在 `.env` 缺失时按 EC2 公网域名自动写入 `CMA_AGENT_DEFAULT_CONSOLE_URL`，compose/Helm/`.env.example` 同步 `CMA_AGENT_DEFAULT_INSECURE`；补 Java 单测/`AgentInstallIT`、Go 单测与文档（`docs/api/endpoints.md`、`docs/ops/configuration.md`、`docs/ops/deployment.md`、`deploy/aws/README.md`）
