@@ -94,7 +94,7 @@ func credentialError(format string, args ...any) error {
 }
 
 type psRunner interface {
-	RunPSWithContext(ctx context.Context, command string) (string, string, int, error)
+	RunPSWithContextWithString(ctx context.Context, command string, stdin string) (string, string, int, error)
 }
 
 // winrmSession 支持 5985/5986 自动尝试：显式端口时只尝试该端口；未指定端口时先 5985 HTTP，
@@ -109,6 +109,11 @@ func (s *winrmSession) OS() string   { return "windows" }
 func (s *winrmSession) Close() error { return nil }
 
 func (s *winrmSession) Exec(ctx context.Context, command string, _ bool) (executor.CommandResult, error) {
+	return s.ExecWithInput(ctx, command, "")
+}
+
+// ExecWithInput 将安装令牌通过标准输入送入目标进程，避免出现在命令行和进程快照。
+func (s *winrmSession) ExecWithInput(ctx context.Context, command, input string) (executor.CommandResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	order := make([]int, 0, len(s.runners))
@@ -122,7 +127,7 @@ func (s *winrmSession) Exec(ctx context.Context, command string, _ bool) (execut
 	}
 	var lastErr error
 	for pos, idx := range order {
-		stdout, stderr, code, err := s.runners[idx].RunPSWithContext(ctx, command)
+		stdout, stderr, code, err := s.runners[idx].RunPSWithContextWithString(ctx, command, input)
 		if err != nil {
 			classified := classifyWinRMError(ctx, err)
 			lastErr = classified

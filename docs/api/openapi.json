@@ -1104,6 +1104,16 @@
         "responses" : {
           "200" : {
             "description" : "OK",
+            "headers" : {
+              "X-Content-SHA256" : {
+                "description" : "响应体的 SHA-256 十六进制摘要",
+                "required" : true,
+                "schema" : {
+                  "type" : "string",
+                  "pattern" : "^[0-9a-f]{64}$"
+                }
+              }
+            },
             "content" : {
               "*/*" : {
                 "schema" : {
@@ -1122,6 +1132,16 @@
         "responses" : {
           "200" : {
             "description" : "OK",
+            "headers" : {
+              "X-Content-SHA256" : {
+                "description" : "响应体的 SHA-256 十六进制摘要",
+                "required" : true,
+                "schema" : {
+                  "type" : "string",
+                  "pattern" : "^[0-9a-f]{64}$"
+                }
+              }
+            },
             "content" : {
               "text/plain" : {
                 "schema" : {

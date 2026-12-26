@@ -16,7 +16,7 @@ public final class AgentOsSupport {
 
     private static final Pattern MAJOR_VERSION = Pattern.compile("\\d+");
     private static final Set<String> ARCH_32_BIT = Set.of(
-            "i386", "i486", "i586", "i686", "x86", "32", "32-bit", "32bit",
+            "i386", "i486", "i586", "i686", "x86", "32", "32-bit", "32bit", "32 位", "32位",
             "ia32", "arm", "armv6", "armv7", "armv7l");
 
     private AgentOsSupport() {}
@@ -49,7 +49,7 @@ public final class AgentOsSupport {
                 major = majorAfter(combined, "centos");
             }
             if (major != null && major <= 6) {
-                return SupportResult.unsupported("PRD 3.2.2 不支持 " + display(osName, osVersion));
+                return SupportResult.unsupported("不支持安装 Agent 的系统为 " + display(osName, osVersion));
             }
         }
 
@@ -62,14 +62,14 @@ public final class AgentOsSupport {
                 major = majorAfter(combined, "red hat");
             }
             if (major != null && major <= 6) {
-                return SupportResult.unsupported("PRD 3.2.2 不支持 " + display(osName, osVersion));
+                return SupportResult.unsupported("不支持安装 Agent 的系统为 " + display(osName, osVersion));
             }
         }
 
         if (combined.contains("windows")) {
             Integer year = windowsServerYear(combined);
-            if (year != null && year <= 2008) {
-                return SupportResult.unsupported("PRD 3.2.2 不支持 " + display(osName, osVersion));
+            if ((year != null && year <= 2008) || normVer.equals("6.2") || normVer.startsWith("6.2.")) {
+                return SupportResult.unsupported("不支持安装 Agent 的系统为 " + display(osName, osVersion));
             }
         }
 

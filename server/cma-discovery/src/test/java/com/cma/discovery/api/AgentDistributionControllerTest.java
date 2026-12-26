@@ -5,6 +5,7 @@ import com.cma.common.ErrorCode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 
 import java.nio.charset.StandardCharsets;
@@ -14,6 +15,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,6 +37,24 @@ class AgentDistributionControllerTest {
     }
 
     @Test
+    void packagedInstallerChecksTrustBeforeSecretsAndWaitsForAck() throws Exception {
+        String ps = new ClassPathResource("com/cma/discovery/api/agent-install.ps1")
+                .getContentAsString(StandardCharsets.UTF_8);
+        assertFalse(ps.contains("ServerCertificateValidationCallback"));
+        int protect = ps.indexOf("Initialize-AgentDirectory $ConfigDir 'config'");
+        int digest = ps.indexOf("$caResponse.Headers['X-Content-SHA256']");
+        int stop = ps.indexOf("Stop-AgentService", ps.indexOf("$capLines ="));
+        int replace = ps.indexOf("Copy-Item -LiteralPath $agentTmp");
+        int token = ps.indexOf("WriteAllText($TokenFile");
+        int start = ps.indexOf("Start-Service -Name $ServiceName");
+        int ack = ps.indexOf("Wait-AgentOnline $OnlineFile");
+        assertTrue(protect > 0 && protect < digest && digest < stop && stop < replace && replace < token);
+        assertTrue(token < start && start < ack && ack < ps.indexOf("Agent 已上线"));
+        assertTrue(ps.contains("GetAccessRules") && ps.contains("AreAccessRulesProtected"));
+        assertTrue(ps.contains("Copy-Item -LiteralPath $old -Destination $file"));
+    }
+
+    @Test
     void servesInstallScriptsAndArtifacts(@TempDir Path dir) throws Exception {
         writeAllArtifacts(dir);
         AgentDistributionController c = controller(dir);
@@ -45,6 +65,8 @@ class AgentDistributionControllerTest {
 
         var ps1 = c.installScriptPs1();
         assertEquals(PS1, ps1.getBody());
+        assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(PS1.getBytes(StandardCharsets.UTF_8))), ps1.getHeaders().getFirst("X-Content-SHA256"));
         assertTrue(ps1.getHeaders().getContentType().toString().startsWith("text/plain"));
 
         var binary = c.download("cma-agent-linux-amd64");
@@ -72,17 +94,22 @@ class AgentDistributionControllerTest {
     void missingArtifactReturnsAgentDistUnavailable(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("cma-agent-linux-amd64"), "agent-amd64");
         Files.writeString(dir.resolve("cma-agent-linux-arm64"), "agent-arm64");
-        // 缺少 cma-agent-windows-amd64.exe：两个脚本与 Windows 二进制均返回安装包不可用
         AgentDistributionController c = controller(dir);
-
-        BizException scriptErr = assertThrows(BizException.class, c::installScript);
-        assertEquals(ErrorCode.AGENT_DIST_UNAVAILABLE, scriptErr.errorCode());
+        assertEquals(SCRIPT, c.installScript().getBody());
         BizException ps1Err = assertThrows(BizException.class, c::installScriptPs1);
         assertEquals(ErrorCode.AGENT_DIST_UNAVAILABLE, ps1Err.errorCode());
         BizException winErr = assertThrows(BizException.class, () -> c.download("cma-agent-windows-amd64.exe"));
         assertEquals(ErrorCode.AGENT_DIST_UNAVAILABLE, winErr.errorCode());
         BizException unknown = assertThrows(BizException.class, () -> c.download("cma-agent-plan9-amd64"));
         assertEquals(ErrorCode.NOT_FOUND, unknown.errorCode());
+    }
+
+    @Test
+    void windowsScriptDoesNotDependOnLinuxBinaries(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("cma-agent-windows-amd64.exe"), "windows");
+        AgentDistributionController c = controller(dir);
+        assertEquals(PS1, c.installScriptPs1().getBody());
+        assertThrows(BizException.class, c::installScript);
     }
 
     @Test

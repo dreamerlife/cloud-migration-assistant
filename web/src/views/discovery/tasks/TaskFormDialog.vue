@@ -140,20 +140,29 @@
             />
           </el-form-item>
           <el-form-item label="控制台证书">
-            <el-checkbox v-model="form.agentInsecure" :disabled="!!tokenResult">跳过校验</el-checkbox>
+            <el-checkbox v-model="form.agentInsecure" :disabled="!!tokenResult">Linux 跳过校验</el-checkbox>
           </el-form-item>
           <template v-if="tokenResult">
-            <el-form-item label="Linux 安装命令">
+            <el-form-item label="Linux">
               <el-input :model-value="tokenResult.installCommand ?? ''" type="textarea" :rows="3" readonly />
             </el-form-item>
-            <el-form-item label="Windows 安装命令">
+            <el-form-item v-if="tokenResult.installCommandWindows" label="Windows">
               <el-input :model-value="tokenResult.installCommandWindows ?? ''" type="textarea" :rows="3" readonly />
             </el-form-item>
             <el-form-item label="有效期至">
               <div class="flex-c gap-2">
                 <span>{{ formatTime(tokenResult.expiresAt ?? null) }}</span>
                 <el-button link type="primary" @click="copyText(tokenResult.installCommand ?? '')">复制 Linux</el-button>
-                <el-button link type="primary" @click="copyText(tokenResult.installCommandWindows ?? '')">复制 Windows</el-button>
+                <el-tooltip :disabled="!!tokenResult.installCommandWindows" content="Windows 安装需要 HTTPS 控制台地址">
+                  <span>
+                    <el-button
+                      link
+                      type="primary"
+                      :disabled="!tokenResult.installCommandWindows"
+                      @click="copyText(tokenResult.installCommandWindows ?? '')"
+                    >复制 Windows</el-button>
+                  </span>
+                </el-tooltip>
               </div>
             </el-form-item>
           </template>

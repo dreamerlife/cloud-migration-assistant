@@ -64,6 +64,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AgentInstallIT extends IntegrationTestBase {
 
+    @Test
+    void publicAgentCaCarriesDigestOfActualBody() {
+        ResponseEntity<String> ca = rest.getForEntity("/api/v1/public/agents/ca.crt", String.class);
+        assertEquals(HttpStatus.OK, ca.getStatusCode());
+        assertTrue(ca.getBody().contains("BEGIN CERTIFICATE"));
+        assertEquals(TokenDigests.sha256Hex(ca.getBody()), ca.getHeaders().getFirst("X-Content-SHA256"));
+    }
+
     private static final String PASSWORD = "correct-horse-battery";
 
     static {
@@ -307,13 +315,14 @@ class AgentInstallIT extends IntegrationTestBase {
         assertTrue(installCommand.endsWith("--insecure"));
         String installCommandWindows = data.path("installCommandWindows").asText();
         assertTrue(installCommandWindows.startsWith(
-                "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& { "));
+                "& { "));
         assertTrue(installCommandWindows.contains(
                 "https://console.example.com/api/v1/public/agents/install.ps1"));
-        assertTrue(installCommandWindows.contains("-Token " + token));
-        assertTrue(installCommandWindows.contains("-Server 172.31.39.182:8443"));
-        assertTrue(installCommandWindows.contains("-Console https://console.example.com"));
-        assertTrue(installCommandWindows.endsWith("-Insecure }\""));
+        assertTrue(installCommandWindows.contains("-Token '" + token + "'"));
+        assertTrue(installCommandWindows.contains("-Server '172.31.39.182:8443'"));
+        assertTrue(installCommandWindows.contains("-Console 'https://console.example.com'"));
+        assertFalse(installCommandWindows.contains("-Insecure"));
+        assertTrue(installCommandWindows.contains("X-Content-SHA256"));
 
         String storedHash = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
                 "select token_hash from agent_install_token where id = ?",

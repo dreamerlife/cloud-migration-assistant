@@ -1,5 +1,6 @@
 package com.cma.nodegateway.api;
 
+import com.cma.common.TokenDigests;
 import com.cma.nodegateway.domain.NodeCertificateAuthority;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -24,9 +25,11 @@ public class AgentEnrollmentController {
 
     @GetMapping(value = "/ca.crt", produces = MediaType.TEXT_PLAIN_VALUE)
     public ResponseEntity<String> caCertificate() {
+        String pem = certificateAuthority.caCertificatePem();
         return ResponseEntity.ok()
+                .header("X-Content-SHA256", TokenDigests.sha256Hex(pem))
                 .contentType(MediaType.TEXT_PLAIN)
                 .cacheControl(CacheControl.noStore())
-                .body(certificateAuthority.caCertificatePem());
+                .body(pem);
     }
 }

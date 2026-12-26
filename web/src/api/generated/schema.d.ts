@@ -2442,6 +2442,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description 响应体的 SHA-256 十六进制摘要 */
+                    "X-Content-SHA256": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2462,6 +2464,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description 响应体的 SHA-256 十六进制摘要 */
+                    "X-Content-SHA256": string;
                     [name: string]: unknown;
                 };
                 content: {

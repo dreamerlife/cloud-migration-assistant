@@ -503,3 +503,22 @@ func TestTerminalQueueFailureKeepsCheckpointUntilPersisted(t *testing.T) {
 		t.Fatal("missing terminal event")
 	}
 }
+
+func TestInstallationTimeoutDoesNotExtendAgentlessOrExplicitLimits(t *testing.T) {
+	for _, tc := range []struct {
+		method           string
+		configured, want time.Duration
+	}{
+		{"agent", 0, 3 * time.Minute}, {"winrm", 0, DefaultHostTimeout}, {"agent", 30 * time.Second, 30 * time.Second},
+	} {
+		collector := &fakeCollector{openFn: func(ctx context.Context, req Request) (Session, error) {
+			d, ok := ctx.Deadline()
+			if !ok || time.Until(d) > tc.want || time.Until(d) < tc.want-time.Second {
+				t.Errorf("%s unexpected deadline: %v", req.Method, time.Until(d))
+			}
+			return nil, errors.New("stop after deadline check")
+		}}
+		e := New(collector, &fakeReporter{}, Options{HostTimeout: tc.configured})
+		e.runHost(context.Background(), Task{Method: tc.method}, "host")
+	}
+}

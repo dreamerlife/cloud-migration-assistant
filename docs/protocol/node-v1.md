@@ -90,9 +90,9 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 - **断点补采（T3-14）**：断网恢复后 Agent 按原始时间戳顺序重发未确认的指标报告；采集节点对早于当前时间 30 秒以上的历史指标走聚合器 `Backfill`（回溯窗口 90 分钟），已封口分钟桶直接按原始时间戳补报 `MetricBatch`，仍处于开放窗口的分钟桶合并进活跃桶；超过 90 分钟或控制台侧连续无数据超过 1 小时的时段记入 `metric_gap` 供前端标灰。
 - **能力字段**：`AgentCapabilities` 随首次成功上报发送，包含系统/架构/内核、`mode`（`ebpf+poll` 或 `poll`）、`fallback` 与 `fallback_reason`、eBPF/sock_diag/proc_net 可用性及资源上限；控制台按 `fallback=true` 在主机标记「依赖不完整」（T3-03 落库）。
 - **指标**：`MetricPoint` 的 `metric` 取 `cpu` / `mem` / `disk_iops_r` / `disk_iops_w` / `disk_bps_r` / `disk_bps_w` / `disk_used` / `net_rx` / `net_tx`，Agent 10 秒采样一次、无代理 60 秒采样一次；原始样本上报时 `avg = max = 瞬时值`，由节点侧聚合器（T3-11，`node/internal/aggregator`）按主机与 UTC 分钟桶对齐计算 `avg` / `max` 后，经 `MetricBatch`（每批 ≤ 5000 点）通过本地队列以 `seq > 0` 上报。聚合器对乱序/迟到样本设置 30 秒宽限期、90 分钟最老回溯丢弃（T3-14 断点补采窗口）、活跃桶上限（默认 20000）淘汰与入队失败重试上限（默认 50000 点）；节点关闭时优雅刷新当前所有分钟桶。
-- **连接**：TCP（`/proc/net/tcp{,6}` + `sock_diag` + eBPF 短连接）与已连接状态的 UDP（`/proc/net/udp{,6}`）；`process` 为进程名、`process_args` 为 `/proc/<pid>/cmdline` 启动参数，`protocol` 为 `tcp` / `tcp6` / `udp` / `udp6`；进程信息由 eBPF 事件的进程 ID（tgid）或 socket inode 反查 `/proc/<pid>/fd` 得到。
-- **配置项**：`host_payload_json` 与 T2-03 Linux 采集 payload 同合同（PRD 3.2.1 六类配置项），`source = agent`；由 Agent 本机经同一只读白名单执行并解析，缺失命令记入 `gaps`。
-- **远程控制**：`AgentAck.control_action` 取 `stop`（停止采集并退出）或 `uninstall`（停止并清理工作目录/证书与配置的 systemd 服务单元）；`message` 为可读说明。
+- **连接**：Linux TCP（`/proc/net/tcp{,6}` + `sock_diag` + eBPF 短连接）与已连接状态的 UDP（`/proc/net/udp{,6}`）；`process` 为进程名、`process_args` 为 `/proc/<pid>/cmdline` 启动参数，`protocol` 为 `tcp` / `tcp6` / `udp` / `udp6`；进程信息由 eBPF 事件的进程 ID（tgid）或 socket inode 反查 `/proc/<pid>/fd` 得到。
+- **配置项**：`host_payload_json` 按平台复用 Linux 或 Windows 的采集 payload 合同（PRD 3.2.1 六类配置项），`source = agent`；由 Agent 本机经同一只读白名单执行并解析，缺失命令记入 `gaps`。
+- **远程控制**：`AgentAck.control_action` 取 `stop`（停止采集并退出）或 `uninstall`（停止并清理工作目录/证书与已注册服务）；`message` 为可读说明。
 - **Windows**：原生 x86_64 Agent 上报 `poll`、`fallback=true`、`windows_no_ebpf`。TCP 取自系统连接表。UDP 由已有的安全审计事件 5156 与本机端点及 PID 核对，未观测到有效远端时报告 `gaps[].item=udp_remote`，不伪造远端。入库按传输协议将 `udp6` 归为 `udp`。配置沿用 Windows 字段，来源为 `agent`，进程用户不可用记 `process_owner`。
 
 ### Agent 安装流程（T3-02）
@@ -102,15 +102,16 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 ```
 控制台 ── CollectTask(method=agent, items=[agent_install, capabilities_probe], install_token) ──► 节点
 节点 ── SSH/WinRM 连接目标主机 ──► 探测 OS/架构（只读白名单命令）
-节点 ── 支持：在目标主机执行 `curl <console>/api/v1/public/agents/install.sh | bash -s -- --token ... --server ... --console ...`
+节点 ── 支持：Linux 经 SSH 执行 install.sh，Windows 经 WinRM 调用 install.ps1 并等待本次启动的首次 Report 确认
 节点 ── 安装后执行 `<agent_path> --capabilities` 解析能力 ──► AgentInstallBatch(installed, mode, fallback, fallback_reason)
-节点 ── 不支持（CentOS 6/RHEL 6/Windows Server 2008 R2 及更早/32 位/Windows 原生 Agent 未实现）──► AgentInstallBatch(skipped_agentless, reason)
+节点 ── 不支持（CentOS 6/RHEL 6/Windows Server 2008 R2 及更早、2012 非 R2/32 位/非 x64 Windows）──► AgentInstallBatch(skipped_agentless, reason)
 控制台 ── 收到 installed：写 host.agent_mode/agent_fallback，回退时 flags 追加「依赖不完整」
 控制台 ── 收到 skipped_agentless：自动创建无代理采集回退任务（method 按凭据类型取 ssh/winrm）并写审计
 ```
 
 - 节点按 vault 凭据类型选择传输通道：`winrm_password` 走 WinRM（T2-05），其余走 SSH（T2-03，支持 T2-04 多级跳板机）。
-- 安装脚本从控制台 `/api/v1/public/agents/install.sh` 获取，下载同版本 `cma-agent` 并校验 SHA-256，写入安装令牌文件与 systemd 服务单元（`--token-file`）。
+- 控制台按平台独立分发安装脚本。Linux 使用 `install.sh` 与 systemd。Windows 使用 `install.ps1` 与 SCM 服务 `CmaAgent`，仅允许受信任的 HTTPS，校验脚本和 CA 响应头 `X-Content-SHA256` 及 EXE 的 `.sha256`。WinRM 令牌经标准输入传递，不进入命令行。
+- Windows 仅当服务进程收到首次成功 Report 回执、安装程序确认进程身份、节点验证能力为 Windows x86_64 轮询回退时才返回 `installed`。该结果只代表本次安装，不能替代持续在线判定。缺失或矛盾的能力不能默认为 eBPF。
 - 安装与能力探测异常只上报固定动作、结构化原因或退出码，禁止透传可能回显令牌的远端错误。任务失败详情按 UTF-8 字符边界限制为 300 字节。终态入队最多尝试 3 次，持续失败保留已有检查点并告警，取消任务保留检查点。
 - 节点执行安装动作与 `--capabilities` 探测时生成 `AuditEntry`（命令中令牌以 `***` 脱敏）随 `AuditBatch` 上报；`result` 取 `ok` / `error`。
 - `AgentInstallBatch` 按 `(node_id, seq)` 幂等入账；重复序号不重复创建回退任务。
@@ -129,7 +130,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 - 安装令牌只经 Agent 内存 → 节点内存/mTLS 流 → 控制台，不写节点磁盘与日志；节点在等待控制台响应期间按 `request_id` 关联，超时 15 秒返回 `UNAVAILABLE`。
 - `Report` 数据转发：`host_payload_json` 与 `capabilities` 合并为 `HostBatch(source=agent)`（回退 `mode=poll`/`fallback=true` 时写入 `agent_capabilities` 与 `flags=["依赖不完整"]`，控制台落库 `host.agent_mode/agent_fallback` 与标记）；`connections` 转 `ConnectionBatch`；`metrics` 交给节点侧聚合器（T3-11，按 UTC 分钟桶计算 avg/max、≤5000 点/批，历史样本走 `Backfill` 补采）后经本地队列转发 `MetricBatch`。所有业务消息经节点本地 SQLite 队列分配 `seq > 0`，断连缓存、重连续传。
 - `AgentAck.control_action` 支持节点向指定 `host_ip` 下发 `stop` / `uninstall`（`QueueControl`）：控制台 `POST /projects/{projectId}/agents/control` 经 `ConsoleMessage.agent_control_request` 下发到项目在线采集节点，节点入队后由 Agent 下一次上报的 Ack 返回；`stop` 停止采集并禁用服务，`uninstall` 清理服务单元、配置目录（证书/私钥/令牌）与工作目录后退出。
-- 信任根：Agent 通过控制台 `GET /api/v1/public/agents/ca.crt` 获取 CA 证书（安装脚本写入 `/etc/cma-agent/ca.crt`），用于校验采集节点服务端证书与换证返回的客户端证书链；节点服务端证书沿用节点自身证书（CN=node_id、无 SAN），因此 Agent 按 CA 链校验证书而不做主机名校验。
+- 信任根：Agent 通过控制台 `GET /api/v1/public/agents/ca.crt` 获取 CA 证书（Linux 默认写入 `/etc/cma-agent/ca.crt`，Windows 默认写入 `%ProgramData%\CmaAgent\ca.crt`），用于校验采集节点服务端证书与换证返回的客户端证书链；节点服务端证书沿用节点自身证书（CN=node_id、无 SAN），因此 Agent 按 CA 链校验证书而不做主机名校验。
 
 
 ## 3. 消息

@@ -99,12 +99,12 @@ class AgentInstallServiceTest {
                 "https://cma.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
         assertTrue(created.installCommand().contains("--console https://cma.example.com"));
         assertTrue(created.installCommandWindows().startsWith(
-                "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& { "));
+                "& { "));
         assertTrue(created.installCommandWindows().contains(
                 "https://cma.example.com/api/v1/public/agents/install.ps1"));
-        assertTrue(created.installCommandWindows().contains("-Token " + created.token()));
-        assertTrue(created.installCommandWindows().contains("-Server 10.0.0.10:8443"));
-        assertTrue(created.installCommandWindows().contains("-Console https://cma.example.com"));
+        assertTrue(created.installCommandWindows().contains("-Token '" + created.token() + "'"));
+        assertTrue(created.installCommandWindows().contains("-Server '10.0.0.10:8443'"));
+        assertTrue(created.installCommandWindows().contains("-Console 'https://cma.example.com'"));
         assertFalse(created.installCommandWindows().contains("ServerCertificateValidationCallback"));
     }
 
@@ -225,9 +225,19 @@ class AgentInstallServiceTest {
         assertTrue(created.installCommand().startsWith(
                 "curl -fsSL -k https://cma.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
         assertTrue(created.installCommand().endsWith("--console https://cma.example.com --insecure"));
-        assertTrue(created.installCommandWindows().contains(
-                "ServerCertificateValidationCallback = { 1 -eq 1 };"));
-        assertTrue(created.installCommandWindows().endsWith("-Insecure }\""));
+        assertFalse(created.installCommandWindows().contains("ServerCertificateValidationCallback"));
+        assertFalse(created.installCommandWindows().contains("-Insecure"));
+        assertTrue(created.installCommandWindows().contains("X-Content-SHA256"));
+        assertTrue(created.installCommandWindows().indexOf("Get-FileHash")
+                < created.installCommandWindows().indexOf("scriptblock"));
+    }
+
+    @Test
+    void plainHttpOffersLinuxOnly() {
+        var created = service.createInstallToken(tenantId, projectId, actor,
+                new AgentInstallService.CreateTokenCommand(nodeId, 1, null, "http://console"));
+        assertTrue(created.installCommandWindows().isEmpty());
+        assertTrue(created.installCommand().contains("install.sh"));
     }
 
     @Test

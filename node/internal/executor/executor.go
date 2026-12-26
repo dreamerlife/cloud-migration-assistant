@@ -98,9 +98,6 @@ func (o Options) normalized() Options {
 	if o.MaxConcurrency <= 0 {
 		o.MaxConcurrency = MaxConcurrency
 	}
-	if o.HostTimeout <= 0 {
-		o.HostTimeout = DefaultHostTimeout
-	}
 	if o.Classifier == nil {
 		o.Classifier = DefaultClassifier{}
 	}
@@ -359,7 +356,15 @@ func percentOf(done, total int) int {
 }
 
 func (e *Executor) runHost(ctx context.Context, task Task, target string) outcome {
-	hostCtx, cancel := context.WithTimeout(ctx, e.opts.HostTimeout)
+	timeout := e.opts.HostTimeout
+	// 安装还需下载、换证并等待首个上报回执，普通配置采集沿用 30 秒上限。
+	if timeout <= 0 {
+		timeout = DefaultHostTimeout
+		if task.Method == "agent" {
+			timeout = 3 * time.Minute
+		}
+	}
+	hostCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req := Request{
 		TaskID:          task.TaskID,

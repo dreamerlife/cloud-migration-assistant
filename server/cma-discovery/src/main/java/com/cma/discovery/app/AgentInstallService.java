@@ -179,17 +179,18 @@ public class AgentInstallService {
                 + " | sudo bash -s -- --token " + plainToken
                 + " --server " + serverAddr + " --console " + consoleUrl
                 + (insecure ? " --insecure" : "");
-        String installCommandWindows = "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& { "
-                + (insecure
-                ? "[System.Net.ServicePointManager]::ServerCertificateValidationCallback = { 1 -eq 1 }; "
-                : "")
-                + "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing '"
-                + consoleUrl + "/api/v1/public/agents/install.ps1')))"
-                + " -Token " + plainToken
-                + " -Server " + serverAddr
-                + " -Console " + consoleUrl
-                + (insecure ? " -Insecure" : "")
-                + " }\"";
+        // 直接在管理员 PowerShell 中运行，避免嵌套 -Command 展开变量，令牌始终按字符串传入。
+        String installCommandWindows = consoleUrl.startsWith("https://")
+                ? "& { $ErrorActionPreference='Stop';"
+                + "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;"
+                + "$r=Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30 -Uri '"
+                + consoleUrl + "/api/v1/public/agents/install.ps1';"
+                + "$s=$r.RawContentStream;$s.Position=0;"
+                + "if((Get-FileHash -Algorithm SHA256 -InputStream $s).Hash -ne $r.Headers['X-Content-SHA256'])"
+                + "{throw 'Invalid installer digest'};"
+                + "& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($s.ToArray())))"
+                + " -Token '" + plainToken + "' -Server '" + serverAddr + "' -Console '" + consoleUrl + "' }"
+                : "";
 
         auditService.record(tenantId, actor, projectId, AuditActions.AGENT_INSTALL_TOKEN,
                 record.id().toString(), Map.of(

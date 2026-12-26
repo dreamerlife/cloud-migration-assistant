@@ -15,6 +15,7 @@ type fakeSession struct {
 	osName  string
 	exec    func(ctx context.Context, command string, sudo bool) (executor.CommandResult, error)
 	execLog []string
+	input   string
 }
 
 func (f *fakeSession) OS() string { return f.osName }
@@ -25,6 +26,11 @@ func (f *fakeSession) Exec(ctx context.Context, command string, sudo bool) (exec
 		return f.exec(ctx, command, sudo)
 	}
 	return executor.CommandResult{}, nil
+}
+
+func (f *fakeSession) ExecWithInput(ctx context.Context, command, input string) (executor.CommandResult, error) {
+	f.input = input
+	return f.Exec(ctx, command, false)
 }
 
 func (f *fakeSession) Close() error { return nil }
@@ -212,7 +218,7 @@ func TestCollectWindowsSkipsUnsupportedAndInstallsSupported(t *testing.T) {
 			commands = append(commands, command)
 			switch {
 			case strings.Contains(command, "install.ps1"):
-				if !strings.Contains(command, "-Token '"+token+"'") || !strings.Contains(command, "-HostIP '10.0.1.6'") ||
+				if strings.Contains(command, token) || !strings.Contains(command, "[Console]::ReadLine()") || !strings.Contains(command, "-HostIP '10.0.1.6'") ||
 					!strings.Contains(command, "-Server '10.0.0.5:8443'") ||
 					!strings.Contains(command, "-Console 'https://console.example.com'") {
 					t.Fatalf("unexpected windows install command: %s", command)
@@ -251,7 +257,7 @@ func TestCollectWindowsSkipsUnsupportedAndInstallsSupported(t *testing.T) {
 			t.Fatalf("unexpected audit entry: %+v", entry)
 		}
 	}
-	if !strings.Contains(res.Audits[0].Command, "-Token '***'") {
+	if strings.TrimSpace(session.input) != token || !strings.Contains(res.Audits[0].Command, "[Console]::ReadLine()") {
 		t.Fatalf("audit command should mask token: %s", res.Audits[0].Command)
 	}
 	if !strings.Contains(res.Audits[1].Command, `C:\Program Files\CmaAgent\cma-agent.exe`) ||
@@ -267,7 +273,7 @@ func TestBuildWindowsInstallCommandValidation(t *testing.T) {
 		t.Fatalf("buildWindowsInstallCommand: %v", err)
 	}
 	if !strings.Contains(cmd, "/api/v1/public/agents/install.ps1") ||
-		!strings.Contains(cmd, "-Token 'abcdefghijklmnop1234'") ||
+		!strings.Contains(cmd, "X-Content-SHA256") || !strings.Contains(cmd, "[Console]::ReadLine()") ||
 		!strings.Contains(cmd, "-Server '10.0.0.5:8443'") ||
 		!strings.Contains(cmd, "-Console 'https://console.example.com'") ||
 		!strings.Contains(cmd, "-HostIP '10.0.1.7'") ||
@@ -290,9 +296,12 @@ func TestBuildWindowsInstallCommandValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildWindowsInstallCommand insecure: %v", err)
 	}
-	if !strings.Contains(insecureCmd, "ServerCertificateValidationCallback={1 -eq 1}") ||
-		!strings.HasSuffix(insecureCmd, " -Insecure") {
-		t.Fatalf("expected insecure callback and flag: %s", insecureCmd)
+	if insecureCmd != cmd {
+		t.Fatal("Windows command bypassed certificate verification")
+	}
+	c.opts.ConsoleURL = "http://console"
+	if _, err := c.buildWindowsInstallCommand("abcdefghijklmnop1234", "192.0.2.1"); err == nil {
+		t.Fatal("HTTP accepted")
 	}
 	bad := New(Options{ConsoleURL: "https://console.example.com/x'; calc", ServerAddr: "10.0.0.5:8443"})
 	if _, err := bad.buildWindowsInstallCommand("abcdefghijklmnop1234", "10.0.1.7"); err == nil {

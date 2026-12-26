@@ -2,6 +2,7 @@ package com.cma.discovery.api;
 
 import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
+import com.cma.common.TokenDigests;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.FileSystemResource;
@@ -54,29 +55,23 @@ public class AgentDistributionController {
     /** Linux 一键安装脚本；目标主机用 curl 获取后执行。 */
     @GetMapping("/install.sh")
     public ResponseEntity<String> installScript() {
-        requireAllArtifacts();
+        requireArtifact("cma-agent-linux-amd64");
+        requireArtifact("cma-agent-linux-arm64");
         return ResponseEntity.ok()
                 .contentType(new MediaType("text", "x-shellscript", StandardCharsets.UTF_8))
                 .cacheControl(CacheControl.noStore())
                 .body(installScript);
     }
 
-    /** Windows 一键安装脚本（PowerShell）；目标主机用 Invoke-RestMethod 获取后执行。 */
+    /** Windows 一键安装脚本（PowerShell）；目标主机用 Invoke-WebRequest 获取后执行。 */
     @GetMapping("/install.ps1")
     public ResponseEntity<String> installScriptPs1() {
-        requireAllArtifacts();
+        requireArtifact("cma-agent-windows-amd64.exe");
         return ResponseEntity.ok()
                 .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
                 .cacheControl(CacheControl.noStore())
+                .header("X-Content-SHA256", TokenDigests.sha256Hex(installScriptPs1))
                 .body(installScriptPs1);
-    }
-
-    private void requireAllArtifacts() {
-        for (String artifact : ARTIFACTS) {
-            if (!Files.isRegularFile(distDir.resolve(artifact))) {
-                throw new BizException(ErrorCode.AGENT_DIST_UNAVAILABLE);
-            }
-        }
     }
 
     /** Agent 二进制或其 SHA-256 校验和（`<artifact>.sha256`） */

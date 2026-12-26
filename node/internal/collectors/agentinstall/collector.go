@@ -38,10 +38,11 @@ const (
 )
 
 var (
-	tokenPattern       = regexp.MustCompile(`^[A-Za-z0-9._-]{16,128}$`)
-	serverPattern      = regexp.MustCompile(`^[A-Za-z0-9.:_-]+$`)
-	pathPattern        = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
-	windowsPathPattern = regexp.MustCompile(`^[A-Za-z]:\\[A-Za-z0-9. _\\-]+$`)
+	tokenPattern          = regexp.MustCompile(`^[A-Za-z0-9._-]{16,128}$`)
+	serverPattern         = regexp.MustCompile(`^[A-Za-z0-9.:_-]+$`)
+	pathPattern           = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
+	windowsConsolePattern = regexp.MustCompile("^https://[A-Za-z0-9.:_-]+(/[A-Za-z0-9._-]*)*$")
+	windowsPathPattern    = regexp.MustCompile(`^[A-Za-z]:\\[A-Za-z0-9. _\\-]+$`)
 )
 
 // Credential 节点 vault 解密后的目标主机凭据（仅在内存中使用）。
@@ -64,7 +65,7 @@ type Options struct {
 	ConsoleURL string
 	// ServerAddr 目标主机可达的采集节点地址 host:8443（写入 Agent 启动参数）。
 	ServerAddr string
-	// Insecure 下载时跳过控制台证书校验（仅自签证书私有化部署）。
+	// Insecure 仅 Linux 下载时跳过控制台证书校验（仅自签证书私有化部署）。
 	Insecure bool
 	// AgentPath 目标主机上安装后的 cma-agent 路径，默认 /usr/local/bin/cma-agent。
 	AgentPath string
@@ -115,6 +116,8 @@ func (c *Collector) Open(ctx context.Context, req executor.Request) (executor.Se
 	if cred.Type == "winrm_password" {
 		wc := windows.New(windows.Options{
 			Credentials: windowsCredentialProvider{provider: c.opts.Credentials},
+			// WinRM Receive 默认等待 60 秒。安装可跨一次等待，HTTP 响应头超时应长于该窗口。
+			DialTimeout: 70 * time.Second,
 			Logf:        c.opts.Logf,
 		})
 		return wc.Open(ctx, req)
@@ -250,7 +253,13 @@ func (c *Collector) collectWindows(ctx context.Context, req executor.Request, se
 	}
 	now := c.opts.Now()
 	audit := make([]*nodev1.AuditEntry, 0, 2)
-	installRes, execErr := session.Exec(ctx, installCmd, false)
+	winrm, ok := session.(interface {
+		ExecWithInput(context.Context, string, string) (executor.CommandResult, error)
+	})
+	if !ok {
+		return executor.CollectResult{}, errors.New("WinRM 连接不支持安全输入")
+	}
+	installRes, execErr := winrm.ExecWithInput(ctx, installCmd, req.InstallToken+"\n")
 	audit = append(audit, auditEntry(req, maskToken(installCmd, req.InstallToken), installRes, execErr, now))
 	if execErr != nil || installRes.ExitCode != 0 {
 		return executor.CollectResult{Audits: audit}, commandFailure("Agent 安装", installRes, execErr)
@@ -264,7 +273,7 @@ func (c *Collector) collectWindows(ctx context.Context, req executor.Request, se
 	caps, err := agent.ParseCapabilitiesJSON(capRes.Stdout)
 	if err != nil || caps.OS != "windows" || caps.Arch != arch || caps.Mode != agent.ModePoll || !caps.Fallback || caps.FallbackReason != agent.WindowsNoEBPFReason || caps.EBPF.Active {
 		audit[len(audit)-1].Result = executor.AuditResultError
-		return executor.CollectResult{Audits: audit}, errors.New("Windows Agent 能力探测结果无效")
+		return executor.CollectResult{Audits: audit}, errors.New("无法确认 Windows Agent 采集能力")
 	}
 	decision := agent.PlanInstall(info.Caption, info.Version, arch, &caps)
 	return executor.CollectResult{
@@ -287,11 +296,8 @@ func (c *Collector) collectWindows(ctx context.Context, req executor.Request, se
 // 参数（token/server/console/host-ip）均经正则校验或以单引号包裹且拒绝引号/换行，不接受任意命令拼接。
 func (c *Collector) buildWindowsInstallCommand(token, target string) (string, error) {
 	console := strings.TrimRight(strings.TrimSpace(c.opts.ConsoleURL), "/")
-	if !strings.HasPrefix(console, "http://") && !strings.HasPrefix(console, "https://") {
-		return "", fmt.Errorf("agentinstall: invalid console url %q", c.opts.ConsoleURL)
-	}
-	if strings.ContainsAny(console, "'\"\r\n") {
-		return "", fmt.Errorf("agentinstall: invalid console url %q", c.opts.ConsoleURL)
+	if !windowsConsolePattern.MatchString(console) || !tokenPattern.MatchString(token) {
+		return "", errors.New("安装 Windows Agent 需要有效令牌和可信的 HTTPS 控制台地址")
 	}
 	server := strings.TrimSpace(c.opts.ServerAddr)
 	if !serverPattern.MatchString(server) {
@@ -301,14 +307,11 @@ func (c *Collector) buildWindowsInstallCommand(token, target string) (string, er
 	var b strings.Builder
 	b.WriteString("$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';")
 	b.WriteString("[System.Net.ServicePointManager]::SecurityProtocol=[System.Net.SecurityProtocolType]::Tls12;")
-	if c.opts.Insecure {
-		b.WriteString("[System.Net.ServicePointManager]::ServerCertificateValidationCallback={1 -eq 1};")
-	}
-	b.WriteString("& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing '")
+	b.WriteString("$r=Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30 -Uri '")
 	b.WriteString(scriptURL)
-	b.WriteString("'))) -Token '")
-	b.WriteString(token)
-	b.WriteString("' -Server '")
+	b.WriteString("';$s=$r.RawContentStream;$s.Position=0;")
+	b.WriteString("if((Get-FileHash -Algorithm SHA256 -InputStream $s).Hash -ne $r.Headers['X-Content-SHA256']){throw 'Invalid installer digest'};")
+	b.WriteString("& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($s.ToArray()))) -Token ([Console]::ReadLine()) -Server '")
 	b.WriteString(server)
 	b.WriteString("' -Console '")
 	b.WriteString(console)
@@ -317,9 +320,6 @@ func (c *Collector) buildWindowsInstallCommand(token, target string) (string, er
 		b.WriteString(" -HostIP '")
 		b.WriteString(ip.String())
 		b.WriteString("'")
-	}
-	if c.opts.Insecure {
-		b.WriteString(" -Insecure")
 	}
 	return b.String(), nil
 }

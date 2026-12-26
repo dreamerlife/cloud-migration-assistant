@@ -199,6 +199,11 @@ class OpenApiExportTest {
         ObjectNode doc = (ObjectNode) mapper.readTree(body);
         assertFalse(doc.path("openapi").asText().isEmpty(), body);
         assertEquals("云迁移助手 API", doc.path("info").path("title").asText(), body);
+        for (String file : new String[]{"install.ps1", "ca.crt"}) {
+            var headers = doc.path("paths").path("/api/v1/public/agents/" + file)
+                    .path("get").path("responses").path("200").path("headers");
+            assertEquals("^[0-9a-f]{64}$", headers.path("X-Content-SHA256").path("schema").path("pattern").asText());
+        }
         // 去掉运行时随机端口，保证入库文件稳定
         doc.remove("servers");
         String output = System.getProperty("openapi.output");

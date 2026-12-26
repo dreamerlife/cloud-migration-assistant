@@ -102,7 +102,7 @@ func TestSnapshotsFourWindowsVersions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read expected snapshot (run go test -update): %v", err)
 			}
-			if !bytes.Equal(actual, expected) {
+			if !bytes.Equal(actual, bytes.ReplaceAll(expected, []byte("\r\n"), []byte("\n"))) {
 				t.Fatalf("snapshot mismatch for %s\nactual:\n%s\nexpected:\n%s", version, actual, expected)
 			}
 		})
@@ -237,7 +237,7 @@ type fakePSRunner struct {
 	calls int
 }
 
-func (f *fakePSRunner) RunPSWithContext(ctx context.Context, command string) (string, string, int, error) {
+func (f *fakePSRunner) RunPSWithContextWithString(ctx context.Context, command string, _ string) (string, string, int, error) {
 	f.calls++
 	return f.fn(ctx, command)
 }

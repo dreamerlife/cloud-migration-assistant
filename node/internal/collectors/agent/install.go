@@ -103,7 +103,7 @@ func ParseCapabilitiesJSON(raw []byte) (Capabilities, error) {
 		return Capabilities{}, fmt.Errorf("agent: parse capabilities json: %w", err)
 	}
 	if caps.Mode != ModePoll && caps.Mode != ModeEBPFPoll {
-		return Capabilities{}, fmt.Errorf("Agent 能力探测未返回有效模式")
+		return Capabilities{}, fmt.Errorf("未获得有效的 Agent 采集模式")
 	}
 	return caps, nil
 }
