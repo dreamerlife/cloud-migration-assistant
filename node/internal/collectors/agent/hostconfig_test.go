@@ -81,7 +81,7 @@ func TestCollectHostPayloadUsesAgentSource(t *testing.T) {
 		"uname -a": {Stdout: []byte("Linux agent-host 6.10.0 #1 SMP x86_64 GNU/Linux\n")},
 	}}
 	now := time.Unix(1700000000, 0).UTC()
-	data, err := CollectHostPayload(context.Background(), "10.0.0.10", now, runner)
+	data, err := NewCollector(DefaultConfig()).CollectHostPayload(context.Background(), "10.0.0.10", now, runner)
 	if err != nil {
 		t.Fatalf("CollectHostPayload: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestCollectHostPayloadUsesAgentSource(t *testing.T) {
 	if payload.System.Kernel != "6.10.0" || payload.System.Arch != "x86_64" {
 		t.Fatalf("unexpected system: %+v", payload.System)
 	}
-	if _, err := CollectHostPayload(context.Background(), "10.0.0.10", now, failingRunner{}); err == nil {
+	if _, err := NewCollector(DefaultConfig()).CollectHostPayload(context.Background(), "10.0.0.10", now, failingRunner{}); err == nil {
 		t.Fatal("expected error for non-linux host")
 	}
 }

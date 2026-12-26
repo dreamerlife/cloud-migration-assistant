@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"log"
 	"path/filepath"
 	"time"
 
@@ -41,6 +42,7 @@ func ToProtoConnections(hostIP string, records []Record, procRoot string) []*nod
 		}
 		return inodePIDs[rec.Conn.Inode]
 	}
+	unreadable := 0
 	out := make([]*nodev1.Connection, 0, len(records))
 	for _, rec := range records {
 		if !rec.Conn.reportable() {
@@ -60,6 +62,8 @@ func ToProtoConnections(hostIP string, records []Record, procRoot string) []*nod
 			process = ReadProcessComm(procRoot, pid)
 			if parsed, err := ReadProcessArgs(procRoot, pid); err == nil {
 				args = parsed
+			} else {
+				unreadable++
 			}
 			if process == "" && len(args) > 0 {
 				process = filepath.Base(args[0])
@@ -84,6 +88,9 @@ func ToProtoConnections(hostIP string, records []Record, procRoot string) []*nod
 			ProcessArgs: args,
 			Protocol:    proto,
 		})
+	}
+	if unreadable > 0 {
+		log.Printf("agent: process arguments unavailable for %d connections", unreadable)
 	}
 	return out
 }

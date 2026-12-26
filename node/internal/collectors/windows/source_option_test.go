@@ -55,3 +55,21 @@ func TestProcessOwnerAndPermissionGap(t *testing.T) {
 	}
 	t.Fatal("missing process_owner gap")
 }
+
+func TestAgentUDPGap(t *testing.T) {
+	file := loadFixture(t, "windows2022")
+	result, err := New(Options{Source: "agent", UDPRemoteMissing: true}).Collect(context.Background(), executor.Request{}, nil, &fixtureRunner{commands: file.Commands})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload Payload
+	if err := json.Unmarshal(result.Hosts[0].PayloadJSON, &payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, gap := range payload.Gaps {
+		if gap.Item == "udp_remote" && gap.Reason != "" {
+			return
+		}
+	}
+	t.Fatal("missing UDP gap")
+}

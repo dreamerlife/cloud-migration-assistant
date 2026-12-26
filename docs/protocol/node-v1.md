@@ -93,7 +93,7 @@ Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
 - **连接**：TCP（`/proc/net/tcp{,6}` + `sock_diag` + eBPF 短连接）与已连接状态的 UDP（`/proc/net/udp{,6}`）；`process` 为进程名、`process_args` 为 `/proc/<pid>/cmdline` 启动参数，`protocol` 为 `tcp` / `tcp6` / `udp` / `udp6`；进程信息由 eBPF 事件的进程 ID（tgid）或 socket inode 反查 `/proc/<pid>/fd` 得到。
 - **配置项**：`host_payload_json` 与 T2-03 Linux 采集 payload 同合同（PRD 3.2.1 六类配置项），`source = agent`；由 Agent 本机经同一只读白名单执行并解析，缺失命令记入 `gaps`。
 - **远程控制**：`AgentAck.control_action` 取 `stop`（停止采集并退出）或 `uninstall`（停止并清理工作目录/证书与配置的 systemd 服务单元）；`message` 为可读说明。
-- **平台边界**：T3-01 的 Agent 采集实现基于 Linux procfs / sock_diag / eBPF（x86_64、ARM64）；Windows 主机由无代理 WinRM 采集（T2-05）覆盖，Windows 原生 Agent 实现不在 T3-01 范围。
+- **Windows**：原生 x86_64 Agent 上报 `poll`、`fallback=true`、`windows_no_ebpf`。TCP 取自系统连接表。UDP 由已有的安全审计事件 5156 与本机端点及 PID 核对，未观测到有效远端时报告 `gaps[].item=udp_remote`，不伪造远端。入库按传输协议将 `udp6` 归为 `udp`。配置沿用 Windows 字段，来源为 `agent`，进程用户不可用记 `process_owner`。
 
 ### Agent 安装流程（T3-02）
 

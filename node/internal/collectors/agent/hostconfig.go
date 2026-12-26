@@ -109,11 +109,11 @@ func SplitCommand(command string) ([]string, error) {
 
 // CollectHostPayload 采集本机 PRD 3.2.1 配置项，输出与无代理采集一致的 payload_json（source=agent）。
 // Linux 复用 linux 采集器；Windows 复用 windows 采集器（与 WinRM 采集字段一致），仅执行白名单只读 PowerShell。
-func CollectHostPayload(ctx context.Context, host string, now time.Time, runner executor.CommandRunner) ([]byte, error) {
+func (collector *Collector) CollectHostPayload(ctx context.Context, host string, now time.Time, runner executor.CommandRunner) ([]byte, error) {
 	nowFn := func() time.Time { return now }
 	var c executor.Collector
 	if runtime.GOOS == "windows" {
-		c = windows.New(windows.Options{Source: "agent", Now: nowFn})
+		c = windows.New(windows.Options{Source: "agent", Now: nowFn, UDPRemoteMissing: !collector.udpObserved.Swap(false)})
 	} else {
 		c = linux.New(linux.Options{Source: "agent", Now: nowFn})
 	}

@@ -313,7 +313,7 @@ func main() {
 		if reporter != nil && *configInterval > 0 {
 			go func() {
 				collectConfig := func() {
-					payload, err := agent.CollectHostPayload(ctx, reportHost, time.Now().UTC(),
+					payload, err := c.CollectHostPayload(ctx, reportHost, time.Now().UTC(),
 						agent.LocalCommandRunner{})
 					if err != nil {
 						if ctx.Err() == nil {

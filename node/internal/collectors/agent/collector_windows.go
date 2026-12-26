@@ -15,7 +15,7 @@ func (c *Collector) probePlatformCapabilities(caps Capabilities, _ KernelVersion
 
 // pollOncePlatform Windows：通过 GetExtendedTcpTable / GetExtendedUdpTable 取 TCP 与 UDP 表。
 func (c *Collector) pollOncePlatform() ([]Conn, int, []string) {
-	var conns []Conn
+	var conns, endpoints []Conn
 	var errs []string
 	success := 0
 	for _, q := range []struct {
@@ -33,7 +33,18 @@ func (c *Collector) pollOncePlatform() ([]Conn, int, []string) {
 			continue
 		}
 		success++
-		conns = append(conns, cs...)
+		if q.name == "udp" || q.name == "udp6" {
+			endpoints = append(endpoints, cs...)
+		} else {
+			conns = append(conns, cs...)
+		}
 	}
-	return conns, success, errs
+	udp, err := c.udp.poll(c.now(), endpoints)
+	if err != nil {
+		errs = append(errs, err.Error())
+	}
+	if len(udp) > 0 {
+		c.udpObserved.Store(true)
+	}
+	return append(conns, udp...), success, errs
 }

@@ -49,6 +49,8 @@ type Options struct {
 	Logf        func(format string, args ...any)
 	// Source 写入 payload 与 HostRecord 的来源标识；空值默认 "winrm"（本机 Agent 采集传 "agent"）。
 	Source string
+	// UDPRemoteMissing 仅由本机 Agent 在当前窗口没有可核对的 UDP 远端时设置。
+	UDPRemoteMissing bool
 }
 
 func (o Options) normalized() Options {

@@ -75,6 +75,9 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 	payload := &Payload{SchemaVersion: SchemaVersion, CollectedAt: now.Format(time.RFC3339), Source: source}
 	state := &collectState{ctx: ctx, exec: exec, payload: payload, now: now, processNames: map[int]string{}}
 
+	if c.opts.UDPRemoteMissing {
+		state.gap("udp_remote", "当前采集周期没有可核对的 UDP 远端记录")
+	}
 	for _, step := range []func(*collectState) error{
 		collectSystem, collectResources, collectSoftware, collectNetwork, collectStorage, collectWeb,
 	} {

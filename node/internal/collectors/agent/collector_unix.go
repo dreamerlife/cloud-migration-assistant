@@ -148,3 +148,7 @@ func (c *Collector) pollOncePlatform() ([]Conn, int, []string) {
 	}
 	return out, success, errs
 }
+
+type udpAudit struct{}
+
+func (*udpAudit) close() {}

@@ -163,6 +163,19 @@ class JdbcHostReportRepositoryTest {
     }
 
     @Test
+    void preservesUdpTransportForIpv6Connections() {
+        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(HOST));
+
+        repository.saveConnection(TENANT, PROJECT, "2001:db8::1", "2001:db8::2", 53, "svc",
+                NOW, NOW, 1, "udp6", List.of());
+
+        verify(jdbc).update(contains("insert into connection"), any(UUID.class), eq(TENANT), eq(PROJECT),
+                eq(HOST), eq("2001:db8:0:0:0:0:0:2"), eq(53), eq("svc"), eq("udp"), eq("[]"),
+                eq(java.sql.Timestamp.from(NOW)), eq(java.sql.Timestamp.from(NOW)), eq(1L));
+    }
+
+    @Test
     void skipsConnectionWithInvalidInputOrUnknownSourceHost() {
         repository.saveConnection(TENANT, PROJECT, "not-ip", "10.0.0.9", 3306, "java", NOW, NOW, 1, "tcp", List.of());
         repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "not-ip", 3306, "java", NOW, NOW, 1, "tcp", List.of());

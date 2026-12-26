@@ -14,7 +14,9 @@ import (
 
 // Collector Agent 短连接采集器：1 秒 /proc/net + sock_diag 轮询，内核 ≥ 4.18 启用 eBPF 补充。
 type Collector struct {
-	cfg Config
+	cfg         Config
+	udp         udpAudit
+	udpObserved atomic.Bool
 
 	// 可注入依赖（测试使用；默认使用平台实现）。
 	now           func() time.Time
@@ -291,6 +293,7 @@ func (c *Collector) Run(ctx context.Context) error {
 	limiter := NewCPULimiter(cfg.CPULimitPercent, cfg.PollInterval, cfg.PollInterval*4)
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	defer c.udp.close()
 	for {
 		select {
 		case <-ctx.Done():
