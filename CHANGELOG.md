@@ -109,6 +109,7 @@
 - db-sync 升级 Debezium 2.7.3.Final → 3.7.1.Final，移除 Kafka/Guava/protobuf 等旧依赖覆盖，仅保留 Jackson 2.21.7、lz4-java 1.11.4、snappy-java 1.1.10.9、Jetty 12.0.36 四组修复覆盖；`.trivyignore` 删除 Jetty 9.4 的 `CVE-2026-2332`、`CVE-2026-10050` 两条豁免；Trivy HIGH/CRITICAL 扫描通过（T0-08）
 
 ### 修复
+- **Windows 原生回归（B-01 至 B-06、D-03）** 分离 Unix 专属测试，增加 Windows Server 2022 原生测试和安装脚本语法门禁，覆盖平台能力、进程信息、资源限额、服务退出和命令白名单。
 - **安装分发（B-05、B-06、D-03）** Linux 与 Windows 分别检查安装包。Windows 要求可信 HTTPS，验证脚本、程序和 CA 的 SHA-256。先验证目录权限，再写令牌。覆盖升级先预检后停服，首次成功上报确认后才返回成功，失败尝试回滚。WinRM 使用标准输入传递令牌。安装弹窗按平台显示和复制命令。
 - **服务与卸载（B-04、D-03）** Windows 等待 SCM 退出并以首个上报成功回执确认在线。两平台卸载先校验目录归属，仅清理 Agent 文件和空目录。
 - **Windows UDP 与进程诊断（B-02、D-03）** 只读使用已有的连接审计，核对本地端点后上报真实 UDP 远端，缺少证据标记缺失。修正 IPv6 UDP 入库分类，命令行不可读时按批记录数量。

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,9 @@ func TestLimitedBufferCapsOutput(t *testing.T) {
 }
 
 func TestLocalCommandRunnerRejectsNonWhitelisted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix procfs 和命令夹具，Windows 见原生采集测试")
+	}
 	r := LocalCommandRunner{Timeout: time.Second}
 	if _, err := r.Run(context.Background(), "rm -rf /", false); err == nil {
 		t.Fatal("expected whitelist rejection")
@@ -77,6 +81,9 @@ func (s stubRunner) Run(_ context.Context, command string, _ bool) (executor.Com
 }
 
 func TestCollectHostPayloadUsesAgentSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix procfs 和命令夹具，Windows 见原生采集测试")
+	}
 	runner := stubRunner{responses: map[string]executor.CommandResult{
 		"uname -a": {Stdout: []byte("Linux agent-host 6.10.0 #1 SMP x86_64 GNU/Linux\n")},
 	}}

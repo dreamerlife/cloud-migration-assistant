@@ -26,7 +26,7 @@ type udpAudit struct {
 
 func (a *udpAudit) close() {
 	if a.sub != 0 {
-		evtClose.Call(a.sub)
+		_, _, _ = evtClose.Call(a.sub)
 		a.sub = 0
 	}
 	if a.signal != 0 {
@@ -81,7 +81,7 @@ func (a *udpAudit) poll(now time.Time, endpoints []Conn) ([]Conn, error) {
 	for _, h := range events[:count] {
 		var used, props uint32
 		ok, _, err := evtRender.Call(0, h, eventXML, unsafe.Sizeof(buf), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&props)))
-		evtClose.Call(h)
+		_, _, _ = evtClose.Call(h)
 		if ok == 0 {
 			renderErr = fmt.Errorf("UDP event render: %w", err)
 			continue

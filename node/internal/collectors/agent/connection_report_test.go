@@ -3,11 +3,15 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
 
 func TestResolveInodePIDsAndToProtoConnections(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix procfs 和命令夹具，Windows 见原生采集测试")
+	}
 	procRoot := t.TempDir()
 	makeProc := func(pid, comm string, inode int, args ...string) {
 		dir := filepath.Join(procRoot, pid)

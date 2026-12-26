@@ -186,7 +186,9 @@ func (c *Collector) resolveCapabilities() (Capabilities, ebpfSource) {
 	} else {
 		caps.KernelVersion = release
 	}
-	return c.probePlatformCapabilities(caps, kv, kvErr)
+	caps, src := c.probePlatformCapabilities(caps, kv, kvErr)
+	c.sockDiagEnabled.Store(caps.SockDiagAvailable)
+	return caps, src
 }
 
 // pollOnce 执行一次当前平台的连接采集（Linux/darwin: /proc/net + sock_diag；Windows: GetExtendedTcpTable/UdpTable）。

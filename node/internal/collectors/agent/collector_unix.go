@@ -35,7 +35,6 @@ func (c *Collector) probePlatformCapabilities(caps Capabilities, kv KernelVersio
 	} else {
 		caps.SockDiagAvailable = true
 	}
-	c.sockDiagEnabled.Store(caps.SockDiagAvailable)
 
 	// eBPF：内核 ≥ 4.18 时尝试加载；任何失败均回退到轮询并记录原因。
 	var src ebpfSource
