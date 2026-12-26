@@ -33,3 +33,25 @@ func TestCollectUsesConfiguredSource(t *testing.T) {
 		t.Fatalf("payload source = %q, want agent", payload.Source)
 	}
 }
+
+func TestProcessOwnerAndPermissionGap(t *testing.T) {
+	file := loadFixture(t, "windows2012r2")
+	file.Commands[CmdProcess] = fixtureResult{Stdout: `[{"ProcessId":1,"Name":"svc","User":"DOMAIN\\alice"},{"ProcessId":2,"Name":"other","User":null}]`}
+	result, err := New(Options{Source: "agent"}).Collect(context.Background(), executor.Request{}, nil, &fixtureRunner{commands: file.Commands})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p Payload
+	if err := json.Unmarshal(result.Hosts[0].PayloadJSON, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Software.Processes[0].User != `DOMAIN\alice` || p.Software.Processes[1].User != "" {
+		t.Fatal("owner mismatch")
+	}
+	for _, gap := range p.Gaps {
+		if gap.Item == "process_owner" {
+			return
+		}
+	}
+	t.Fatal("missing process_owner gap")
+}

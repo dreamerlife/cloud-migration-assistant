@@ -228,6 +228,9 @@ func main() {
 		}, ctrl)
 	}
 
+	if err := agent.ApplyProcessBudget(c.Config()); err != nil {
+		log.Fatalf("agent: apply resource budget: %v", err)
+	}
 	started := time.Now()
 	runErrCh := make(chan error, 1)
 	go func() { runErrCh <- c.Run(ctx) }()
@@ -311,7 +314,7 @@ func main() {
 			go func() {
 				collectConfig := func() {
 					payload, err := agent.CollectHostPayload(ctx, reportHost, time.Now().UTC(),
-						agent.LocalCommandRunner{Timeout: 15 * time.Second})
+						agent.LocalCommandRunner{})
 					if err != nil {
 						if ctx.Err() == nil {
 							log.Printf("agent: collect host config: %v", err)

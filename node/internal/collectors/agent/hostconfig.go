@@ -60,7 +60,7 @@ func (r LocalCommandRunner) Run(ctx context.Context, command string, sudo bool) 
 	}
 	timeout := r.Timeout
 	if timeout <= 0 {
-		timeout = 15 * time.Second
+		timeout = localCommandTimeout
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

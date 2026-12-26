@@ -76,8 +76,8 @@
       "stderr": "",
       "exit": 0
     },
-    "Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress": {
-      "stdout": "[{\"ProcessId\": 1000, \"Name\": \"svchost.exe\", \"CommandLine\": \"C:\\\\Windows\\\\System32\\\\svchost.exe -k termsvcs\"}, {\"ProcessId\": 1001, \"Name\": \"svchost.exe\", \"CommandLine\": \"C:\\\\Windows\\\\System32\\\\svchost.exe -k winrm\"}, {\"ProcessId\": 2000, \"Name\": \"w3wp.exe\", \"CommandLine\": null}, {\"ProcessId\": 3000, \"Name\": \"w32time.exe\", \"CommandLine\": \"C:\\\\Windows\\\\System32\\\\w32time.exe\"}]",
+    "$owners=@{}; try { Get-Process -IncludeUserName -ErrorAction SilentlyContinue | ForEach-Object { $owners[$_.Id]=$_.UserName } } catch { $owners=@{} }; Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine,@{Name='User';Expression={$owners[[int]$_.ProcessId]}} | ConvertTo-Json -Compress": {
+      "stdout": "[{\"ProcessId\": 1000, \"Name\": \"svchost.exe\", \"CommandLine\": \"C:\\\\Windows\\\\System32\\\\svchost.exe -k termsvcs\", \"User\": \"NT AUTHORITY\\\\SYSTEM\"}, {\"ProcessId\": 1001, \"Name\": \"svchost.exe\", \"CommandLine\": \"C:\\\\Windows\\\\System32\\\\svchost.exe -k winrm\", \"User\": \"NT AUTHORITY\\\\NETWORK SERVICE\"}, {\"ProcessId\": 2000, \"Name\": \"w3wp.exe\", \"CommandLine\": null, \"User\": \"IIS APPPOOL\\\\DefaultAppPool\"}, {\"ProcessId\": 3000, \"Name\": \"w32time.exe\", \"CommandLine\": \"C:\\\\Windows\\\\System32\\\\w32time.exe\", \"User\": \"NT AUTHORITY\\\\LOCAL SERVICE\"}]",
       "stderr": "",
       "exit": 0
     },

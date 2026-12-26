@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"time"
 
 	"cma/node/internal/executor"
 )
 
 // localWhitelistOS 本机 Agent 配置采集使用的白名单操作系统口径（Linux 规则，darwin 测试环境沿用）。
 const localWhitelistOS = "linux"
+const localCommandTimeout = 15 * time.Second
 
 // runLocalCommand 以 argv 直接执行已通过白名单校验的只读命令（不经过 shell）。
 // sudo 仅允许按 linux sudo 白名单放行的四条命令（已在 Run 中校验）。

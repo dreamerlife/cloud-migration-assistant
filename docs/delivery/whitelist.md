@@ -99,7 +99,7 @@ Windows 命令按整条只读 PowerShell 精确匹配（允许管道与 `$` 变�
 | `Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "IPEnabled=True" \| Select-Object Description,MACAddress,IPAddress,DefaultIPGateway,DNSServerSearchOrder \| ConvertTo-Json -Compress -Depth 4` | 网卡 MAC、DNS、网关 |
 | `Get-NetTCPConnection \| Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,State,OwningProcess \| ConvertTo-Json -Compress` | 监听端口与连接 |
 | `Get-NetUDPEndpoint \| Select-Object LocalAddress,LocalPort,OwningProcess \| ConvertTo-Json -Compress` | UDP 监听端口 |
-| `Get-CimInstance Win32_Process \| Select-Object ProcessId,Name,CommandLine \| ConvertTo-Json -Compress` | 进程与命令行 |
+| `$owners=@{}; try { Get-Process -IncludeUserName -ErrorAction SilentlyContinue \| ForEach-Object { $owners[$_.Id]=$_.UserName } } catch { $owners=@{} }; Get-CimInstance Win32_Process \| Select-Object ProcessId,Name,CommandLine,@{Name='User';Expression={$owners[[int]$_.ProcessId]}} \| ConvertTo-Json -Compress` | 进程、所属用户与命令行（无权限标记缺失） |
 | `Get-CimInstance Win32_Service \| Select-Object Name,DisplayName,State,StartMode,PathName \| ConvertTo-Json -Compress` | 系统服务与开机自启 |
 | `Get-ScheduledTask \| Select-Object TaskName,TaskPath,State \| ConvertTo-Json -Compress` | 计划任务 |
 | `Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' \| Select-Object DisplayName,DisplayVersion,Publisher,InstallDate \| Where-Object { $_.DisplayName } \| ConvertTo-Json -Compress` | 已安装软件（64 位注册表） |

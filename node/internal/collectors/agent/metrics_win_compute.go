@@ -30,22 +30,18 @@ type winSampleInput struct {
 	MemOK       bool
 	MemUsedPct  float64
 	DiskUsedPct float64
-	DiskOK      bool
-	Disk        winDiskCounters
-	NetOK       bool
-	Net         winNetCounters
+	Disks       map[string]winDiskCounters
+	Adapters    map[uint64]winNetCounters
 }
 
 // winMetricSampler 维护上一轮基线，按与 Linux MetricSampler 相同的口径计算 Windows 指标差分。
 type winMetricSampler struct {
-	hasPrev    bool
-	prevTime   time.Time
-	prevCPU    winCPUTimes
-	prevDisk   winDiskCounters
-	prevNet    winNetCounters
-	prevCPUOK  bool
-	prevDiskOK bool
-	prevNetOK  bool
+	hasPrev      bool
+	prevTime     time.Time
+	prevCPU      winCPUTimes
+	prevDisks    map[string]winDiskCounters
+	prevAdapters map[uint64]winNetCounters
+	prevCPUOK    bool
 }
 
 func clampPercent(v float64) float64 {
@@ -83,13 +79,9 @@ func (s *winMetricSampler) sample(now time.Time, in winSampleInput) []MetricSamp
 					samples = append(samples, MetricSample{Metric: MetricCPU, TS: ts, Value: float64(total-idle) * 100.0 / float64(total)})
 				}
 			}
-			if in.DiskOK && s.prevDiskOK &&
-				in.Disk.Reads >= s.prevDisk.Reads && in.Disk.Writes >= s.prevDisk.Writes &&
-				in.Disk.BytesRead >= s.prevDisk.BytesRead && in.Disk.BytesWritten >= s.prevDisk.BytesWritten {
-				dr := float64(in.Disk.Reads-s.prevDisk.Reads) / elapsed
-				dw := float64(in.Disk.Writes-s.prevDisk.Writes) / elapsed
-				br := float64(in.Disk.BytesRead-s.prevDisk.BytesRead) / elapsed
-				bw := float64(in.Disk.BytesWritten-s.prevDisk.BytesWritten) / elapsed
+			if d, ok := diskDelta(s.prevDisks, in.Disks); ok {
+				dr, dw := float64(d.Reads)/elapsed, float64(d.Writes)/elapsed
+				br, bw := float64(d.BytesRead)/elapsed, float64(d.BytesWritten)/elapsed
 				samples = append(samples,
 					MetricSample{Metric: MetricDiskIOPSR, TS: ts, Value: dr},
 					MetricSample{Metric: MetricDiskIOPSW, TS: ts, Value: dw},
@@ -97,9 +89,8 @@ func (s *winMetricSampler) sample(now time.Time, in winSampleInput) []MetricSamp
 					MetricSample{Metric: MetricDiskBPSW, TS: ts, Value: bw},
 				)
 			}
-			if in.NetOK && s.prevNetOK && in.Net.RXBytes >= s.prevNet.RXBytes && in.Net.TXBytes >= s.prevNet.TXBytes {
-				rx := float64(in.Net.RXBytes-s.prevNet.RXBytes) / elapsed
-				tx := float64(in.Net.TXBytes-s.prevNet.TXBytes) / elapsed
+			if d, ok := netDelta(s.prevAdapters, in.Adapters); ok {
+				rx, tx := float64(d.RXBytes)/elapsed, float64(d.TXBytes)/elapsed
 				samples = append(samples,
 					MetricSample{Metric: MetricNetRX, TS: ts, Value: rx},
 					MetricSample{Metric: MetricNetTX, TS: ts, Value: tx},
@@ -107,10 +98,44 @@ func (s *winMetricSampler) sample(now time.Time, in winSampleInput) []MetricSamp
 			}
 		}
 	}
+	s.hasPrev = true
 	s.prevTime = now
 	s.prevCPU, s.prevCPUOK = in.CPU, in.CPUOK
-	s.prevDisk, s.prevDiskOK = in.Disk, in.DiskOK
-	s.prevNet, s.prevNetOK = in.Net, in.NetOK
-	s.hasPrev = true
+	s.prevDisks, s.prevAdapters = in.Disks, in.Adapters
 	return samples
+}
+
+// 设备集合变化、暂时漏读或任一设备计数回退时，整组速率缺测一轮，避免把部分总量当作主机总量。
+func diskDelta(prev, now map[string]winDiskCounters) (winDiskCounters, bool) {
+	var d winDiskCounters
+	if len(now) == 0 || len(prev) != len(now) {
+		return d, false
+	}
+	for id, v := range now {
+		old, ok := prev[id]
+		if !ok || v.Reads < old.Reads || v.Writes < old.Writes || v.BytesRead < old.BytesRead || v.BytesWritten < old.BytesWritten {
+			return winDiskCounters{}, false
+		}
+		d.Reads += v.Reads - old.Reads
+		d.Writes += v.Writes - old.Writes
+		d.BytesRead += v.BytesRead - old.BytesRead
+		d.BytesWritten += v.BytesWritten - old.BytesWritten
+	}
+	return d, true
+}
+
+func netDelta(prev, now map[uint64]winNetCounters) (winNetCounters, bool) {
+	var d winNetCounters
+	if len(now) == 0 || len(prev) != len(now) {
+		return d, false
+	}
+	for id, v := range now {
+		old, ok := prev[id]
+		if !ok || v.RXBytes < old.RXBytes || v.TXBytes < old.TXBytes {
+			return winNetCounters{}, false
+		}
+		d.RXBytes += v.RXBytes - old.RXBytes
+		d.TXBytes += v.TXBytes - old.TXBytes
+	}
+	return d, true
 }

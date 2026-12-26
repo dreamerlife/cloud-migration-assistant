@@ -23,3 +23,6 @@ func RunAsWindowsService(string, func(), <-chan struct{}) error { return errWind
 
 func (h *ControlHandler) controlPlatformStop() error      { return nil }
 func (h *ControlHandler) controlPlatformUninstall() error { return nil }
+
+// ApplyProcessBudget 非 Windows 平台沿用采集器内的资源限制。
+func ApplyProcessBudget(Config) error { return nil }

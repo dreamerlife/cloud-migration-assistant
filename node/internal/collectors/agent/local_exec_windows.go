@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"os/exec"
+	"time"
 	"unicode/utf16"
 
 	"cma/node/internal/executor"
@@ -14,6 +15,9 @@ import (
 
 // localWhitelistOS 本机 Agent 配置采集使用的白名单操作系统口径。
 const localWhitelistOS = "windows"
+
+// 系统作业对整个进程树限速，允许 PowerShell 在预算内冷启动和执行 CIM 查询。
+const localCommandTimeout = 90 * time.Second
 
 // runLocalCommand 以 PowerShell -EncodedCommand 在本机执行已通过 windows 白名单校验的只读命令。
 // 不经过 cmd/shell，命令文本按 UTF-16LE 编码后作为参数传递；输出受 limitedBuffer 上限保护。
@@ -23,7 +27,7 @@ func runLocalCommand(ctx context.Context, command string, sudo bool, stdout, std
 	}
 	cmd := exec.CommandContext(ctx, "powershell.exe",
 		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-		"-EncodedCommand", encodePowerShellCommand(command))
+		"-EncodedCommand", encodePowerShellCommand("[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);"+command))
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err := cmd.Run()

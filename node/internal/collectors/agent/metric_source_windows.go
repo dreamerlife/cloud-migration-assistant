@@ -3,7 +3,10 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -64,25 +67,21 @@ func newPlatformMetricSampler(string) PlatformMetricSampler {
 // Sample 采集一轮 Windows 指标；单个来源失败时仅跳过该来源，不影响其他来源。
 func (s *windowsMetricSampler) Sample(now time.Time, diskPath string) ([]MetricSample, error) {
 	in := winSampleInput{DiskUsedPct: -1}
-	if cpu, err := readWinSystemTimes(); err == nil {
-		in.CPUOK, in.CPU = true, cpu
-	}
-	if pct, err := readWinMemoryUsedPercent(); err == nil {
-		in.MemOK, in.MemUsedPct = true, pct
-	}
+	var cpuErr, memErr, diskErr, netErr, usageErr error
+	in.CPU, cpuErr = readWinSystemTimes()
+	in.CPUOK = cpuErr == nil
+	in.MemUsedPct, memErr = readWinMemoryUsedPercent()
+	in.MemOK = memErr == nil
 	if diskPath == "" {
 		diskPath = `C:\`
 	}
-	if pct := readWinDiskUsagePercent(diskPath); pct >= 0 {
-		in.DiskUsedPct = pct
+	in.DiskUsedPct = readWinDiskUsagePercent(diskPath)
+	if in.DiskUsedPct < 0 {
+		usageErr = errors.New("disk usage unavailable")
 	}
-	if disk, err := readWinDiskCounters(); err == nil {
-		in.DiskOK, in.Disk = true, disk
-	}
-	if net, err := readWinNetCounters(); err == nil {
-		in.NetOK, in.Net = true, net
-	}
-	return s.compute.sample(now, in), nil
+	in.Disks, diskErr = readWinDiskCounters()
+	in.Adapters, netErr = readWinNetCounters()
+	return s.compute.sample(now, in), errors.Join(cpuErr, memErr, usageErr, diskErr, netErr)
 }
 
 // winSystemTimes 调用 GetSystemTimes 取累计空闲、内核（含空闲）与用户态时间。
@@ -140,59 +139,76 @@ func readWinDiskUsagePercent(path string) float64 {
 	return float64(total-free) * 100.0 / float64(total)
 }
 
-// winDiskCounters 汇总各物理磁盘的 IOCTL_DISK_PERFORMANCE 计数；全部不可用时返回错误。
-func readWinDiskCounters() (winDiskCounters, error) {
-	var out winDiskCounters
-	opened := 0
-	for i := 0; i < 16; i++ {
-		name := fmt.Sprintf(`\\.\PhysicalDrive%d`, i)
-		p, err := windows.UTF16PtrFromString(name)
-		if err != nil {
+// 系统枚举支持稀疏磁盘编号。枚举不完整或单盘失败时丢弃本轮磁盘基线。
+func readWinDiskCounters() (map[string]winDiskCounters, error) {
+	names := make([]uint16, 65536)
+	n, err := windows.QueryDosDevice(nil, &names[0], uint32(len(names)))
+	if err != nil {
+		return nil, fmt.Errorf("QueryDosDevice: %w", err)
+	}
+	out := make(map[string]winDiskCounters)
+	for offset := 0; offset < int(n) && names[offset] != 0; {
+		end := offset
+		for end < int(n) && names[end] != 0 {
+			end++
+		}
+		name := windows.UTF16ToString(names[offset:end])
+		offset = end + 1
+		suffix, ok := strings.CutPrefix(name, "PhysicalDrive")
+		if !ok {
 			continue
 		}
-		h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
-		if err != nil {
+		if _, err := strconv.ParseUint(suffix, 10, 32); err != nil {
 			continue
+		}
+		p, err := windows.UTF16PtrFromString("\\\\.\\" + name)
+		if err != nil {
+			return nil, err
+		}
+		h, err := windows.CreateFile(p, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+		if err != nil {
+			return nil, fmt.Errorf("open %s: %w", name, err)
 		}
 		var perf diskPerformance
 		var returned uint32
-		ioErr := windows.DeviceIoControl(h, ioctlDiskPerformance, nil, 0, (*byte)(unsafe.Pointer(&perf)), uint32(unsafe.Sizeof(perf)), &returned, nil)
+		size := uint32(unsafe.Sizeof(perf))
+		err = windows.DeviceIoControl(h, ioctlDiskPerformance, nil, 0, (*byte)(unsafe.Pointer(&perf)), size, &returned, nil)
 		_ = windows.CloseHandle(h)
-		if ioErr != nil {
-			continue
+		if err != nil {
+			return nil, fmt.Errorf("disk performance %s: %w", name, err)
 		}
-		opened++
-		out.Reads += uint64(perf.ReadCount)
-		out.Writes += uint64(perf.WriteCount)
-		out.BytesRead += uint64(perf.BytesRead)
-		out.BytesWritten += uint64(perf.BytesWritten)
+		if returned < size || perf.BytesRead < 0 || perf.BytesWritten < 0 {
+			return nil, fmt.Errorf("invalid disk counters: %s", name)
+		}
+		out[name] = winDiskCounters{Reads: uint64(perf.ReadCount), Writes: uint64(perf.WriteCount), BytesRead: uint64(perf.BytesRead), BytesWritten: uint64(perf.BytesWritten)}
 	}
-	if opened == 0 {
-		return winDiskCounters{}, fmt.Errorf("no physical disk performance counters available")
+	if len(out) == 0 {
+		return nil, errors.New("no physical disk counters available")
 	}
 	return out, nil
 }
 
-// winNetCounters 通过 GetIfTable2 汇总非回环、处于 Up 状态的网卡收发字节。
-func readWinNetCounters() (winNetCounters, error) {
+func readWinNetCounters() (map[uint64]winNetCounters, error) {
 	var table *windows.MibIfTable2
 	if err := windows.GetIfTable2Ex(0, &table); err != nil {
-		return winNetCounters{}, fmt.Errorf("GetIfTable2: %w", err)
+		return nil, fmt.Errorf("GetIfTable2: %w", err)
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(table))
 	count := int(table.NumEntries)
 	if count <= 0 {
-		return winNetCounters{}, fmt.Errorf("GetIfTable2: no interfaces")
+		return nil, fmt.Errorf("GetIfTable2: no interfaces")
 	}
 	rows := unsafe.Slice(&table.Table[0], count)
-	var out winNetCounters
+	out := make(map[uint64]winNetCounters)
 	for i := range rows {
 		row := &rows[i]
 		if row.Type == ifTypeSoftwareLoopback || row.OperStatus != windows.IfOperStatusUp {
 			continue
 		}
-		out.RXBytes += row.InOctets
-		out.TXBytes += row.OutOctets
+		out[row.InterfaceLuid] = winNetCounters{RXBytes: row.InOctets, TXBytes: row.OutOctets}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no active network adapters")
 	}
 	return out, nil
 }

@@ -114,6 +114,7 @@
 - db-sync 升级 Debezium 2.7.3.Final → 3.7.1.Final，移除 Kafka/Guava/protobuf 等旧依赖覆盖，仅保留 Jackson 2.21.7、lz4-java 1.11.4、snappy-java 1.1.10.9、Jetty 12.0.36 四组修复覆盖；`.trivyignore` 删除 Jetty 9.4 的 `CVE-2026-2332`、`CVE-2026-10050` 两条豁免；Trivy HIGH/CRITICAL 扫描通过（T0-08）
 
 ### 修复
+- **Windows 性能与配置（B-01、B-03、D-03）** 按枚举的磁盘和网卡分别差分，防止设备恢复产生虚假峰值。配置采集补充进程所属用户和缺失记录，服务与 PowerShell 子进程共用作业资源限额。
 - **安装失败与终态上报（B-06、D-03）** SSH / WinRM 安装失败仅返回受控原因和退出码。任务详情安全截断中文，终态持久化后再清理检查点。识别本地化位数并拒绝缺失或矛盾的 Windows 能力报告。
 
 - 主机详情云盘回退修复（T3-16、D-02，2026-12-22）：`HostQueryService` 在主机快照无 OS 磁盘信息（如纯云 API 同步主机）时，按快照 `cloud.provider/region/instance_id` 从 `cloud_resource(kind=disk)` 回填同实例云盘到主机详情磁盘列表，保留原有 OS 磁盘优先逻辑；补充 `HostQueryServiceTest` 覆盖云盘回填与 OS 磁盘优先不查询云资源

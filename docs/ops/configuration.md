@@ -289,7 +289,7 @@ Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端�
 
 Agent 运行条件（能力上报字段）：内核 ≥ 4.18 且内核提供 BTF（`/sys/kernel/btf/vmlinux`）并具备 `CAP_BPF`/`CAP_SYS_ADMIN`（或 root）时 `ebpf.active=true`、`mode="ebpf+poll"`；否则 `mode="poll"`、`fallback=true` 并给出 `fallback_reason`。eBPF 挂载点为 `raw_tracepoint/inet_sock_set_state`，加载器自动兼容 3 参数（sk, oldstate, newstate）与 4 参数（sk, other, oldstate, newstate）两种 tracepoint 签名。最小内核（4.18 但无 BTF）与 < 4.18 内核（如 CentOS 7 3.10）自动仅用轮询，短连接捕获率会低于 eBPF 模式（见 ADR-10）。
 
-Windows 版（B-01～B-04）：性能指标通过 Win32 计数器获取（首轮 `mem`/`disk_used`，次轮起 `cpu` 与磁盘/网络速率，计数器回退时重建基线）；连接通过 `GetExtendedTcpTable` 采集（`mode="poll"`、`fallback=true`、`fallback_reason="windows_no_ebpf"`）；`GetExtendedUdpTable` 仅返回本地端点与 `OwningPid`（无远端地址），UDP 端点不进入 `connection` 上报。本机配置项由 `windows` 采集器经 `powershell.exe -EncodedCommand` 执行 windows 白名单只读命令生成 `source=agent` payload（与 WinRM 字段一致，默认每 5 分钟）；CPU 自限使用 `GetProcessTimes` 统计进程 CPU 时间；服务名 `CmaAgent`（SCM Stop/Shutdown 取消运行上下文并优雅退出），远程 `stop` 禁用服务启动并停止服务，远程 `uninstall` 清理工作目录/配置目录后禁用并删除服务记录，退出码 0。
+Windows 版（B-01～B-04）：性能指标按实际枚举的物理磁盘和网卡 LUID 分别差分后汇总（设备集合变化或部分读取失败时跳过对应组并重新预热，不补零。首轮 `mem`/`disk_used`，次轮起 `cpu` 与磁盘/网络速率，计数器回退时重建基线）；连接通过 `GetExtendedTcpTable` 采集（`mode="poll"`、`fallback=true`、`fallback_reason="windows_no_ebpf"`）；`GetExtendedUdpTable` 仅返回本地端点与 `OwningPid`（无远端地址），UDP 端点不进入 `connection` 上报。本机配置项由 `windows` 采集器经 `powershell.exe -EncodedCommand` 执行 windows 白名单只读命令生成 `source=agent` payload（与 WinRM 字段一致，默认每 5 分钟）；CPU 自限使用 `GetProcessTimes` 调节轮询，另以 Windows Job Object 约束 Agent 与其 PowerShell 子进程总 CPU（默认单核 2%）和提交内存（默认 100 MiB，区别于工作集）。限额无法应用时不启动采集。Windows 本机配置命令单条超时 90 秒，进程所属用户不可读时记录 `process_owner` 缺失；服务名 `CmaAgent`（SCM Stop/Shutdown 取消运行上下文并优雅退出），远程 `stop` 禁用服务启动并停止服务，远程 `uninstall` 清理工作目录/配置目录后禁用并删除服务记录，退出码 0。
 
 上报与远程控制（T3-01）：
 

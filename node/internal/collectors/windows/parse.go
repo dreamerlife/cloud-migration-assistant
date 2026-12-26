@@ -338,18 +338,28 @@ func collectSoftware(s *collectState) error {
 			ProcessId   int
 			Name        string
 			CommandLine *string
+			User        string
 		}](procRes.Stdout)
 		if parseErr == nil {
+			missingOwner := false
 			for _, process := range processes {
+				if process.User == "" {
+					missingOwner = true
+				}
 				args := ""
 				if process.CommandLine != nil {
 					args = *process.CommandLine
 				}
 				s.payload.Software.Processes = append(s.payload.Software.Processes, Process{
-					PID: process.ProcessId, Comm: process.Name, Args: args,
+					PID: process.ProcessId, User: process.User, Comm: process.Name, Args: args,
 				})
 				s.processNames[process.ProcessId] = process.Name
 			}
+			if missingOwner {
+				s.gap("process_owner", "部分进程的所属用户不可用")
+			}
+		} else {
+			s.gap("processes", "进程信息解析失败")
 		}
 	} else {
 		s.gap("processes", "Win32_Process query failed")

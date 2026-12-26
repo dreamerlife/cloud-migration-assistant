@@ -21,10 +21,8 @@ func winSampleInputBase() winSampleInput {
 		MemOK:       true,
 		MemUsedPct:  42.5,
 		DiskUsedPct: 55.0,
-		DiskOK:      true,
-		Disk:        winDiskCounters{Reads: 100, Writes: 50, BytesRead: 1000, BytesWritten: 500},
-		NetOK:       true,
-		Net:         winNetCounters{RXBytes: 1000, TXBytes: 2000},
+		Disks:       map[string]winDiskCounters{"A": {Reads: 100, Writes: 50, BytesRead: 1000, BytesWritten: 500}},
+		Adapters:    map[uint64]winNetCounters{1: {RXBytes: 1000, TXBytes: 2000}},
 	}
 }
 
@@ -47,8 +45,8 @@ func TestWinMetricSamplerSecondSampleComputesNineMetrics(t *testing.T) {
 
 	in := winSampleInputBase()
 	in.CPU = winCPUTimes{Idle: 150, Kernel: 300, User: 160} // 空闲 +50，总时间 +160 → 68.75%
-	in.Disk = winDiskCounters{Reads: 160, Writes: 70, BytesRead: 11000, BytesWritten: 1500}
-	in.Net = winNetCounters{RXBytes: 11000, TXBytes: 2500}
+	in.Disks["A"] = winDiskCounters{Reads: 160, Writes: 70, BytesRead: 11000, BytesWritten: 1500}
+	in.Adapters[1] = winNetCounters{RXBytes: 11000, TXBytes: 2500}
 	got := s.sample(t0.Add(10*time.Second), in)
 	if len(got) != 9 {
 		t.Fatalf("second sample = %d metrics, want 9", len(got))
@@ -84,8 +82,8 @@ func TestWinMetricSamplerCounterRegressionSkipsDeltaAndRebuildsBaseline(t *testi
 	// CPU 空闲计数、磁盘与网络计数回退：本轮只返回瞬时值。
 	regressed := winSampleInputBase()
 	regressed.CPU = winCPUTimes{Idle: 50, Kernel: 210, User: 110}
-	regressed.Disk = winDiskCounters{Reads: 10, Writes: 60, BytesRead: 100, BytesWritten: 600}
-	regressed.Net = winNetCounters{RXBytes: 500, TXBytes: 100}
+	regressed.Disks["A"] = winDiskCounters{Reads: 10, Writes: 60, BytesRead: 100, BytesWritten: 600}
+	regressed.Adapters[1] = winNetCounters{RXBytes: 500, TXBytes: 100}
 	got := s.sample(t0.Add(10*time.Second), regressed)
 	if len(got) != 2 {
 		t.Fatalf("regressed sample = %d metrics, want 2: %v", len(got), got)
@@ -94,8 +92,8 @@ func TestWinMetricSamplerCounterRegressionSkipsDeltaAndRebuildsBaseline(t *testi
 	// 基线已重建：下一次正常差分应从回退值起算。
 	next := winSampleInputBase()
 	next.CPU = winCPUTimes{Idle: 60, Kernel: 220, User: 120} // 空闲 +10，总时间 +20 → 50%
-	next.Disk = winDiskCounters{Reads: 20, Writes: 80, BytesRead: 2100, BytesWritten: 1600}
-	next.Net = winNetCounters{RXBytes: 2500, TXBytes: 300}
+	next.Disks["A"] = winDiskCounters{Reads: 20, Writes: 80, BytesRead: 2100, BytesWritten: 1600}
+	next.Adapters[1] = winNetCounters{RXBytes: 2500, TXBytes: 300}
 	got = s.sample(t0.Add(20*time.Second), next)
 	if len(got) != 9 {
 		t.Fatalf("sample after rebuild = %d metrics, want 9", len(got))
@@ -134,5 +132,32 @@ func TestWinMetricSamplerMissingSourcesAndClamping(t *testing.T) {
 	got = s.sample(t0.Add(20*time.Second), winSampleInput{DiskUsedPct: 30})
 	if len(got) != 1 || winSampleMap(got)[MetricDiskUsed] != 30 {
 		t.Fatalf("sample with missing cpu = %v, want only disk_used=30", got)
+	}
+}
+
+func TestWinMetricsDeviceChangeRewarmsWithoutSpike(t *testing.T) {
+	var s winMetricSampler
+	for i, n := range []uint64{100, 110, 120, 130, 140} {
+		in := winSampleInputBase()
+		in.Disks["A"] = winDiskCounters{Reads: n}
+		in.Adapters[1] = winNetCounters{RXBytes: n}
+		if i != 1 {
+			key, id := "B", uint64(2)
+			if i == 4 {
+				key, id = "C", 3
+			}
+			in.Disks[key] = winDiskCounters{Reads: 1000 + uint64(i*5)}
+			in.Adapters[id] = winNetCounters{RXBytes: 50000 + uint64(i*10)}
+		}
+		got := winSampleMap(s.sample(time.Unix(int64(10*i), 0), in))
+		if i == 3 {
+			if got[MetricDiskIOPSR] != 1.5 || got[MetricNetRX] != 2 {
+				t.Fatalf("wrong stable delta: %v", got)
+			}
+		} else if _, ok := got[MetricDiskIOPSR]; ok {
+			t.Fatalf("incomplete disk set: %v", got)
+		} else if _, ok := got[MetricNetRX]; ok {
+			t.Fatalf("incomplete adapter set: %v", got)
+		}
 	}
 }
