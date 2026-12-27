@@ -5,6 +5,7 @@ import com.cma.common.TenantContext;
 import com.cma.common.TokenDigests;
 import com.cma.node.v1.AgentEnrollRequest;
 import com.cma.node.v1.AgentEnrollResponse;
+import com.cma.node.v1.AgentControlResult;
 import com.cma.node.v1.AgentInstallBatch;
 import com.cma.node.v1.AgentInstallReport;
 import com.cma.node.v1.CollectTask;
@@ -453,11 +454,48 @@ class AgentInstallIT extends IntegrationTestBase {
         assertEquals(HttpStatus.OK, controlled.getStatusCode(), String.valueOf(controlled.getBody()));
         assertEquals("10.0.1.4", controlled.getBody().path("data").path("hostIp").asText());
         assertEquals("uninstall", controlled.getBody().path("data").path("action").asText());
+        // 下发成功仅记录为 issued（待 Agent 确认），不直接视为执行成功。
+        assertEquals("issued", controlled.getBody().path("data").path("status").asText());
+        String controlId = controlled.getBody().path("data").path("controlId").asText();
+        assertFalse(controlId.isBlank());
+        assertFalse(controlled.getBody().path("data").path("expiresAt").asText().isBlank());
         assertEquals(1, node.receivedControls.size());
         assertEquals("10.0.1.4", node.receivedControls.get(0).getHostIp());
         assertEquals("uninstall", node.receivedControls.get(0).getAction());
+        assertEquals(controlId, node.receivedControls.get(0).getControlId());
+        assertEquals(1, countRows("agent_control_request", "project_id = ? and id = ? and status = 'issued'",
+                UUID.fromString(projectId), UUID.fromString(controlId)));
         assertEquals(1, countRows("audit_log", "project_id = ? and action = 'AGENT_CONTROL'",
                 UUID.fromString(projectId)));
+        ResponseEntity<JsonNode> controlStatus = call(HttpMethod.GET, controlPath + "/" + controlId,
+                engineer.token(), null);
+        assertEquals(HttpStatus.OK, controlStatus.getStatusCode(), String.valueOf(controlStatus.getBody()));
+        assertEquals("issued", controlStatus.getBody().path("data").path("status").asText());
+
+        // Agent 经采集节点回传执行结果：状态更新为 completed，重复/错误主机的回执不覆盖。
+        NodeMessage controlResult = NodeMessage.newBuilder().setSeq(99)
+                .setAgentControlResult(AgentControlResult.newBuilder()
+                        .setControlId(controlId).setInstanceId("inst-1").setAction("uninstall")
+                        .setOk(true).setHostIp("10.0.1.4").setExecutedAt(java.time.Instant.now().getEpochSecond()))
+                .build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), controlResult)));
+        assertEquals("completed", call(HttpMethod.GET, controlPath + "/" + controlId, engineer.token(), null)
+                .getBody().path("data").path("status").asText());
+        assertEquals(1, countRows("agent_control_request", "project_id = ? and status = 'completed'",
+                UUID.fromString(projectId)));
+        NodeMessage wrongHostResult = NodeMessage.newBuilder().setSeq(100)
+                .setAgentControlResult(AgentControlResult.newBuilder()
+                        .setControlId(controlId).setAction("uninstall").setOk(false).setError("failed")
+                        .setHostIp("10.0.1.99").setExecutedAt(java.time.Instant.now().getEpochSecond()))
+                .build();
+        TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), wrongHostResult));
+        assertEquals("completed", call(HttpMethod.GET, controlPath + "/" + controlId, engineer.token(), null)
+                .getBody().path("data").path("status").asText());
+        assertEquals(40401, call(HttpMethod.GET, controlPath + "/" + UUID.randomUUID(), engineer.token(), null)
+                .getBody().path("code").asInt());
+
         assertEquals(40001, call(HttpMethod.POST, controlPath, engineer.token(),
                 Map.of("hostId", hostId.toString(), "action", "reboot")).getBody().path("code").asInt());
     }

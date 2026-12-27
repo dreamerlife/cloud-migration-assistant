@@ -1722,6 +1722,41 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/agents/control/{controlId}" : {
+      "get" : {
+        "tags" : [ "agent-controller" ],
+        "operationId" : "controlStatus",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "controlId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseControlStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/me" : {
       "get" : {
         "tags" : [ "auth-controller" ],
@@ -2555,12 +2590,12 @@
             "type" : "integer",
             "format" : "int32"
           },
+          "status" : {
+            "type" : "string"
+          },
           "total" : {
             "type" : "integer",
             "format" : "int32"
-          },
-          "status" : {
-            "type" : "string"
           }
         }
       },
@@ -2887,6 +2922,20 @@
           },
           "action" : {
             "type" : "string"
+          },
+          "controlId" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "issuedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },
@@ -3930,6 +3979,57 @@
           },
           "insecure" : {
             "type" : "boolean"
+          }
+        }
+      },
+      "ApiResponseControlStatusResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ControlStatusResponse"
+          }
+        }
+      },
+      "ControlStatusResponse" : {
+        "type" : "object",
+        "properties" : {
+          "hostId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "hostIp" : {
+            "type" : "string"
+          },
+          "action" : {
+            "type" : "string"
+          },
+          "controlId" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "error" : {
+            "type" : "string"
+          },
+          "issuedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "completedAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },

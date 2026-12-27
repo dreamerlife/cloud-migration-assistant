@@ -5,6 +5,7 @@ import com.cma.perf.domain.HostFlagEvaluator;
 import com.cma.perf.domain.MetricNames;
 import com.cma.perf.domain.MetricStat;
 import com.cma.perf.domain.MetricStatRepository;
+import com.cma.perf.domain.MetricWindow;
 import com.cma.perf.domain.OsLifecycleCatalog;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -169,9 +170,13 @@ public class HostFlagService {
         return out;
     }
 
+    /**
+     * 负载标签固定使用 14 天窗口的 P95（PRD P-02/P-04 默认窗口）。
+     * metric_stat 可能同时存在 7/14/30 天窗口的历史重算行，不能按任意首行取值。
+     */
     private static Double p95Of(List<MetricStat> list, String metric) {
         for (MetricStat stat : list) {
-            if (metric.equals(stat.metric())) {
+            if (metric.equals(stat.metric()) && stat.windowDays() == MetricWindow.DEFAULT_DAYS) {
                 return stat.p95();
             }
         }

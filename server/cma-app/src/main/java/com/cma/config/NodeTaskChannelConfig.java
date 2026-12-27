@@ -46,8 +46,10 @@ public class NodeTaskChannelConfig {
             }
 
             @Override
-            public void broadcastAgentControl(UUID tenantId, UUID projectId, String hostIp, String action) {
-                tasks.agentControl(tenantId, projectId, hostIp, action);
+            public void broadcastAgentControl(UUID tenantId, UUID projectId, String hostIp, String action,
+                                              UUID controlId, java.time.Instant issuedAt,
+                                              java.time.Instant expiresAt) {
+                tasks.agentControl(tenantId, projectId, hostIp, action, controlId, issuedAt, expiresAt);
             }
 
             @Override

@@ -146,6 +146,11 @@ Initialize-AgentDirectory $ConfigDir 'config'
 Initialize-AgentDirectory $WorkDir 'work'
 Initialize-AgentDirectory $InstallDir 'bin'
 
+# 清理此前失败安装遗留的 install-* 回滚备份（可能含证书、私钥与令牌）；仅匹配 installer 创建的目录名。
+Get-ChildItem -LiteralPath $ConfigDir -Directory -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^install-[0-9a-f]{32}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
 $TmpDir = Join-Path $ConfigDir ('install-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $TmpDir | Out-Null
 $changed = $false
