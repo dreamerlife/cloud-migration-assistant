@@ -4,6 +4,7 @@ package agent
 
 import (
 	"fmt"
+	"runtime"
 	"time"
 	"unsafe"
 
@@ -45,6 +46,9 @@ func (a *udpAudit) open() error {
 	query, _ := windows.UTF16PtrFromString(udpAuditEventQuery)
 	const futureOnly = 1
 	sub, _, callErr := evtSubscribe.Call(0, uintptr(signal), uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(query)), 0, 0, 0, futureOnly)
+	// 指针仅通过 uintptr 参数传入系统调用：显式保活，避免 GC 在首次轮询的分配点回收参数缓冲。
+	runtime.KeepAlive(path)
+	runtime.KeepAlive(query)
 	if sub == 0 {
 		a.close()
 		return fmt.Errorf("UDP event subscription: %w", callErr)
