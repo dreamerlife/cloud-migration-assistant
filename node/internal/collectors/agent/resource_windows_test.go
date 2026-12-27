@@ -29,8 +29,17 @@ func TestWindowsJobBudget(t *testing.T) {
 	if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err != nil {
 		t.Fatal(err)
 	}
-	if limits.JobMemoryLimit != 100<<20 || limits.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_JOB_MEMORY == 0 {
-		t.Fatal("memory limit missing")
+	if limits.BasicLimitInformation.LimitFlags&jobObjectLimitWorkingSet == 0 {
+		t.Fatal("working set limit missing")
+	}
+	if limits.BasicLimitInformation.MinimumWorkingSetSize != 1<<20 {
+		t.Fatalf("minimum working set = %d, want %d", limits.BasicLimitInformation.MinimumWorkingSetSize, 1<<20)
+	}
+	if limits.BasicLimitInformation.MaximumWorkingSetSize != 100<<20 {
+		t.Fatalf("maximum working set = %d, want %d", limits.BasicLimitInformation.MaximumWorkingSetSize, 100<<20)
+	}
+	if limits.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_JOB_MEMORY != 0 {
+		t.Fatal("commit memory limit must not be enabled: Go address-space reservations can exceed the RSS budget")
 	}
 	var cpu struct{ Flags, Rate uint32 }
 	if err := windows.QueryInformationJobObject(0, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)), nil); err != nil {

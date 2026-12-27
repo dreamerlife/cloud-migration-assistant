@@ -25,6 +25,9 @@ func processCPUTime() (time.Duration, error) {
 	return filetimeToDuration(kernel) + filetimeToDuration(user), nil
 }
 
+// jobObjectLimitWorkingSet 是 Windows SDK JOB_OBJECT_LIMIT_WORKING_SET（0x00000001）。
+const jobObjectLimitWorkingSet = 0x00000001
+
 // ApplyProcessBudget 将 Agent 和之后启动的 PowerShell 放在同一个作业中。
 // Windows 按整机的万分比记 CPU，而配置以一个逻辑核为 100%。
 func ApplyProcessBudget(cfg Config) error {
@@ -44,9 +47,12 @@ func ApplyProcessBudget(cfg Config) error {
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu))); err != nil {
 		return fmt.Errorf("set agent job CPU limit: %w", err)
 	}
+	// 工作集上限与 PRD / B-07 的 RSS 验收口径一致。JOB_MEMORY 限制提交量，
+	// Go 保留地址空间和 PowerShell 子进程会在 RSS 未达 100 MiB 时触发 ERROR_COMMITMENT_LIMIT。
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_JOB_MEMORY
-	limits.JobMemoryLimit = uintptr(cfg.MemoryLimitMB) << 20
+	limits.BasicLimitInformation.LimitFlags = jobObjectLimitWorkingSet
+	limits.BasicLimitInformation.MinimumWorkingSetSize = 1 << 20
+	limits.BasicLimitInformation.MaximumWorkingSetSize = uintptr(cfg.MemoryLimitMB) << 20
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		return fmt.Errorf("set agent job memory limit: %w", err)
 	}
