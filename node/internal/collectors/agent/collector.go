@@ -35,6 +35,7 @@ type Collector struct {
 	caps            Capabilities
 	ebpfSource      ebpfSource
 	pollErrorLast   string
+	pollErrorFirst  string
 	ebpfErrorLast   string
 	lastPollAt      time.Time
 	effectiveInt    time.Duration
@@ -114,6 +115,7 @@ func (c *Collector) Stats() Stats {
 	c.stateMu.RLock()
 	tr := c.tracker
 	pollErr := c.pollErrorLast
+	pollErrFirst := c.pollErrorFirst
 	ebpfErr := c.ebpfErrorLast
 	lastPoll := c.lastPollAt
 	eff := c.effectiveInt
@@ -129,6 +131,7 @@ func (c *Collector) Stats() Stats {
 		PollConnections:         c.pollConnections.Load(),
 		LastPollDurationMS:      float64(c.lastPollDuration.Load()) / float64(time.Millisecond),
 		PollErrorLast:           pollErr,
+		PollErrorFirst:          pollErrFirst,
 		EffectivePollIntervalMS: float64(eff) / float64(time.Millisecond),
 		ThrottledCycles:         c.throttledCycles.Load(),
 		EBPFEvents:              c.ebpfEvents.Load(),
@@ -207,7 +210,12 @@ func (c *Collector) doPoll() {
 	c.stateMu.Lock()
 	c.lastPollAt = c.now()
 	if len(errs) > 0 {
-		c.pollErrorLast = strings.Join(errs, "; ")
+		joined := strings.Join(errs, "; ")
+		if c.pollErrorFirst == "" {
+			// 保留首次轮询错误文本：定位只在启动首个周期出现的瞬时错误时不被后续成功轮询清空。
+			c.pollErrorFirst = joined
+		}
+		c.pollErrorLast = joined
 	} else {
 		c.pollErrorLast = ""
 	}
@@ -263,7 +271,7 @@ func (c *Collector) Run(ctx context.Context) error {
 		return err
 	}
 	cfg := c.cfg
-	appliedMem, prevMem := ApplyMemoryLimit(cfg.MemoryLimitMB)
+	appliedMem, prevMem := applyPlatformMemoryLimit(cfg.MemoryLimitMB)
 	defer debug.SetMemoryLimit(prevMem)
 
 	caps, src := c.resolveCapabilities()

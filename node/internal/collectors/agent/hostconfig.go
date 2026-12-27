@@ -48,6 +48,8 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 // Linux 按 linux 白名单经 argv 直接执行（不经 shell）；Windows 按 windows 白名单经 PowerShell 执行。
 type LocalCommandRunner struct {
 	Timeout time.Duration
+	// BatchTimeout 批量执行一轮配置命令的超时（Windows；零值使用默认预算）。
+	BatchTimeout time.Duration
 }
 
 // Run 先按当前平台白名单精确校验命令，再在本机执行。

@@ -39,6 +39,7 @@ message NodeMessage {
     AgentInstallBatch agent_install_batch = 11;
     AgentEnrollRequest agent_enroll_request = 12;
     SamplingReport sampling_report = 13;  // 逐主机业务状态，seq > 0
+    AgentControlResult agent_control_result = 16; // 控制指令执行结果，seq > 0
   }
   uint64 seq = 15;            // 断连续传序号，控制台按序号幂等写入
 }
@@ -186,12 +187,29 @@ message AgentReport {
   AgentCapabilities capabilities = 4;
   bytes host_payload_json = 5;
   int64 collected_at = 6;
+  string instance_id = 7;               // Agent 安装实例标识（重新安装/卸载重装生成新值）
+  AgentControlResult control_result = 8; // 先前控制指令的执行结果
 }
 
 message AgentAck {
   bool ok = 1;
   string control_action = 2; // stop | uninstall
   string message = 3;
+  string control_id = 4;     // 控制指令唯一标识（实例隔离、去重与结果反馈）
+  string instance_id = 5;    // 指令目标 Agent 实例（空表示仅兼容旧版 Agent）
+  int64 issued_at = 6;
+  int64 expires_at = 7;
+}
+
+// Agent 控制指令执行结果（Agent 上报 → 采集节点转发控制台）。
+message AgentControlResult {
+  string control_id = 1;
+  string instance_id = 2;
+  string action = 3;
+  bool ok = 4;
+  string error = 5;          // 失败原因（不含敏感值）
+  int64 executed_at = 6;
+  string host_ip = 7;
 }
 
 // Agent 安装结果上报（T3-02）：节点经 SSH/WinRM 探测目标系统后安装并执行 --capabilities 探测。
@@ -231,4 +249,7 @@ message AgentEnrollResponse {
 message AgentControlRequest {
   string host_ip = 1;         // 目标 Agent 主机的上报 IP（证书 CN agent:<host_ip>）
   string action = 2;          // stop | uninstall
+  string control_id = 3;      // 控制台生成的指令标识，用于执行结果反馈与去重
+  int64 issued_at = 4;
+  int64 expires_at = 5;       // 有效期截止时间（Unix 秒）；过期后不得执行
 }

@@ -194,17 +194,28 @@ func main() {
 		}()
 	}
 	windowsService := ""
+	binDir := ""
 	if runningAsService {
 		windowsService = agent.WindowsServiceName
+		if exe, err := os.Executable(); err == nil {
+			binDir = filepath.Dir(exe)
+		} else {
+			log.Printf("agent: resolve executable for program directory: %v", err)
+		}
 	}
 
 	ctrl := &agent.ControlHandler{
 		WorkDir:            *workDir,
 		ConfigDir:          *configDir,
+		BinDir:             binDir,
 		ServiceUnit:        *serviceUnit,
 		WindowsServiceName: windowsService,
 		OnStop:             func() { cancel() },
 	}
+
+	// 本次安装的实例标识：随每份上报携带，控制指令按实例隔离；远程卸载删除工作目录中的
+	// instance 文件，重新安装后生成新标识，旧指令不会误作用于新实例。
+	instanceID := loadOrCreateInstanceID(*workDir)
 
 	var reporter *agent.Reporter
 	var reportSignal chan struct{}
@@ -227,6 +238,7 @@ func main() {
 			ServerName:   *tlsServerName,
 			MaxQueue:     *maxQueue,
 			InstallToken: installToken,
+			InstanceID:   instanceID,
 		}, ctrl)
 	}
 
@@ -331,15 +343,27 @@ func main() {
 					})
 					notify()
 				}
-				collectConfig()
-				ticker := time.NewTicker(*configInterval)
-				defer ticker.Stop()
+				// 单协程串行调度：上一轮配置采集（含 CPU 节流拉长的执行时间）结束后才进入下一轮，
+				// 不与采样或下一轮配置重叠；首轮错峰启动，避免与首次建连/采样同时产生 CPU 峰值。
+				interval := *configInterval
+				initial := 5 * time.Second
+				if initial > interval {
+					initial = interval
+				}
+				timer := time.NewTimer(initial)
+				defer timer.Stop()
 				for {
 					select {
 					case <-ctx.Done():
 						return
-					case <-ticker.C:
+					case <-timer.C:
+						started := time.Now()
 						collectConfig()
+						wait := interval - time.Since(started)
+						if wait < 0 {
+							wait = 0
+						}
+						timer.Reset(wait)
 					}
 				}
 			})

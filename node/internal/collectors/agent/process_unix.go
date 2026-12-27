@@ -77,3 +77,10 @@ func ReadProcessArgs(procRoot string, pid uint32) ([]string, error) {
 	}
 	return ParseCmdlineBytes(data), nil
 }
+
+// readProcessInfoCached 读取进程名、启动参数与参数是否可读；Linux/darwin 单次 /proc 读取开销小，不跨调用缓存。
+func readProcessInfoCached(procRoot string, pid uint32) (string, []string, bool) {
+	name := ReadProcessComm(procRoot, pid)
+	args, err := ReadProcessArgs(procRoot, pid)
+	return name, args, err == nil
+}

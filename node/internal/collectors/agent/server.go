@@ -37,6 +37,10 @@ const (
 	agentBackfillThreshold = 30 * time.Second
 	// maxPendingBackfillPoints 单条流内暂存的历史样本上限（约 6 小时 × 9 指标的 10 秒样本），防止异常流占满内存。
 	maxPendingBackfillPoints = 200000
+	// DefaultAgentControlTTL 控制指令默认有效期：过期后不再下发、Agent 也不再执行。
+	DefaultAgentControlTTL = 2 * time.Minute
+	// agentInstanceActiveWindow 实例最近一次上报在此窗口内才视为活跃并可接收控制指令。
+	agentInstanceActiveWindow = 90 * time.Second
 )
 
 var (
@@ -218,8 +222,26 @@ type AgentServer struct {
 	now                   func() time.Time
 	logf                  func(format string, args ...any)
 
-	mu       sync.Mutex
-	controls map[string]string // host_ip -> stop | uninstall
+	mu        sync.Mutex
+	controls  map[string]*pendingControl // host_ip -> 当前待执行的远程控制指令
+	instances map[string]agentInstance   // host_ip -> 最近一次上报的 Agent 实例
+}
+
+// pendingControl 一条已绑定到具体 Agent 实例的远程控制指令。
+type pendingControl struct {
+	ID          string
+	Action      string
+	InstanceID  string
+	IssuedAt    int64
+	ExpiresAt   int64
+	DeliveredAt int64
+}
+
+// agentInstance 某个 host_ip 最近一次上报的 Agent 安装实例（重新安装/卸载重装生成新标识）。
+type agentInstance struct {
+	ID       string
+	LastSeen time.Time
+	HasSeen  bool
 }
 
 // NewAgentServer 创建 AgentService gRPC 服务端实现。
@@ -239,7 +261,8 @@ func NewAgentServer(opts AgentServerOptions) *AgentServer {
 		enroller:              opts.Enroller,
 		now:                   n,
 		logf:                  l,
-		controls:              make(map[string]string),
+		controls:              make(map[string]*pendingControl),
+		instances:             make(map[string]agentInstance),
 	}
 }
 
@@ -318,26 +341,100 @@ func verifiedAgentHost(ctx context.Context) (string, error) {
 	return host, nil
 }
 
-// QueueControl 为指定 host_ip 入队远程控制指令（stop | uninstall），下次上报 Ack 返回。
-func (s *AgentServer) QueueControl(hostIP, action string) {
+// QueueControl 为指定 host_ip 入队远程控制指令（stop | uninstall）。
+// 指令绑定到该主机当前活跃的 Agent 实例（来自最近一次上报的 instance_id），
+// 并带有有效期；同一主机的较新指令覆盖并失效先前未执行指令。
+// 主机当前没有活跃实例（离线、已停止或尚未上报）时拒绝入队并返回 false。
+func (s *AgentServer) QueueControl(hostIP, action, controlID string, issuedAt, expiresAt int64) bool {
 	key := strings.TrimSpace(hostIP)
-	if key == "" || (action != "stop" && action != "uninstall") {
-		return
+	if key == "" || (action != ControlActionStop && action != ControlActionUninstall) {
+		return false
 	}
-	s.mu.Lock()
-	s.controls[key] = action
-	s.mu.Unlock()
-}
-
-func (s *AgentServer) takeControl(hostIP string) string {
+	now := s.now()
+	nowUnix := now.Unix()
+	if issuedAt <= 0 {
+		issuedAt = nowUnix
+	}
+	if expiresAt <= 0 {
+		expiresAt = now.Add(DefaultAgentControlTTL).Unix()
+	}
+	if expiresAt <= nowUnix || expiresAt <= issuedAt {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := strings.TrimSpace(hostIP)
-	act := s.controls[key]
-	if act != "" {
-		delete(s.controls, key)
+	s.pruneControlsLocked(nowUnix)
+	inst, ok := s.instances[key]
+	if !ok || !inst.HasSeen || now.Sub(inst.LastSeen) > agentInstanceActiveWindow {
+		return false
 	}
-	return act
+	s.controls[key] = &pendingControl{
+		ID:         controlID,
+		Action:     action,
+		InstanceID: inst.ID,
+		IssuedAt:   issuedAt,
+		ExpiresAt:  expiresAt,
+	}
+	return true
+}
+
+// PendingControl 返回指定主机的待执行控制指令摘要（供日志/测试观察，不含执行结果）。
+func (s *AgentServer) PendingControl(hostIP string) (action, controlID, instanceID string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.controls[strings.TrimSpace(hostIP)]
+	if c == nil {
+		return "", "", "", false
+	}
+	return c.Action, c.ID, c.InstanceID, true
+}
+
+func (s *AgentServer) pruneControlsLocked(nowUnix int64) {
+	for host, ctrl := range s.controls {
+		if ctrl.ExpiresAt > 0 && nowUnix > ctrl.ExpiresAt {
+			delete(s.controls, host)
+		}
+	}
+}
+
+// observeInstanceLocked 记录最近上报的 Agent 实例；实例变化时丢弃绑定到旧实例的待执行指令，
+// 避免旧指令误作用于重新安装的实例。
+func (s *AgentServer) observeInstanceLocked(host, instanceID string, now time.Time) {
+	inst, ok := s.instances[host]
+	if ok && inst.HasSeen && inst.ID != instanceID {
+		if ctrl := s.controls[host]; ctrl != nil && ctrl.InstanceID != instanceID {
+			delete(s.controls, host)
+		}
+	}
+	s.instances[host] = agentInstance{ID: instanceID, LastSeen: now, HasSeen: true}
+}
+
+// controlForLocked 返回可下发给指定实例的未过期指令（保持待执行状态，直到 Agent 回执结果或过期）。
+func (s *AgentServer) controlForLocked(host, instanceID string, nowUnix int64) *pendingControl {
+	ctrl := s.controls[host]
+	if ctrl == nil {
+		return nil
+	}
+	if ctrl.ExpiresAt > 0 && nowUnix > ctrl.ExpiresAt {
+		delete(s.controls, host)
+		return nil
+	}
+	if ctrl.InstanceID != instanceID {
+		return nil
+	}
+	ctrl.DeliveredAt = nowUnix
+	cp := *ctrl
+	return &cp
+}
+
+func (s *AgentServer) completeControlLocked(host, controlID string) {
+	ctrl := s.controls[host]
+	if ctrl == nil {
+		return
+	}
+	if controlID == "" || ctrl.ID == controlID {
+		delete(s.controls, host)
+	}
 }
 
 // Report 接收 Agent 客户端流，解析能力、主机配置、连接与指标并经本地队列可靠转发控制台。
@@ -348,6 +445,7 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 		return err
 	}
 	var lastHostIP string
+	var lastInstanceID string
 	var lastCaps *nodev1.AgentCapabilities
 	var received int
 	// 断网重连时 Agent 会把同一分钟的 6 个 10 秒样本拆成多条 AgentReport 放在同一流中补发；
@@ -374,8 +472,15 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 			flushBackfill()
 			ack := &nodev1.AgentAck{Ok: true}
 			if lastHostIP != "" {
-				if ctrl := s.takeControl(lastHostIP); ctrl != "" {
-					ack.ControlAction = ctrl
+				s.mu.Lock()
+				ctrl := s.controlForLocked(lastHostIP, lastInstanceID, s.now().Unix())
+				s.mu.Unlock()
+				if ctrl != nil {
+					ack.ControlAction = ctrl.Action
+					ack.ControlId = ctrl.ID
+					ack.InstanceId = ctrl.InstanceID
+					ack.IssuedAt = ctrl.IssuedAt
+					ack.ExpiresAt = ctrl.ExpiresAt
 					ack.Message = "control command issued by collect node"
 				}
 			}
@@ -396,12 +501,38 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 			return status.Errorf(codes.PermissionDenied, "host_ip %q does not match certificate host %q", hostIP, certHost)
 		}
 		lastHostIP = hostIP
+		lastInstanceID = strings.TrimSpace(report.GetInstanceId())
+		s.mu.Lock()
+		s.observeInstanceLocked(lastHostIP, lastInstanceID, s.now())
+		if cr := report.GetControlResult(); cr != nil {
+			s.completeControlLocked(lastHostIP, cr.GetControlId())
+		}
+		s.mu.Unlock()
 		if report.GetCapabilities() != nil {
 			lastCaps = report.GetCapabilities()
 		}
 		collectedAt := report.GetCollectedAt()
 		if collectedAt <= 0 {
 			collectedAt = s.now().Unix()
+		}
+
+		// 0) 控制指令执行结果 -> 控制台（按实例与指令标识幂等记录）
+		if cr := report.GetControlResult(); cr != nil && s.reporter != nil {
+			forward := &nodev1.AgentControlResult{
+				ControlId:  cr.GetControlId(),
+				InstanceId: cr.GetInstanceId(),
+				Action:     cr.GetAction(),
+				Ok:         cr.GetOk(),
+				Error:      cr.GetError(),
+				ExecutedAt: cr.GetExecutedAt(),
+				HostIp:     firstNonEmptyString(cr.GetHostIp(), lastHostIP),
+			}
+			msg := &nodev1.NodeMessage{
+				Body: &nodev1.NodeMessage_AgentControlResult{AgentControlResult: forward},
+			}
+			if _, err := s.reporter.Enqueue(msg); err != nil {
+				return status.Errorf(codes.Internal, "enqueue control result: %v", err)
+			}
 		}
 
 		// 1) 主机配置快照与能力上报 -> HostBatch (source=agent)
@@ -526,6 +657,15 @@ func enrichHostPayload(raw []byte, caps *nodev1.AgentCapabilities) ([]byte, erro
 		}
 	}
 	return json.Marshal(doc)
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func appendUniqueFlag(existing any, flag string) []string {

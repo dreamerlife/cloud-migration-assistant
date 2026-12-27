@@ -58,3 +58,16 @@ func runLocalCommand(ctx context.Context, command string, sudo bool, stdout, std
 	}
 	return res, nil
 }
+
+// RunBatch 实现 executor.BatchCommandRunner：非 Windows 平台逐条执行（命令量小且无 PowerShell 冷启动开销）。
+func (r LocalCommandRunner) RunBatch(ctx context.Context, commands []string) (map[string]executor.CommandResult, error) {
+	results := make(map[string]executor.CommandResult, len(commands))
+	for _, command := range commands {
+		res, err := r.Run(ctx, command, false)
+		if err != nil {
+			return nil, err
+		}
+		results[command] = res
+	}
+	return results, nil
+}

@@ -6,7 +6,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	nodev1 "cma/node/internal/pb/nodev1"
 	"google.golang.org/grpc"
@@ -16,24 +18,49 @@ import (
 
 type mockAgentServer struct {
 	nodev1.UnimplementedAgentServiceServer
-	received []*nodev1.AgentReport
-	action   string
-	ackErr   error
-	reject   bool
+	received   []*nodev1.AgentReport
+	action     string
+	controlID  string
+	instanceID string
+	expiresAt  int64
+	ackErr     error
+	reject     bool
 }
 
 func (m *mockAgentServer) Report(stream nodev1.AgentService_ReportServer) error {
+	hasResult := false
 	for {
 		rep, err := stream.Recv()
 		if err != nil {
 			break
+		}
+		if rep.GetControlResult() != nil {
+			hasResult = true
 		}
 		m.received = append(m.received, rep)
 	}
 	if m.ackErr != nil {
 		return m.ackErr
 	}
-	return stream.SendAndClose(&nodev1.AgentAck{Ok: !m.reject, ControlAction: m.action})
+	ack := &nodev1.AgentAck{Ok: !m.reject}
+	// 执行结果回传流不再携带控制指令，避免同一指令递归下发。
+	if !hasResult {
+		ack.ControlAction = m.action
+		ack.ControlId = m.controlID
+		ack.InstanceId = m.instanceID
+		ack.ExpiresAt = m.expiresAt
+	}
+	return stream.SendAndClose(ack)
+}
+
+func (m *mockAgentServer) controlResults() []*nodev1.AgentControlResult {
+	var out []*nodev1.AgentControlResult
+	for _, rep := range m.received {
+		if cr := rep.GetControlResult(); cr != nil {
+			out = append(out, cr)
+		}
+	}
+	return out
 }
 
 func TestReporterFlushOnceAndControl(t *testing.T) {
@@ -63,14 +90,19 @@ func TestReporterFlushOnceAndControl(t *testing.T) {
 	if err := r.FlushOnce(context.Background(), Capabilities{OS: "linux", Arch: "amd64", Mode: ModePoll, Fallback: true}); err != nil {
 		t.Fatalf("FlushOnce: %v", err)
 	}
-	if len(mock.received) != 2 {
-		t.Fatalf("received = %d, want 2 (capabilities + metrics)", len(mock.received))
+	// 首次流：能力 + 指标（2 条）；控制指令执行结果经独立短流回传（第 3 条）。
+	if len(mock.received) != 3 {
+		t.Fatalf("received = %d, want 3 (capabilities + metrics + control result)", len(mock.received))
 	}
 	if mock.received[0].Capabilities == nil || !mock.received[0].Capabilities.Fallback {
 		t.Fatalf("first report must carry capabilities with fallback=true")
 	}
 	if !stopped {
 		t.Fatalf("expected ControlActionStop to trigger OnStop")
+	}
+	results := mock.controlResults()
+	if len(results) != 1 || results[0].GetAction() != ControlActionStop || !results[0].GetOk() {
+		t.Fatalf("control result not reported: %+v", results)
 	}
 	if r.Sent() != 2 {
 		t.Fatalf("sent = %d, want 2", r.Sent())
@@ -189,12 +221,7 @@ func TestReporterUninstallControlAction(t *testing.T) {
 		OnStop:  func() { stopped = true },
 	}
 	r := NewReporter(ReporterConfig{HostIP: "10.0.0.10"}, ctrl)
-	r.dialFn = func(context.Context) (*grpc.ClientConn, error) {
-		return grpc.NewClient("passthrough:///bufnet",
-			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
-			grpc.WithTransportCredentials(insecure.NewCredentials()),
-		)
-	}
+	r.dialFn = newBufconnDialer(lis)
 	if err := r.FlushOnce(context.Background(), Capabilities{OS: "linux"}); err != nil {
 		t.Fatalf("FlushOnce: %v", err)
 	}
@@ -203,5 +230,100 @@ func TestReporterUninstallControlAction(t *testing.T) {
 	}
 	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
 		t.Fatalf("workDir still exists after uninstall")
+	}
+}
+
+func newBufconnDialer(lis *bufconn.Listener) func(context.Context) (*grpc.ClientConn, error) {
+	return func(context.Context) (*grpc.ClientConn, error) {
+		return grpc.NewClient("passthrough:///bufnet",
+			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+		)
+	}
+}
+
+func startMockAgentServer(t *testing.T, mock *mockAgentServer) *bufconn.Listener {
+	t.Helper()
+	lis := bufconn.Listen(1024 * 1024)
+	srv := grpc.NewServer()
+	nodev1.RegisterAgentServiceServer(srv, mock)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	return lis
+}
+
+// 控制指令实例隔离与有效期：发给其他安装实例或已过期的指令不得执行，并回传明确失败原因。
+func TestReporterControlInstanceIsolationAndExpiry(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	mock := &mockAgentServer{action: ControlActionStop, controlID: "ctl-other", instanceID: "inst-other",
+		expiresAt: now.Add(time.Minute).Unix()}
+	lis := startMockAgentServer(t, mock)
+	stopped := 0
+	ctrl := &ControlHandler{OnStop: func() { stopped++ }}
+	r := NewReporter(ReporterConfig{HostIP: "10.0.0.10", InstanceID: "inst-mine", Now: func() time.Time { return now }}, ctrl)
+	r.dialFn = newBufconnDialer(lis)
+
+	r.Enqueue(&nodev1.AgentReport{HostIp: "10.0.0.10", CollectedAt: 1})
+	if err := r.FlushOnce(context.Background(), Capabilities{OS: "windows"}); err != nil {
+		t.Fatalf("FlushOnce for other instance: %v", err)
+	}
+	if stopped != 0 || len(mock.controlResults()) != 0 {
+		t.Fatalf("control for other instance executed: stopped=%d results=%d", stopped, len(mock.controlResults()))
+	}
+	for _, rep := range mock.received {
+		if rep.GetHostIp() != "" && rep.GetInstanceId() != "inst-mine" {
+			t.Fatalf("report not stamped with instance id: %+v", rep)
+		}
+	}
+
+	// 绑定本实例但已过期：不执行，回传失败结果（不停止 Agent）。
+	mock.instanceID = "inst-mine"
+	mock.expiresAt = now.Add(-time.Minute).Unix()
+	r.Enqueue(&nodev1.AgentReport{HostIp: "10.0.0.10", CollectedAt: 2})
+	if err := r.FlushOnce(context.Background(), Capabilities{OS: "windows"}); err != nil {
+		t.Fatalf("FlushOnce expired: %v", err)
+	}
+	if stopped != 0 {
+		t.Fatal("expired control must not stop agent")
+	}
+	results := mock.controlResults()
+	if len(results) != 1 || results[0].GetOk() || !strings.Contains(results[0].GetError(), "过期") {
+		t.Fatalf("expired control result = %+v", results)
+	}
+}
+
+// 同一 control_id 重复下发只执行一次；执行失败时回传产品级原因并保持 Agent 运行，不反复重试。
+func TestReporterControlDeduplicateAndReportFailure(t *testing.T) {
+	dir := t.TempDir()
+	unowned := filepath.Join(dir, "not-agent")
+	if err := os.MkdirAll(unowned, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mock := &mockAgentServer{action: ControlActionUninstall, controlID: "ctl-fail", instanceID: "inst-mine",
+		expiresAt: time.Now().Add(time.Minute).Unix()}
+	lis := startMockAgentServer(t, mock)
+	stopped := 0
+	ctrl := &ControlHandler{ConfigDir: unowned, OnStop: func() { stopped++ }}
+	r := NewReporter(ReporterConfig{HostIP: "10.0.0.10", InstanceID: "inst-mine"}, ctrl)
+	r.dialFn = newBufconnDialer(lis)
+
+	for i := 0; i < 2; i++ {
+		r.Enqueue(&nodev1.AgentReport{HostIp: "10.0.0.10", CollectedAt: int64(i + 1)})
+		if err := r.FlushOnce(context.Background(), Capabilities{OS: "windows"}); err != nil {
+			t.Fatalf("FlushOnce #%d: %v", i+1, err)
+		}
+	}
+	if stopped != 0 {
+		t.Fatal("failed control must not stop agent")
+	}
+	results := mock.controlResults()
+	if len(results) != 1 {
+		t.Fatalf("duplicate control executed %d times, want 1", len(results))
+	}
+	if results[0].GetOk() || results[0].GetError() != "Agent 目录归属校验未通过" || results[0].GetControlId() != "ctl-fail" {
+		t.Fatalf("unexpected failure result: %+v", results[0])
+	}
+	if err := checkAgentDir(unowned, "config"); err == nil {
+		t.Fatal("control mutated unowned directory")
 	}
 }

@@ -42,7 +42,7 @@ func (a *udpAudit) open() error {
 	}
 	a.signal = signal
 	path, _ := windows.UTF16PtrFromString("Security")
-	query, _ := windows.UTF16PtrFromString("*[System[Provider[@Name='Microsoft-Windows-Security-Auditing'] and EventID=5156] and EventData[Data[@Name='Protocol']='17']]")
+	query, _ := windows.UTF16PtrFromString(udpAuditEventQuery)
 	const futureOnly = 1
 	sub, _, callErr := evtSubscribe.Call(0, uintptr(signal), uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(query)), 0, 0, 0, futureOnly)
 	if sub == 0 {
@@ -68,7 +68,8 @@ func (a *udpAudit) poll(now time.Time, endpoints []Conn) ([]Conn, error) {
 	var count uint32
 	ok, _, err := evtNext.Call(a.sub, uintptr(len(events)), uintptr(unsafe.Pointer(&events[0])), 0, 0, uintptr(unsafe.Pointer(&count)))
 	if ok == 0 {
-		if err == windows.ERROR_NO_MORE_ITEMS || err == windows.ERROR_TIMEOUT {
+		// 无新事件时 EvtNext 返回 FALSE；部分系统在无事件时不会设置 last error，按无事件处理而不是记错。
+		if err == nil || err == windows.ERROR_NO_MORE_ITEMS || err == windows.ERROR_TIMEOUT {
 			return nil, windows.ResetEvent(a.signal)
 		}
 		a.close()

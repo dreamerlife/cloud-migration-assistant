@@ -43,6 +43,13 @@ func ToProtoConnections(hostIP string, records []Record, procRoot string) []*nod
 		return inodePIDs[rec.Conn.Inode]
 	}
 	unreadable := 0
+	// 同一 PID 可能拥有多条连接：本次转换内按 PID 去重，避免每条连接重复查询进程信息。
+	type processInfo struct {
+		name   string
+		args   []string
+		argsOK bool
+	}
+	byPID := make(map[uint32]*processInfo)
 	out := make([]*nodev1.Connection, 0, len(records))
 	for _, rec := range records {
 		if !rec.Conn.reportable() {
@@ -59,10 +66,15 @@ func ToProtoConnections(hostIP string, records []Record, procRoot string) []*nod
 		process := ""
 		var args []string
 		if pid := lookupPID(rec); pid != 0 {
-			process = ReadProcessComm(procRoot, pid)
-			if parsed, err := ReadProcessArgs(procRoot, pid); err == nil {
-				args = parsed
-			} else {
+			info := byPID[pid]
+			if info == nil {
+				name, parsed, argsOK := readProcessInfoCached(procRoot, pid)
+				info = &processInfo{name: name, args: parsed, argsOK: argsOK}
+				byPID[pid] = info
+			}
+			process = info.name
+			args = info.args
+			if !info.argsOK {
 				unreadable++
 			}
 			if process == "" && len(args) > 0 {

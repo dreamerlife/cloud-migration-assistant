@@ -18,12 +18,18 @@ import (
 type collectState struct {
 	ctx          context.Context
 	exec         executor.CommandRunner
+	batch        map[string]executor.CommandResult
 	payload      *Payload
 	now          time.Time
 	processNames map[int]string
 }
 
 func (s *collectState) run(command string) (executor.CommandResult, error) {
+	if s.batch != nil {
+		if res, ok := s.batch[command]; ok {
+			return res, nil
+		}
+	}
 	return s.exec.Run(s.ctx, command, false)
 }
 
@@ -73,7 +79,17 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 	now := c.opts.Now().UTC()
 	source := c.opts.Source
 	payload := &Payload{SchemaVersion: SchemaVersion, CollectedAt: now.Format(time.RFC3339), Source: source}
-	state := &collectState{ctx: ctx, exec: exec, payload: payload, now: now, processNames: map[int]string{}}
+	// 执行器支持批量时，一轮配置采集合并为少量 PowerShell 调用（本机 Agent），
+	// 避免为空闲的兜底查询（时区回退、Get-Volume）额外启动进程；批量失败时回退逐条执行。
+	var batch map[string]executor.CommandResult
+	if runner, ok := exec.(executor.BatchCommandRunner); ok {
+		if results, err := runner.RunBatch(ctx, ConfigCommands()); err == nil {
+			batch = results
+		} else {
+			c.opts.Logf("windows: batch config commands failed, falling back to individual commands: %v", err)
+		}
+	}
+	state := &collectState{ctx: ctx, exec: exec, batch: batch, payload: payload, now: now, processNames: map[int]string{}}
 
 	if c.opts.UDPRemoteMissing {
 		state.gap("udp_remote", "当前采集周期没有可核对的 UDP 远端记录")

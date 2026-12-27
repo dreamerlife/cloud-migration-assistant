@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,5 +41,24 @@ func TestUDPConnectionRequiresEventAndOwnedEndpoint(t *testing.T) {
 	endpoints[0].PID = 124
 	if _, ok := auditUDPConn(outbound, now, endpoints); ok {
 		t.Fatal("reused port accepted")
+	}
+}
+
+// 订阅查询仅按提供者与 EventID 过滤；UDP 判定统一在事件 XML 解析阶段按 Protocol=17 完成。
+func TestUDPAuditQueryDefersProtocolFilterToXML(t *testing.T) {
+	q := udpAuditEventQuery
+	if !strings.Contains(q, "Microsoft-Windows-Security-Auditing") || !strings.Contains(q, "EventID=5156") {
+		t.Fatalf("subscription query must select 5156 events only: %s", q)
+	}
+	if strings.Contains(q, "EventData") || strings.Contains(q, "Protocol") {
+		t.Fatalf("subscription query must not rely on EventData Protocol filtering: %s", q)
+	}
+	raw := `<Event><System><EventID>5156</EventID><TimeCreated SystemTime="2026-12-25T10:00:00Z"/></System><EventData><Data Name="ProcessID">123</Data><Data Name="Protocol">17</Data><Data Name="Direction">%%14593</Data><Data Name="SourceAddress">192.0.2.1</Data><Data Name="SourcePort">54321</Data><Data Name="DestAddress">192.0.2.2</Data><Data Name="DestPort">53</Data></EventData></Event>`
+	endpoints := []Conn{{Proto: "udp", Family: 4, LocalAddr: "192.0.2.1", LocalPort: 54321, PID: 123}}
+	if _, ok := auditUDPConn(raw, time.Date(2026, 12, 25, 10, 0, 1, 0, time.UTC), endpoints); !ok {
+		t.Fatal("Protocol=17 UDP event rejected")
+	}
+	if _, ok := auditUDPConn(strings.Replace(raw, ">17<", ">6<", 1), time.Date(2026, 12, 25, 10, 0, 1, 0, time.UTC), endpoints); ok {
+		t.Fatal("Protocol=6 event accepted as UDP")
 	}
 }

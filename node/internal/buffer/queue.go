@@ -61,6 +61,21 @@ CREATE TABLE IF NOT EXISTS perf_sampler_job (
     updated_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_perf_sampler_job_updated_at ON perf_sampler_job (updated_at);
+CREATE TABLE IF NOT EXISTS metric_open_bucket (
+    host_ip     TEXT    NOT NULL,
+    metric      TEXT    NOT NULL,
+    bucket_ts   INTEGER NOT NULL,
+    sampling_id TEXT    NOT NULL DEFAULT '',
+    source      TEXT    NOT NULL DEFAULT '',
+    sum         REAL    NOT NULL,
+    max         REAL    NOT NULL,
+    count       INTEGER NOT NULL,
+    sealed      INTEGER NOT NULL DEFAULT 0,
+    seen        TEXT    NOT NULL DEFAULT '',
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (host_ip, metric, bucket_ts, sampling_id, source)
+);
+CREATE INDEX IF NOT EXISTS idx_metric_open_bucket_ts ON metric_open_bucket (bucket_ts);
 `
 
 // Options 队列参数；零值使用默认值。

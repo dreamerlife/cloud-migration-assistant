@@ -9,6 +9,11 @@ import (
 	"time"
 )
 
+// udpAuditEventQuery 只按提供者与事件 ID 订阅已有的 5156 事件（不修改审计策略）。
+// 不把 Protocol=17 放进事件日志 XPath 过滤：不同 Windows 版本/本地化环境下 EventData 字段过滤行为不一致，
+// 统一在事件 XML 解析阶段按 Protocol=17 判断 UDP。
+const udpAuditEventQuery = "*[System[Provider[@Name='Microsoft-Windows-Security-Auditing'] and EventID=5156]]"
+
 // auditUDPConn 仅保留新鲜、方向明确、可与本机 UDP 表核对的允许连接事件。
 // 不从本地监听端口推测远端，也不保存原始安全日志。
 func auditUDPConn(raw string, now time.Time, endpoints []Conn) (Conn, bool) {

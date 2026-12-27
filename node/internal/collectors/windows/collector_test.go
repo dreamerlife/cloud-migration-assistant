@@ -335,3 +335,83 @@ func TestParseHelpers(t *testing.T) {
 		t.Fatalf("parseDnsNames = %v", domains)
 	}
 }
+
+// batchFixtureRunner 模拟本机 Agent 的 BatchCommandRunner：所有配置命令一次批量执行。
+type batchFixtureRunner struct {
+	fixture         *fixtureRunner
+	batchCalls      int
+	individualCalls int
+	failBatch       bool
+}
+
+func (b *batchFixtureRunner) Run(ctx context.Context, command string, sudo bool) (executor.CommandResult, error) {
+	b.individualCalls++
+	return b.fixture.Run(ctx, command, sudo)
+}
+
+func (b *batchFixtureRunner) RunBatch(_ context.Context, commands []string) (map[string]executor.CommandResult, error) {
+	b.batchCalls++
+	if b.failBatch {
+		return nil, errors.New("batch unavailable")
+	}
+	out := make(map[string]executor.CommandResult, len(commands))
+	for _, command := range commands {
+		if err := whitelist.Check("windows", command, false); err != nil {
+			return nil, err
+		}
+		res, ok := b.fixture.commands[command]
+		if !ok {
+			out[command] = executor.CommandResult{Stderr: []byte("The term is not recognized as a cmdlet\n"), ExitCode: 1}
+			continue
+		}
+		out[command] = executor.CommandResult{Stdout: []byte(res.Stdout), Stderr: []byte(res.Stderr), ExitCode: res.Exit}
+	}
+	return out, nil
+}
+
+// 支持批量执行器时一轮配置采集只调用一次 RunBatch，且 payload 与逐条执行逐字节一致；
+// 批量失败时自动回退逐条执行，不丢采集项。
+func TestCollectUsesBatchRunnerAndMatchesIndividualResult(t *testing.T) {
+	fixed := time.Date(2026, 12, 17, 4, 0, 0, 0, time.UTC)
+	for _, version := range []string{"windows2012r2", "windows2016", "windows2019", "windows2022"} {
+		t.Run(version, func(t *testing.T) {
+			file := loadFixture(t, version)
+			individual := &fixtureRunner{commands: file.Commands}
+			batch := &batchFixtureRunner{fixture: individual}
+			collector := New(Options{Now: func() time.Time { return fixed }})
+			req := executor.Request{Target: "10.0.0.20", TaskID: "t1", Operator: "user-1"}
+
+			want, err := collector.Collect(context.Background(), req, nil, individual)
+			if err != nil {
+				t.Fatalf("individual collect: %v", err)
+			}
+			got, err := collector.Collect(context.Background(), req, nil, batch)
+			if err != nil {
+				t.Fatalf("batch collect: %v", err)
+			}
+			if batch.batchCalls != 1 || batch.individualCalls != 0 {
+				t.Fatalf("batchCalls=%d individualCalls=%d, want 1/0", batch.batchCalls, batch.individualCalls)
+			}
+			if string(got.Hosts[0].PayloadJSON) != string(want.Hosts[0].PayloadJSON) {
+				t.Fatalf("batch payload differs from individual payload")
+			}
+			if len(got.Connections) != len(want.Connections) {
+				t.Fatalf("connections differ: batch=%d individual=%d", len(got.Connections), len(want.Connections))
+			}
+
+			// 批量失败：回退逐条执行，仍得到完整 payload。
+			failing := &batchFixtureRunner{fixture: individual, failBatch: true}
+			fallback, err := collector.Collect(context.Background(), req, nil, failing)
+			if err != nil {
+				t.Fatalf("fallback collect: %v", err)
+			}
+			if failing.batchCalls != 1 || failing.individualCalls == 0 {
+				t.Fatalf("fallback did not run individual commands: batch=%d individual=%d",
+					failing.batchCalls, failing.individualCalls)
+			}
+			if string(fallback.Hosts[0].PayloadJSON) != string(want.Hosts[0].PayloadJSON) {
+				t.Fatalf("fallback payload differs from individual payload")
+			}
+		})
+	}
+}

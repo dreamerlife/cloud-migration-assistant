@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"log"
 	"os"
+	"strings"
 	"sync"
 
 	"sync/atomic"
@@ -16,6 +19,9 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 )
+
+// errControlExpired 下发的控制指令已超过有效期，不再执行。
+var errControlExpired = errors.New("control instruction expired")
 
 // ReporterConfig AgentService.Report 客户端流上报配置。
 type ReporterConfig struct {
@@ -32,6 +38,17 @@ type ReporterConfig struct {
 	// InstallToken 安装令牌（T3-02 安装脚本写入令牌文件，T3-03 用于换取 Agent 客户端证书）；
 	// 仅保存在内存，不写日志、不回传。
 	InstallToken string
+	// InstanceID 本次安装的 Agent 实例标识（重新安装生成新值），随每次上报携带并用于控制指令实例隔离。
+	InstanceID string
+	// Now 当前时间函数（测试可注入）；零值 time.Now。
+	Now func() time.Time
+}
+
+func (c ReporterConfig) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 func (c ReporterConfig) normalize() ReporterConfig {
@@ -115,15 +132,26 @@ type Reporter struct {
 	sentMu  sync.Mutex
 	sentCap bool
 	sent    atomic.Uint64
+
+	tlsMu  sync.Mutex
+	tlsCfg *tls.Config
+
+	// 复用 gRPC 客户端连接：避免每个上报周期重新建立 TCP + mTLS 握手产生 CPU 峰值。
+	connMu sync.Mutex
+	conn   *grpc.ClientConn
+
+	ctrlMu   sync.Mutex
+	executed map[string]time.Time
 }
 
 // NewReporter 创建上报器。
 func NewReporter(cfg ReporterConfig, ctrl *ControlHandler) *Reporter {
 	cfg = cfg.normalize()
 	return &Reporter{
-		cfg:   cfg,
-		queue: NewBoundedQueue[*nodev1.AgentReport](cfg.MaxQueue),
-		ctrl:  ctrl,
+		cfg:      cfg,
+		queue:    NewBoundedQueue[*nodev1.AgentReport](cfg.MaxQueue),
+		ctrl:     ctrl,
+		executed: make(map[string]time.Time),
 	}
 }
 
@@ -144,13 +172,56 @@ func (r *Reporter) Dropped() uint64 { return r.queue.Dropped() }
 // Sent 返回已成功发送的上报批次数（含首次能力上报）。
 func (r *Reporter) Sent() uint64 { return r.sent.Load() }
 
+// clientTLSConfig 首次建立连接时加载证书并缓存到内存：既避免重复解析证书产生 CPU 峰值，
+// 也保证卸载删除证书文件后仍能回传最后一条控制指令执行结果。
+func (r *Reporter) clientTLSConfig() (*tls.Config, error) {
+	r.tlsMu.Lock()
+	defer r.tlsMu.Unlock()
+	if r.tlsCfg != nil {
+		return r.tlsCfg, nil
+	}
+	cfg, err := BuildAgentTLSConfig(r.cfg.TLSCertFile, r.cfg.TLSKeyFile, r.cfg.TLSCAFile, r.cfg.ServerName)
+	if err != nil {
+		return nil, err
+	}
+	r.tlsCfg = cfg
+	return cfg, nil
+}
+
+// getConn 返回可复用的 gRPC 客户端连接；不存在时建立。连接异常时由调用方 resetConn 丢弃重建。
+func (r *Reporter) getConn(ctx context.Context) (*grpc.ClientConn, error) {
+	r.connMu.Lock()
+	defer r.connMu.Unlock()
+	if r.conn != nil {
+		return r.conn, nil
+	}
+	conn, err := r.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.conn = conn
+	return conn, nil
+}
+
+func (r *Reporter) resetConn(conn *grpc.ClientConn) {
+	if conn == nil {
+		return
+	}
+	r.connMu.Lock()
+	if r.conn == conn {
+		r.conn = nil
+	}
+	r.connMu.Unlock()
+	_ = conn.Close()
+}
+
 func (r *Reporter) dial(ctx context.Context) (*grpc.ClientConn, error) {
 	if r.dialFn != nil {
 		return r.dialFn(ctx)
 	}
 	opts := []grpc.DialOption{}
 	if r.cfg.TLSEnabled {
-		tlsCfg, err := BuildAgentTLSConfig(r.cfg.TLSCertFile, r.cfg.TLSKeyFile, r.cfg.TLSCAFile, r.cfg.ServerName)
+		tlsCfg, err := r.clientTLSConfig()
 		if err != nil {
 			return nil, err
 		}
@@ -159,6 +230,12 @@ func (r *Reporter) dial(ctx context.Context) (*grpc.ClientConn, error) {
 		opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}
 	return grpc.NewClient(r.cfg.Addr, opts...)
+}
+
+func (r *Reporter) stampInstance(report *nodev1.AgentReport) {
+	if report != nil && report.GetInstanceId() == "" && r.cfg.InstanceID != "" {
+		report.InstanceId = r.cfg.InstanceID
+	}
 }
 
 // FlushOnce 建立一次 AgentService.Report 客户端流发送所有缓冲批次（首次携带 capabilities）。
@@ -176,16 +253,17 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 		r.queue.Prepend(items)
 	}
 
-	conn, err := r.dial(ctx)
+	conn, err := r.getConn(ctx)
 	if err != nil {
 		requeue(batch)
 		return err
 	}
-	defer func() { _ = conn.Close() }()
+	resetOnError := func() { r.resetConn(conn) }
 
 	client := nodev1.NewAgentServiceClient(conn)
 	stream, err := client.Report(ctx)
 	if err != nil {
+		resetOnError()
 		requeue(batch)
 		return err
 	}
@@ -194,10 +272,12 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 	if needCap {
 		first := &nodev1.AgentReport{
 			HostIp:       r.cfg.HostIP,
+			InstanceId:   r.cfg.InstanceID,
 			Capabilities: ToProtoCapabilities(caps),
 			CollectedAt:  time.Now().Unix(),
 		}
 		if err := stream.Send(first); err != nil {
+			resetOnError()
 			requeue(batch)
 			return err
 		}
@@ -205,7 +285,9 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 	}
 
 	for _, b := range batch {
+		r.stampInstance(b)
 		if err := stream.Send(b); err != nil {
+			resetOnError()
 			requeue(batch)
 			return err
 		}
@@ -214,6 +296,7 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 
 	ack, err := stream.CloseAndRecv()
 	if err != nil {
+		resetOnError()
 		requeue(batch)
 		return err
 	}
@@ -227,8 +310,129 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 		r.sentMu.Unlock()
 	}
 	r.sent.Add(sentCount)
-	if ack != nil && ack.ControlAction != "" && r.ctrl != nil {
-		return r.ctrl.Handle(ack.ControlAction)
+	// 控制指令按 Ack 中的实例标识、有效期与指令标识执行一次，并回传执行结果；
+	// 结果回传失败不回滚已确认的上报批次，也不会把同一指令反复执行。
+	if ack.GetControlAction() != "" && r.ctrl != nil {
+		r.handleControl(ctx, ack)
 	}
 	return nil
+}
+
+// handleControl 校验并执行下发的远程控制指令：
+//   - 目标实例不匹配（重新安装后的其他实例）或已过期：不执行；
+//   - 同一 control_id 重复下发：只执行一次；
+//   - 执行成功后先回传结果，再由 ControlHandler.Stop 结束进程/服务；
+//   - 执行失败时回传失败原因并保持运行，避免把“下发成功”等同于“执行成功”。
+func (r *Reporter) handleControl(ctx context.Context, ack *nodev1.AgentAck) {
+	action := strings.TrimSpace(ack.GetControlAction())
+	if action != ControlActionStop && action != ControlActionUninstall {
+		return
+	}
+	if target := strings.TrimSpace(ack.GetInstanceId()); target != "" && target != r.cfg.InstanceID {
+		log.Printf("agent: ignore control %q for other instance", action)
+		return
+	}
+	controlID := strings.TrimSpace(ack.GetControlId())
+	now := r.cfg.now()
+	var execErr error
+	switch {
+	case ack.GetExpiresAt() > 0 && now.Unix() > ack.GetExpiresAt():
+		execErr = errControlExpired
+	case controlID != "" && r.alreadyExecuted(controlID, now):
+		return
+	default:
+		if controlID != "" {
+			r.markExecuted(controlID, now)
+		}
+		execErr = r.ctrl.Execute(action)
+		if execErr != nil {
+			log.Printf("agent: control %q (id=%s) failed: %v", action, controlID, execErr)
+		}
+	}
+	result := &nodev1.AgentReport{
+		HostIp:     r.cfg.HostIP,
+		InstanceId: r.cfg.InstanceID,
+		ControlResult: &nodev1.AgentControlResult{
+			ControlId:  controlID,
+			InstanceId: r.cfg.InstanceID,
+			Action:     action,
+			Ok:         execErr == nil,
+			Error:      controlResultErrorText(execErr),
+			ExecutedAt: r.cfg.now().Unix(),
+			HostIp:     r.cfg.HostIP,
+		},
+	}
+	r.sendControlResult(ctx, result)
+	if execErr == nil {
+		r.ctrl.Stop()
+	}
+}
+
+// sendControlResult 通过独立短流回传控制指令执行结果（超时 5 秒，尽力而为）。
+// 使用内存缓存的 TLS 配置，卸载删除证书文件后仍可回传。
+func (r *Reporter) sendControlResult(ctx context.Context, result *nodev1.AgentReport) {
+	timeoutCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := r.getConn(timeoutCtx)
+	if err != nil {
+		log.Printf("agent: send control result: %v", err)
+		return
+	}
+	stream, err := nodev1.NewAgentServiceClient(conn).Report(timeoutCtx)
+	if err != nil {
+		r.resetConn(conn)
+		log.Printf("agent: send control result: %v", err)
+		return
+	}
+	if err := stream.Send(result); err != nil {
+		r.resetConn(conn)
+		log.Printf("agent: send control result: %v", err)
+		return
+	}
+	if _, err := stream.CloseAndRecv(); err != nil {
+		r.resetConn(conn)
+		log.Printf("agent: send control result: %v", err)
+	}
+}
+
+func (r *Reporter) alreadyExecuted(controlID string, now time.Time) bool {
+	r.ctrlMu.Lock()
+	defer r.ctrlMu.Unlock()
+	expireBefore := now.Add(-30 * time.Minute)
+	for id, at := range r.executed {
+		if at.Before(expireBefore) {
+			delete(r.executed, id)
+		}
+	}
+	_, ok := r.executed[controlID]
+	return ok
+}
+
+func (r *Reporter) markExecuted(controlID string, now time.Time) {
+	r.ctrlMu.Lock()
+	r.executed[controlID] = now
+	r.ctrlMu.Unlock()
+}
+
+// controlResultErrorText 将内部错误映射为可回传控制台的产品级错误原因（不暴露内部路径或敏感值）。
+func controlResultErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, errControlExpired) {
+		return "指令已过期，未执行"
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "unowned agent"):
+		return "Agent 目录归属校验未通过"
+	case strings.Contains(msg, "unsafe agent"), strings.Contains(msg, "invalid agent"):
+		return "Agent 目录无效"
+	case strings.Contains(msg, "service stop timeout"):
+		return "Agent 服务停止超时"
+	case strings.Contains(msg, "open service"), strings.Contains(msg, "delete service"), strings.Contains(msg, "disable service"):
+		return "Agent 服务控制失败"
+	default:
+		return "Agent 控制指令执行失败"
+	}
 }
