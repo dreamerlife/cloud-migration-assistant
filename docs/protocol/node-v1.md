@@ -83,16 +83,17 @@ Agent 主动向采集节点 TCP 8443 建立出向 gRPC 连接：首次使用安�
 Agent ── AgentReport(capabilities) ──► 采集节点（首次成功上报携带能力）
 Agent ── AgentReport(metrics, connections) ──► 采集节点（10 秒采样周期）
 Agent ── AgentReport(host_payload_json) ──► 采集节点（配置项，默认 5 分钟）
-Agent ◄── AgentAck(ok, control_action, message) ── 采集节点
+Agent ◄── AgentAck(ok, control_action, control_id, instance_id, expires_at, message) ── 采集节点
+Agent ── AgentReport(instance_id, control_result) ──► 采集节点（带回控制指令执行结果）
 ```
 
 - **有界缓冲**：Agent 侧内存队列默认 512 批（`--max-queue`），按 10 秒采样周期约可保留 85 分钟已采样未确认数据，满时丢弃最旧批次并计数，保证内存 ≤ 100 MB；建连、建流、发送或 Ack 失败时全部未确认批次按原顺序放回队列前端等待重试，能力标记保持未发送状态等待重试。
-- **断点补采（T3-14）**：断网恢复后 Agent 按原始时间戳顺序重发未确认的指标报告；采集节点对早于当前时间 30 秒以上的历史指标走聚合器 `Backfill`（回溯窗口 90 分钟），已封口分钟桶直接按原始时间戳补报 `MetricBatch`，仍处于开放窗口的分钟桶合并进活跃桶；超过 90 分钟或控制台侧连续无数据超过 1 小时的时段记入 `metric_gap` 供前端标灰。
+- **断点补采（T3-14）**：断网恢复后 Agent 按原始时间戳顺序重发未确认的指标报告；采集节点对早于当前时间 30 秒以上的历史指标走聚合器 `Backfill`（回溯窗口 90 分钟），仍处于开放窗口的分钟桶合并进活跃桶；命中保留窗口内的已封口分钟桶时，与已入库的累计值逐条按观测指纹去重后合并再以原始时间戳补报 `MetricBatch`（不覆盖已有均值/峰值造成统计失真）。超过 90 分钟或控制台侧连续无数据超过 1 小时的时段记入 `metric_gap` 供前端标灰。
 - **能力字段**：`AgentCapabilities` 随首次成功上报发送，包含系统/架构/内核、`mode`（`ebpf+poll` 或 `poll`）、`fallback` 与 `fallback_reason`、eBPF/sock_diag/proc_net 可用性及资源上限；控制台按 `fallback=true` 在主机标记「依赖不完整」（T3-03 落库）。
-- **指标**：`MetricPoint` 的 `metric` 取 `cpu` / `mem` / `disk_iops_r` / `disk_iops_w` / `disk_bps_r` / `disk_bps_w` / `disk_used` / `net_rx` / `net_tx`，Agent 10 秒采样一次、无代理 60 秒采样一次；原始样本上报时 `avg = max = 瞬时值`，由节点侧聚合器（T3-11，`node/internal/aggregator`）按主机与 UTC 分钟桶对齐计算 `avg` / `max` 后，经 `MetricBatch`（每批 ≤ 5000 点）通过本地队列以 `seq > 0` 上报。聚合器对乱序/迟到样本设置 30 秒宽限期、90 分钟最老回溯丢弃（T3-14 断点补采窗口）、活跃桶上限（默认 20000）淘汰与入队失败重试上限（默认 50000 点）；节点关闭时优雅刷新当前所有分钟桶。
+- **指标**：`MetricPoint` 的 `metric` 取 `cpu` / `mem` / `disk_iops_r` / `disk_iops_w` / `disk_bps_r` / `disk_bps_w` / `disk_used` / `net_rx` / `net_tx`，Agent 10 秒采样一次、无代理 60 秒采样一次；原始样本上报时 `avg = max = 瞬时值`，由节点侧聚合器（T3-11，`node/internal/aggregator`）按主机与 UTC 分钟桶对齐计算 `avg` / `max` 后，经 `MetricBatch`（每批 ≤ 5000 点）通过本地队列以 `seq > 0` 上报。聚合器对乱序/迟到样本设置 30 秒宽限期、90 分钟最老回溯丢弃（T3-14 断点补采窗口）、活跃桶上限（默认 20000）淘汰与入队失败重试上限（默认 50000 点）；节点关闭时优雅刷新当前所有分钟桶。聚合器分钟桶（未封口/已封口累计值、已吸收观测指纹）与水位持久化到 `upload.db` 的 `metric_open_bucket` 表：未封口桶随样本增量保存，封口入队（`MetricBatch` 分配 `seq`）、桶状态更新与水位推进在同一 SQLite 事务提交；异常退出重启后恢复未封口桶并封口上报，已入队消息按原序号续传，重启重放或 Agent 重发的同一观测按指纹幂等去重。
 - **连接**：Linux TCP（`/proc/net/tcp{,6}` + `sock_diag` + eBPF 短连接）与已连接状态的 UDP（`/proc/net/udp{,6}`）；`process` 为进程名、`process_args` 为 `/proc/<pid>/cmdline` 启动参数，`protocol` 为 `tcp` / `tcp6` / `udp` / `udp6`；进程信息由 eBPF 事件的进程 ID（tgid）或 socket inode 反查 `/proc/<pid>/fd` 得到。
 - **配置项**：`host_payload_json` 按平台复用 Linux 或 Windows 的采集 payload 合同（PRD 3.2.1 六类配置项），`source = agent`；由 Agent 本机经同一只读白名单执行并解析，缺失命令记入 `gaps`。
-- **远程控制**：`AgentAck.control_action` 取 `stop`（停止采集并退出）或 `uninstall`（停止并清理工作目录/证书与已注册服务）；`message` 为可读说明。
+- **远程控制**：`AgentAck.control_action` 取 `stop`（停止采集并退出）或 `uninstall`（停止并清理工作目录/证书与已注册服务）；`control_id` 为控制台生成的指令标识（用于去重与结果反馈），`instance_id` 为指令绑定的 Agent 安装实例（`AgentReport.instance_id`；重新安装后生成新值），`issued_at` / `expires_at` 为有效期（默认 120 秒）。Agent 仅执行目标实例匹配、未过期且未执行过的指令，执行后经 `AgentReport.control_result` 回传结果；过期指令回传失败原因且不执行。
 - **Windows**：原生 x86_64 Agent 上报 `poll`、`fallback=true`、`windows_no_ebpf`。TCP 取自系统连接表。UDP 由已有的安全审计事件 5156 与本机端点及 PID 核对，未观测到有效远端时报告 `gaps[].item=udp_remote`，不伪造远端。入库按传输协议将 `udp6` 归为 `udp`。配置沿用 Windows 字段，来源为 `agent`，进程用户不可用记 `process_owner`。
 
 ### Agent 安装流程（T3-02）
@@ -129,7 +130,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 - 采集节点 `AgentService` 监听 `agent_listen`（默认 `:8443`），TLS 配置为 `VerifyClientCertIfGiven`：`Enroll` 允许不带客户端证书，`Report` 在处理器内强制要求已校验的客户端证书（CN 必须以 `agent:` 开头且与上报 `host_ip` 一致）；无证书、伪造 CA 或过期证书均被拒绝（`UNAUTHENTICATED` 或 TLS 握手失败）。
 - 安装令牌只经 Agent 内存 → 节点内存/mTLS 流 → 控制台，不写节点磁盘与日志；节点在等待控制台响应期间按 `request_id` 关联，超时 15 秒返回 `UNAVAILABLE`。
 - `Report` 数据转发：`host_payload_json` 与 `capabilities` 合并为 `HostBatch(source=agent)`（回退 `mode=poll`/`fallback=true` 时写入 `agent_capabilities` 与 `flags=["依赖不完整"]`，控制台落库 `host.agent_mode/agent_fallback` 与标记）；`connections` 转 `ConnectionBatch`；`metrics` 交给节点侧聚合器（T3-11，按 UTC 分钟桶计算 avg/max、≤5000 点/批，历史样本走 `Backfill` 补采）后经本地队列转发 `MetricBatch`。所有业务消息经节点本地 SQLite 队列分配 `seq > 0`，断连缓存、重连续传。
-- `AgentAck.control_action` 支持节点向指定 `host_ip` 下发 `stop` / `uninstall`（`QueueControl`）：控制台 `POST /projects/{projectId}/agents/control` 经 `ConsoleMessage.agent_control_request` 下发到项目在线采集节点，节点入队后由 Agent 下一次上报的 Ack 返回；`stop` 停止采集并禁用服务，`uninstall` 清理服务单元、配置目录（证书/私钥/令牌）与工作目录后退出。
+- `AgentAck.control_action` 支持节点向指定 `host_ip` 下发 `stop` / `uninstall`（`QueueControl`）：控制台 `POST /projects/{projectId}/agents/control` 生成 `control_id` 与有效期（默认 120 秒）后，经 `ConsoleMessage.agent_control_request` 下发到项目在线采集节点；节点只对当前活跃（90 秒内有上报）的 Agent 实例绑定并保留待执行指令，Agent 下一次上报的 Ack 返回并携带 `control_id` / `instance_id` / `expires_at`。实例变化（重新安装）、指令过期或被同主机新指令覆盖时旧指令失效且不会作用于新实例。`stop` 停止采集并禁用服务，`uninstall` 清理服务单元、配置目录（证书/私钥/令牌）、`install-*` 回滚备份、工作目录与程序目录后退出；Agent 通过 `AgentReport.control_result` 回传执行结果，采集节点转发 `NodeMessage.agent_control_result`（`seq > 0`）由控制台记录；指令下发成功仅记为 `issued`，不等于执行成功。
 - 信任根：Agent 通过控制台 `GET /api/v1/public/agents/ca.crt` 获取 CA 证书（Linux 默认写入 `/etc/cma-agent/ca.crt`，Windows 默认写入 `%ProgramData%\CmaAgent\ca.crt`），用于校验采集节点服务端证书与换证返回的客户端证书链；节点服务端证书沿用节点自身证书（CN=node_id、无 SAN），因此 Agent 按 CA 链校验证书而不做主机名校验。
 
 
@@ -152,6 +153,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | agent_install_batch | `AgentInstallBatch` | 11 | Agent 安装结果与能力探测上报（T3-02），业务上报 `seq > 0` |
 | agent_enroll_request | `AgentEnrollRequest` | 12 | Agent 安装令牌换证请求（T3-03）：由采集节点转发控制台，`seq = 0`，不入账本 |
 | sampling_report | `SamplingReport` | 13 | 逐主机采样状态，须协商能力且 `seq > 0` |
+| agent_control_result | `AgentControlResult` | 16 | Agent 控制指令执行结果（B-04），业务上报 `seq > 0` |
 | seq | `uint64` | 15 | 断连续传序号，仅业务上报携带且必须 > 0；握手、心跳、续签请求、凭据确认与 Agent 换证请求均为 0 |
 
 ### ConsoleMessage
@@ -167,7 +169,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | credential_store_request | `CredentialStoreRequest` | 7 | 凭据保存请求（T2-01），明文只在内存与 mTLS 流中 |
 | credential_delete_request | `CredentialDeleteRequest` | 8 | 凭据删除请求（T2-01） |
 | agent_enroll_response | `AgentEnrollResponse` | 9 | Agent 换证结果（T3-03）：控制台返回签发证书与 CA 证书 |
-| agent_control_request | `AgentControlRequest` | 10 | Agent 远程控制（T3-01、T3-03）：`host_ip` + `action`（stop / uninstall），节点入队后由 Agent 下次上报 Ack 返回 |
+| agent_control_request | `AgentControlRequest` | 10 | Agent 远程控制（T3-01、T3-03、B-04）：`host_ip` + `action`（stop / uninstall）+ `control_id` + `issued_at` + `expires_at`。节点绑定到该主机当前活跃 Agent 实例（`instance_id`）后由 Agent 下次上报 Ack 返回；实例变化、过期或被新指令覆盖即失效 |
 
 ### CertRenewRequest / CertRenewResponse
 
@@ -445,6 +447,8 @@ A-00 定义消息格式与生命周期规则；A-03 实现节点调度、持久�
 | capabilities | `AgentCapabilities` | 4 | 能力上报（T3-01 追加），首次成功上报携带 |
 | host_payload_json | `bytes` | 5 | PRD 3.2.1 配置项 payload（T3-01 追加，`source = agent`） |
 | collected_at | `int64` | 6 | 采集时间（Unix 秒，T3-01 追加） |
+| instance_id | `string` | 7 | Agent 安装实例标识（B-04 追加）：工作目录 `instance` 文件持久化，随每次上报携带；卸载清理后重装生成新值，用于控制指令实例隔离 |
+| control_result | `AgentControlResult` | 8 | 先前控制指令的执行结果（B-04 追加），节点转发 `NodeMessage.agent_control_result` 给控制台 |
 
 ### AgentCapabilities
 
@@ -470,6 +474,22 @@ A-00 定义消息格式与生命周期规则；A-03 实现节点调度、持久�
 | ok | `bool` | 1 | — |
 | control_action | `string` | 2 | 远程控制动作（T3-01 追加）：`stop` / `uninstall` |
 | message | `string` | 3 | 可读说明（T3-01 追加） |
+| control_id | `string` | 4 | 控制指令标识（B-04 追加），同一指令重复下发时 Agent 只执行一次 |
+| instance_id | `string` | 5 | 指令目标 Agent 实例（B-04 追加）；与本地实例不一致时忽略 |
+| issued_at | `int64` | 6 | 指令签发时间（Unix 秒，B-04 追加） |
+| expires_at | `int64` | 7 | 指令有效期截止时间（Unix 秒，B-04 追加）；过期后不执行并回传失败原因 |
+
+### AgentControlResult
+
+| 字段 | 类型 | 编号 | 说明 |
+|---|---|---|---|
+| control_id | `string` | 1 | 控制指令标识 |
+| instance_id | `string` | 2 | 执行指令的 Agent 实例 |
+| action | `string` | 3 | `stop` / `uninstall` |
+| ok | `bool` | 4 | 是否执行成功 |
+| error | `string` | 5 | 失败原因（产品级描述，不含敏感值、内部路径） |
+| executed_at | `int64` | 6 | 执行时间（Unix 秒） |
+| host_ip | `string` | 7 | 主机标识 IP |
 
 ### AgentInstallBatch
 

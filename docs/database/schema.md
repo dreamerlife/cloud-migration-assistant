@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V19 |
+| 当前版本 | V21 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -24,6 +24,7 @@
 | [`node_directory`](#node_directory) | 节点目录（握手前按 node_id 解析租户；不启用行级安全） | — |
 | [`node_upload`](#node_upload) | 上报序号账本（按序号幂等） | — |
 | [`credential`](#credential) | 凭据元数据（控制台只存别名与必要元数据，T2-01） | — |
+| [`agent_control_request`](#agent_control_request) | Agent 远程控制指令与执行结果（B-04） | — |
 | [`agent_install_token`](#agent_install_token) | Agent 安装令牌（只存 SHA-256 摘要，7 天有效，T3-02） | — |
 | [`application`](#application) | 应用（重要性、使用 SaaS 替代） | — |
 | [`collect_task`](#collect_task) | 采集任务（D-01 ~ D-08） | — |
@@ -233,6 +234,28 @@ Agent 安装令牌（T3-02）：只保存 SHA-256 摘要，7 天有效，可限�
 | created_at | `timestamptz` | not null default now() | — |
 
 索引：`agent_install_token_project_idx (tenant_id, project_id, created_at desc)`。
+
+### agent_control_request
+
+Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识、目标主机、动作与有效期（默认 120 秒），以及 Agent 经采集节点回传的执行结果；启用并强制行级安全（策略与 V6 一致）。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | 控制指令标识（`control_id`，UUIDv7） |
+| tenant_id | `uuid` | not null | 租户标识（行级安全策略列） |
+| project_id | `uuid` | not null references project(id) | — |
+| host_id | `uuid` | not null references host(id) | 目标主机 |
+| host_ip | `varchar(255)` | not null | 下发时主机 IP（回传结果须匹配） |
+| action | `varchar(16)` | not null check in (`stop`, `uninstall`) | 控制动作 |
+| status | `varchar(16)` | not null default `issued` check in (`issued`, `completed`, `failed`) | `issued` 已下发待确认；`completed` / `failed` 为 Agent 回传结果；超过 `expires_at` 仍为 `issued` 时接口按 `expired` 返回 |
+| error | `varchar(255)` | — | Agent 回传的失败原因（产品级描述） |
+| requested_by | `uuid` | not null | 发起人 |
+| issued_at | `timestamptz` | not null | 指令签发时间 |
+| expires_at | `timestamptz` | not null | 有效期截止（`issued_at + 120 秒`）；过期后采集节点与 Agent 均不再执行 |
+| completed_at | `timestamptz` | — | Agent 回传执行结果的时间 |
+| updated_at | `timestamptz` | not null default now() | — |
+
+索引：`agent_control_request_host_idx (tenant_id, project_id, host_id, issued_at desc)`。
 
 ### application
 

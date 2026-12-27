@@ -126,3 +126,15 @@ CMA_SAMPLING_CAPACITY=1 go test -race -timeout 4m -count=1 -v -run '^TestMixedSa
 - 2012 R2／2019 的 WinRM 与 SSH 通道未恢复，未进入矩阵；候选 console 未部署，B-05 Java 分发接口仅有本地 HTTP／单元测试与等价静态 HTTPS 链路证据，部署级验证未完成。
 
 复测时应使用独立项目和测试 CA，不把线上节点直接用于该矩阵。分别记录 Agent 单进程与含子进程的 CPU／工作集，不能用平均值掩盖瞬时超阈。仅清理本次创建的目录、证书、节点、凭据和任务，报告与证据必须脱敏。
+
+### B-07 验收缺陷补齐（2026-12-27）
+
+针对 `iteration-3-b07.md` 的阻断项与复核发现完成就地修复，验证记录见会话根目录 `iterations/iteration-3-b07-followup.md`。
+
+- 卸载与重装：`uninstall` 清理配置/工作/程序目录、EXE 与 `install-*` 回滚备份；含客户文件的目录保留 `.cma-agent` 归属标记；本机自动回归 `TestUninstallCleansAllAgentDirectoriesAndIsIdempotent`、`TestUninstallCleansInstallBackupsOnly`、`TestUninstallProgramDirDefersInUseExecutable` 等。重装与卸载后的页面/实机复核由项目负责人后续执行。
+- 控制指令：`POST /agents/control` 返回 `controlId`、`status=issued`、`expiresAt`；`GET /agents/control/{controlId}` 查询 Agent 回执（`completed`/`failed`/`expired`）；节点按当前活跃 Agent 实例隔离、有效期 120 秒、新指令覆盖旧指令；自动回归 `TestAgentControlLifecycle`、`TestReporterControlInstanceIsolationAndExpiry`、`TestReporterControlDeduplicateAndReportFailure` 与 `AgentInstallIT`。
+- 资源：Windows Agent 以批量 PowerShell 采集、5 秒滚动窗口 CPU 节流、每进程工作集 48 MiB + Agent Go 堆软限 42 MiB（合计 ≤ 100 MiB）约束资源；可重复资源观测脚本为 `deploy/testlab/windows/monitor-agent-resources.ps1`（进程树、累计 CPU 增量、实际 `interval_s`）。复测时先用 `-IntervalSeconds 1` 观察瞬时子进程，再按 5 秒间隔记录验收口径；本轮未重新执行一小时持续采样。
+- 异常停机与补采：节点 `upload.db` 新增 `metric_open_bucket` 表与聚合水位（`queue_meta.aggregator_watermark`），封口入队与桶状态同事务提交；重启恢复、已封口桶补采合并与观测指纹去重见 `TestAggregatorPersistedRestartRecoveryAndIdempotentBackfill`。
+- UDP：保留只读订阅已有 5156 事件与 `Protocol=17` XML 判定，未修改客户审计策略；订阅查询不再依赖 EventData XPath 过滤，`EvtNext` 无事件（含未设置 last error）按无事件处理，并在汇总中新增 `poll_error_first` 保留首个轮询错误文本。`poll_errors=1` 的实机复现与 UDP 远端证据仍需在可运行 Windows Agent 的实机上确认。
+- 2012 R2：OS 支持判定与 `install.ps1` 预检（下载 SHA-256、CA 校验、`--capabilities` 运行预检先于停止旧服务）保留；手工一键命令改用 `Get-FileHash -LiteralPath` 以兼容 PowerShell 4.0。Go 1.26 运行时对 2012 R2 的兼容性仍以实机 `--capabilities` 预检结果为准，未能执行本轮复测。
+- 其他核对：负载标签 P95 固定取 14 天窗口；中间件识别（IIS 按 PRD 3.2.5 进程名 `w3wp.exe`，B-07 中 W3SVC 运行但无 w3wp 属规则内未识别）与主机合并优先级（Agent > 无代理 > 云 API > 导入清单）核对未发现其他明确缺陷。
