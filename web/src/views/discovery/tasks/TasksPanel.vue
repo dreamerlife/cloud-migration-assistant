@@ -10,7 +10,7 @@
         <el-button @click="cloudSupplementsVisible = true">
           云 API 缺失项 ({{ supplements.length }})
         </el-button>
-        <el-button v-perm="'TASK'" type="primary" @click="taskDialogVisible = true">新建采集任务</el-button>
+        <el-button v-perm="'TASK'" type="primary" @click="openCreate()">新建采集任务</el-button>
       </div>
     </div>
 
@@ -83,7 +83,7 @@
             type="primary"
             :disabled="!session.can('TASK')"
             :title="session.can('TASK') ? '' : DENIED_TITLE"
-            @click="retryTask(row)"
+            @click="retryTarget = row"
           >
             重试
           </el-button>
@@ -127,7 +127,13 @@
       />
     </div>
 
+    <RetryDialog v-if="retryTarget && retryTarget.projectId === session.projectId && session.can('TASK')"
+      :task="retryTarget" @close="retryTarget = null" @created="onRetried" />
+
     <TaskFormDialog
+      :key="'create-' + session.projectId"
+      :agent-target="agentTarget"
+      @open-task="openLinkedTask"
       v-model="taskDialogVisible"
       :project-id="session.projectId"
       :nodes="nodes"
@@ -143,7 +149,7 @@
       @customer-import="onCustomerImport"
     />
 
-    <CredentialsDrawer v-model="credentialsVisible" :project-id="session.projectId" :nodes="nodes" />
+    <CredentialsDrawer :key="session.projectId" v-model="credentialsVisible" :project-id="session.projectId" :nodes="nodes" />
 
     <SudoersDialog v-model="sudoersVisible" :project-id="session.projectId" />
 
@@ -153,7 +159,8 @@
       :nodes="nodes"
       :loading="detailLoading"
       :busy="!!detail && busyTaskId === detail.id"
-      @retry="retryTask"
+      @retry="retryTarget = $event"
+      @use-agent="openCreate"
       @cancel="cancelTask"
       @stop-sampling="stopSampling"
     />
@@ -183,6 +190,7 @@
   import CredentialsDrawer from './CredentialsDrawer.vue'
   import SudoersDialog from './SudoersDialog.vue'
   import TaskDetailDrawer from './TaskDetailDrawer.vue'
+  import RetryDialog from './RetryDialog.vue'
   import TaskFormDialog from './TaskFormDialog.vue'
 
   const emit = defineEmits<{
@@ -191,6 +199,12 @@
 
   const session = useSession()
 
+  const retryTarget = ref<CollectTask | null>(null)
+  const agentTarget = ref<{ nodeId: string; target: string }>()
+  const taskDialogVisible = ref(false)
+  const credentialsVisible = ref(false)
+  const detailVisible = ref(false)
+  const detail = ref<CollectTask | null>(null)
   const tasks = ref<CollectTask[]>([])
   const total = ref(0)
   const page = ref(1)
@@ -213,14 +227,16 @@
   )
 
   async function loadTasks() {
-    if (!session.projectId) {
+    const projectId = session.projectId
+    if (!projectId) {
       tasks.value = []
       total.value = 0
       return
     }
     loading.value = true
     try {
-      const result = await taskApi.list(session.projectId, { page: page.value, size: size.value })
+      const result = await taskApi.list(projectId, { page: page.value, size: size.value })
+      if (projectId !== session.projectId) return
       tasks.value = result.items ?? []
       total.value = result.total ?? 0
     } finally {
@@ -234,7 +250,9 @@
       return
     }
     try {
-      nodes.value = await nodeApi.list(session.projectId)
+      const projectId = session.projectId
+      const data = await nodeApi.list(projectId)
+      if (session.projectId === projectId) nodes.value = data
     } catch {
       nodes.value = []
     }
@@ -298,11 +316,14 @@
   watch(
     () => session.projectId,
     (projectId) => {
+      taskDialogVisible.value = credentialsVisible.value = detailVisible.value = false
+      retryTarget.value = detail.value = null
+      agentTarget.value = undefined
+      tasks.value = []
+      nodes.value = []
       if (!projectId) {
         stopSubscription()
-        tasks.value = []
         total.value = 0
-        nodes.value = []
         supplements.value = []
         return
       }
@@ -328,9 +349,7 @@
   }
 
   // ---------- 新建任务与扩展方式 ----------
-  const taskDialogVisible = ref(false)
   const cloudSupplementsVisible = ref(false)
-  const credentialsVisible = ref(false)
   const sudoersVisible = ref(false)
 
   function onCreated() {
@@ -348,7 +367,27 @@
 
   function onHostCollect() {
     cloudSupplementsVisible.value = false
+    openCreate()
+  }
+
+  function openCreate(target?: { nodeId: string; target: string }) {
+    if (!session.can('TASK')) return
+    detailVisible.value = false
+    agentTarget.value = target
     taskDialogVisible.value = true
+  }
+
+  async function openLinkedTask(id: string) {
+    const projectId = session.projectId
+    try {
+      const task = await taskApi.detail(projectId, id)
+      if (session.projectId !== projectId || !taskDialogVisible.value) return
+      taskDialogVisible.value = false
+      detail.value = task
+      detailVisible.value = true
+    } catch {
+      // 统一请求层显示错误，保留下发结果。
+    }
   }
 
   function onCustomerImport() {
@@ -357,9 +396,7 @@
   }
 
   // ---------- 详情与操作 ----------
-  const detailVisible = ref(false)
   const detailLoading = ref(false)
-  const detail = ref<CollectTask | null>(null)
   const busyTaskId = ref('')
 
   async function openDetail(row: CollectTask) {
@@ -368,7 +405,8 @@
     if (!session.projectId) return
     detailLoading.value = true
     try {
-      detail.value = await taskApi.detail(session.projectId, row.id)
+      const data = await taskApi.detail(session.projectId, row.id)
+      if (session.projectId === row.projectId && detail.value?.id === row.id) detail.value = data
     } catch {
       // 错误提示由请求层统一给出
     } finally {
@@ -438,18 +476,11 @@
     }
   }
 
-  async function retryTask(task: CollectTask) {
-    if (!session.projectId || !session.can('TASK') || busyTaskId.value) return
-    busyTaskId.value = task.id
-    try {
-      await taskApi.retry(session.projectId, task.id)
-      ElMessage.success('已创建重试任务')
-      await loadTasks()
-    } catch {
-      // 错误提示由请求层统一给出
-    } finally {
-      busyTaskId.value = ''
-    }
+  function onRetried() {
+    retryTarget.value = null
+    detailVisible.value = false
+    page.value = 1
+    void loadTasks()
   }
 
   async function cancelTask(task: CollectTask) {

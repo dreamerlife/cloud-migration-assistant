@@ -43,6 +43,9 @@
                 :disabled="!canEdit"
               />
             </el-form-item>
+            <el-form-item label="数据保留期">
+              {{ session.currentProject?.retentionDays == null ? '—' : session.currentProject.retentionDays + ' 天' }}
+            </el-form-item>
             <el-form-item v-if="session.archived" label="归档时间">
               <span>{{ session.currentProject?.archivedAt ?? '—' }}</span>
             </el-form-item>
@@ -130,6 +133,9 @@
             </el-table-column>
           </el-table>
         </el-tab-pane>
+        <el-tab-pane v-if="session.can('WORKBENCH')" name="audit" label="审计日志">
+          <AuditPanel v-if="tab === 'audit'" :key="session.projectId" :project-id="session.projectId" />
+        </el-tab-pane>
       </el-tabs>
     </el-card>
 
@@ -175,6 +181,7 @@
   import { computed, reactive, ref, watch } from 'vue'
   import { ElMessage } from 'element-plus/es/components/message/index'
   import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+  import AuditPanel from './AuditPanel.vue'
   import IconCheck from '~icons/ri/check-line'
   import { projectApi, type InviteResult, type Member, type ProjectPayload } from '@/api/projects'
   import { extractFieldErrors } from '@/api/error'
@@ -361,6 +368,7 @@
   watch(
     () => session.projectId,
     () => {
+      if (tab.value === 'audit' && !session.can('WORKBENCH')) tab.value = 'info'
       fillForm()
       loadMembers()
     },

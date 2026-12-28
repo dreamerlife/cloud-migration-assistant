@@ -31,11 +31,16 @@
         </div>
         <div class="flex-c gap-2">
           <span v-if="detail" class="updated-time">{{ formatTime(detail.host.updatedAt) }}</span>
+          <el-button v-if="detail?.host.sources.includes('agent') && session.can('TASK')"
+            :disabled="!detail.host.ip" @click="controlVisible = true">Agent 控制</el-button>
           <el-button :loading="loading" @click="loadDetail">刷新</el-button>
         </div>
       </div>
     </el-card>
 
+    <AgentControlDialog
+      v-if="controlVisible && detail && detail.host.projectId === session.projectId && detail.host.id === hostId && session.can('TASK')"
+      :host="detail.host" @close="controlVisible = false" />
     <el-card shadow="never" class="art-table-card tabs-card">
       <template v-if="loadError">
         <el-empty description="加载失败">
@@ -98,6 +103,15 @@
             </el-descriptions-item>
             <el-descriptions-item label="采样截止">
               {{ formatTime(detail.sampling.expiresAt) }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.sampling.failureCount" label="失败次数">
+              {{ detail.sampling.failureCount }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.sampling.failureReason" label="失败原因">
+              {{ SAMPLING_REASON_LABEL[detail.sampling.failureReason] || detail.sampling.failureReason }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.sampling.stopReason" label="停止原因">
+              {{ SAMPLING_REASON_LABEL[detail.sampling.stopReason] || detail.sampling.stopReason }}
             </el-descriptions-item>
           </el-descriptions>
           <HostMetricsPanel :project-id="session.projectId" :host-id="hostId" />
@@ -243,14 +257,16 @@
     type HostMiddleware,
     type HostSummary
   } from '@/api/hosts'
-  import { SAMPLING_STATUS_LABEL, SAMPLING_STATUS_TAG } from '@/api/collectTasks'
+  import { SAMPLING_REASON_LABEL, SAMPLING_STATUS_LABEL, SAMPLING_STATUS_TAG } from '@/api/collectTasks'
   import { useSession } from '@/stores/session'
+  import AgentControlDialog from './AgentControlDialog.vue'
   import HostMetricsPanel from './HostMetricsPanel.vue'
 
   const route = useRoute()
   const router = useRouter()
   const session = useSession()
 
+  const controlVisible = ref(false)
   const activeTab = ref('overview')
   const loading = ref(false)
   const loadError = ref(false)
@@ -306,7 +322,9 @@
     })
   })
 
+  let request = 0
   async function loadDetail() {
+    const id = ++request
     if (!session.projectId || !hostId.value) {
       detail.value = null
       return
@@ -314,16 +332,22 @@
     loading.value = true
     loadError.value = false
     try {
-      detail.value = await hostApi.detail(session.projectId, hostId.value)
+      const data = await hostApi.detail(session.projectId, hostId.value)
+      if (id === request) detail.value = data
     } catch {
+      if (id !== request) return
       loadError.value = true
       detail.value = null
     } finally {
-      loading.value = false
+      if (id === request) loading.value = false
     }
   }
 
-  watch([() => session.projectId, hostId], () => void loadDetail(), { immediate: true })
+  watch([() => session.projectId, hostId], () => {
+    controlVisible.value = false
+    detail.value = null
+    void loadDetail()
+  }, { immediate: true })
 
   function goBack() {
     void router.push({ name: 'discovery-inventory' })

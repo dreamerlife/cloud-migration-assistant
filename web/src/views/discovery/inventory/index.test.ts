@@ -8,6 +8,10 @@ import type { Role } from '@/types/role'
 import type { HostDetail, HostSummary } from '@/api/hosts'
 import type { CloudResource } from '@/api/cloudSync'
 
+const agentApi = vi.hoisted(() => ({ control: vi.fn(), controlStatus: vi.fn() }))
+const confirm = vi.hoisted(() => vi.fn())
+vi.mock('@/api/agents', () => ({ agentApi }))
+vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm } }))
 const hostApi = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), filters: vi.fn(), sudoers: vi.fn() }))
 const cloudSyncApi = vi.hoisted(() => ({ listResources: vi.fn(), listSupplements: vi.fn(), trigger: vi.fn() }))
 const routerPush = vi.hoisted(() => vi.fn())
@@ -123,6 +127,7 @@ function tab(wrapper: VueWrapper, text: string) {
 describe('资源清单页', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    sessionStorage.clear()
     route.query = {}
     cloudSyncApi.listResources.mockResolvedValue([])
     hostApi.list.mockResolvedValue({ items: [makeHost()], total: 1, page: 1, size: 20 })
@@ -132,6 +137,60 @@ describe('资源清单页', () => {
       tags: ['闲置']
     })
     hostApi.detail.mockResolvedValue(makeDetail())
+  })
+
+  it.each([
+    ['停止采集', 'stop', 'completed', '执行成功'],
+    ['卸载 Agent', 'uninstall', 'failed', '服务移除失败'],
+    ['卸载 Agent', 'uninstall', 'expired', '已过期']
+  ])('Agent %s 回执 %s %s', async (label, action, status, expected) => {
+    confirm.mockResolvedValue(true)
+    agentApi.control.mockResolvedValue({ action, controlId: 'c', status: 'issued' })
+    let reply!: (data: object) => void
+    agentApi.controlStatus.mockReturnValue(new Promise(resolve => { reply = resolve }))
+    const { wrapper } = mountView()
+    await flushPromises()
+    await button(wrapper, 'Agent').trigger('click')
+    await flushPromises()
+    await button(wrapper, label).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('等待确认')
+    expect(agentApi.control).toHaveBeenCalledWith('p1', 'h1', action)
+    expect(agentApi.controlStatus).toHaveBeenCalledWith('p1', 'c')
+    reply({ action, status, error: status === 'failed' ? expected : null })
+    await flushPromises()
+    expect(wrapper.text()).toContain(expected)
+    wrapper.unmount()
+  })
+
+  it('非交付工程师没有控制入口', async () => {
+    const { wrapper } = mountView('PM')
+    await flushPromises()
+    expect(wrapper.findAll('button').some(b => b.text() === 'Agent')).toBe(false)
+  })
+
+  it('六类云资源逐类查询并展示详情，异常可重试', async () => {
+    cloudSyncApi.listResources.mockResolvedValue([{ id: 'd', name: '示例资源', payloadJson: '{"size_gb":42}' }])
+    const { wrapper } = mountView()
+    await flushPromises()
+    await tab(wrapper, '云资源').trigger('click')
+    await flushPromises()
+    const panel = wrapper.getComponent({ name: 'CloudResourcesPanel' })
+    for (const kind of ['disk', 'vpc', 'subnet', 'security_group', 'load_balancer', 'eip']) {
+      panel.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', kind)
+      await flushPromises()
+      expect(cloudSyncApi.listResources).toHaveBeenLastCalledWith('p1', expect.objectContaining({ resourceKind: kind }))
+      expect(panel.text()).toContain('示例资源')
+    }
+    cloudSyncApi.listResources.mockRejectedValueOnce(new Error('offline'))
+    await panel.findAll('button').find(b => b.text() === '刷新')!.trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('云资源加载失败')
+    await panel.findAll('button').find(b => b.text() === '重试')!.trigger('click')
+    await flushPromises()
+    await panel.findAll('button').find(b => b.text() === '详情')!.trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('42')
   })
 
   it('加载主机与筛选项，默认隐藏次要列', async () => {

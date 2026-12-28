@@ -431,6 +431,25 @@ describe('新建采集任务弹窗', () => {
     expect(wrapper.text()).toContain('centos 6.9')
     expect(wrapper.text()).toContain('PRD 3.2.2 不支持 centos 6.9')
     expect(wrapper.emitted('update:modelValue')).toBeFalsy()
+    await button(wrapper, '查看安装任务').trigger('click')
+    await button(wrapper, '查看回退任务').trigger('click')
+    expect(wrapper.emitted('open-task')).toEqual([['t-agent'], ['t-fallback']])
+  })
+
+  it('从 WinRM 失败目标生成单次命令，允许覆盖控制台默认地址', async () => {
+    agentApi.installInfo.mockResolvedValue({ serverAddr: 'node:8443', consoleUrl: 'https://console' })
+    agentApi.createInstallToken.mockResolvedValue({})
+    const wrapper = mount(TaskFormDialog, {
+      props: { modelValue: true, projectId: 'p1', nodes: NODES, agentTarget: { nodeId: 'n1', target: 'web-01' } }
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('web-01')
+    const url = wrapper.get<HTMLInputElement>('input[placeholder="https://console.example.com"]')
+    expect(url.element.value).toBe('https://console')
+    await url.setValue('https://inside')
+    await button(wrapper, '生成命令').trigger('click')
+    expect(agentApi.createInstallToken).toHaveBeenCalledWith('p1',
+      expect.objectContaining({ maxUses: 1, nodeId: 'n1', consoleUrl: 'https://inside' }))
   })
 
   it('Agent 批量下发拒绝自动删除型凭据', async () => {

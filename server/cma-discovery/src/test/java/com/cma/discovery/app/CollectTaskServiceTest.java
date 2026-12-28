@@ -283,6 +283,37 @@ class CollectTaskServiceTest {
     }
 
     @Test
+    void retryRestrictsSelectionAndRevalidatesReplacement() {
+        UUID id = UUID.randomUUID();
+        CollectTask original = new CollectTask(id, TENANT, PROJECT, NODE, "采集", "ssh",
+                List.of("a", "b", "c"), new CollectTaskOptions("old", List.of(), List.of("system"), 7, 5),
+                CollectTaskStatus.COMPLETED, 100,
+                List.of(new CollectTaskFailure("a", "connect_timeout", ""),
+                        new CollectTaskFailure("b", "credential_invalid", "")),
+                ACTOR, null, NOW, NOW, NOW, NOW);
+        when(repository.find(TENANT, PROJECT, id)).thenReturn(Optional.of(original));
+        credential("new", NODE, CredentialType.SSH_KEY);
+        credential("other", OTHER_NODE, CredentialType.SSH_KEY);
+        credential("wrong", NODE, CredentialType.WINRM_PASSWORD);
+        for (List<String> targets : List.of(List.<String>of(), List.of("a", "c"), List.of("x"), List.of("a", "a"))) {
+            assertThrows(BizException.class, () -> service.retry(TENANT, PROJECT, ACTOR, id,
+                    new CollectTaskService.RetryCommand(targets, "new")));
+        }
+        for (String alias : List.of("wrong", "other", "missing")) {
+            assertThrows(BizException.class, () -> service.retry(TENANT, PROJECT, ACTOR, id,
+                    new CollectTaskService.RetryCommand(List.of("a"), alias)));
+        }
+        verify(repository, never()).insert(any());
+        CollectTask retry = service.retry(TENANT, PROJECT, ACTOR, id,
+                new CollectTaskService.RetryCommand(List.of("b"), "new"));
+        assertEquals(List.of("b"), retry.targets());
+        assertEquals("new", retry.options().credentialAlias());
+        assertEquals("old", original.options().credentialAlias());
+        assertEquals(id, retry.retryOf());
+        verify(channel).dispatch(eq(TENANT), eq(PROJECT), eq(NODE), any());
+    }
+
+    @Test
     void retryAgentTaskIssuesFreshInstallTokenAndRollsBackWhenDispatchFails() {
         credential("ssh-main", NODE, CredentialType.SSH_KEY);
         UUID originalId = UUID.randomUUID();

@@ -41,6 +41,8 @@ public final class AuditActions {
     public static final String CLOUD_SYNC = "CLOUD_SYNC";
     /** 云 API 二次同步清理陈旧资源与主机（T3-04） */
     public static final String CLOUD_SYNC_RECONCILE = "CLOUD_SYNC_RECONCILE";
+    /** 重试失败目标 */
+    public static final String COLLECT_TASK_RETRY = "COLLECT_TASK_RETRY";
     /** 删除已结束的采集任务（T2-07） */
     public static final String COLLECT_TASK_DELETE = "COLLECT_TASK_DELETE";
     /** 资产清单导入比对（T3-09） */

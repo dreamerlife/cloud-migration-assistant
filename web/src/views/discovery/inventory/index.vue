@@ -124,9 +124,11 @@
                 <template v-else-if="column.key === 'updatedAt'">{{ formatTime(row.updatedAt) }}</template>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="80" align="right">
+            <el-table-column label="操作" :width="session.can('TASK') ? 136 : 80" align="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+                <el-button v-if="session.can('TASK') && row.sources.includes('agent')" link type="primary"
+                  :disabled="!row.ip" @click="controlHost = row">Agent</el-button>
               </template>
             </el-table-column>
             <template #empty>
@@ -150,6 +152,9 @@
           </div>
         </el-tab-pane>
 
+        <el-tab-pane v-if="canViewCloudResources" label="云资源" name="cloud">
+          <CloudResourcesPanel v-if="activeTab === 'cloud'" :key="session.projectId" :project-id="session.projectId" />
+        </el-tab-pane>
         <el-tab-pane v-if="canViewCloudResources" label="对象存储" name="buckets">
           <div class="filter-row">
             <el-input
@@ -216,6 +221,8 @@
       </el-tabs>
     </el-card>
 
+    <AgentControlDialog v-if="controlHost && controlHost.projectId === session.projectId && session.can('TASK')"
+      :host="controlHost" @close="controlHost = null" />
     <ImportInventoryDialog
       v-model="importVisible"
       :project-id="session.projectId"
@@ -246,6 +253,8 @@
   } from '@/api/cloudSync'
   import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
+  import AgentControlDialog from './AgentControlDialog.vue'
+  import CloudResourcesPanel from './CloudResourcesPanel.vue'
   import ImportInventoryDialog from './ImportInventoryDialog.vue'
 
   interface ColumnDef {
@@ -283,7 +292,8 @@
   const router = useRouter()
   const route = useRoute()
   const session = useSession()
-  const activeTab = ref<'host' | 'buckets'>('host')
+  const controlHost = ref<HostSummary | null>(null)
+  const activeTab = ref<'host' | 'cloud' | 'buckets'>('host')
   const canViewCloudResources = computed(() => session.can('VIEW'))
 
   const hosts = ref<HostSummary[]>([])
@@ -496,12 +506,13 @@
   })
 
   watch(canViewCloudResources, (visible) => {
-    if (!visible && activeTab.value === 'buckets') activeTab.value = 'host'
+    if (!visible && activeTab.value !== 'host') activeTab.value = 'host'
   })
 
   watch(
     () => session.projectId,
     (projectId) => {
+      controlHost.value = null
       if (!projectId) {
         hosts.value = []
         total.value = 0

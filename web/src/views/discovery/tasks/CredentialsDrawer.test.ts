@@ -41,7 +41,7 @@ function mountDrawer() {
     props: {
       modelValue: true,
       projectId: 'p1',
-      nodes: [{ id: 'n1', name: '采集节点-1' } as never]
+      nodes: [{ id: 'n1', name: '采集节点-1', mode: 'collect', online: true } as never]
     },
     global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
   })
@@ -73,6 +73,18 @@ describe('凭据管理抽屉', () => {
     ])
     credentialApi.remove.mockResolvedValue(undefined)
     confirm.mockResolvedValue(undefined)
+  })
+
+  it('使用所选在线节点和凭据类型新增，保存后重新加载', async () => {
+    const { wrapper } = mountDrawer()
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElSelect' })[1].vm.$emit('update:modelValue', 'winrm')
+    await wrapper.findAll('button').find(b => b.text() === '新增凭据')!.trigger('click')
+    const dialog = wrapper.getComponent({ name: 'CredentialDialog' })
+    expect(dialog.props()).toMatchObject({ nodeId: 'n1', method: 'winrm', modelValue: true })
+    dialog.vm.$emit('saved')
+    await flushPromises()
+    expect(credentialApi.list).toHaveBeenCalledTimes(2)
   })
 
   it('展示使用状态，使用中禁删，空闲可确认删除', async () => {

@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+### 修复（控制台功能入口）
+
+- 资源清单与主机详情支持停止或卸载 Agent 及查看回执，性能曲线显示采样失败次数和停止原因。新增云资源页签，覆盖云盘、VPC、子网、安全组、负载均衡和弹性公网 IP。
+- 项目设置可查看数据保留期，按操作和日期查询审计日志、展开详情及导出 CSV。
+- 采集任务允许选择失败目标和替换凭据后重试，管理凭据可直接新增。WinRM 未开启时可切换到 Agent 一键安装，可修改控制台地址，批量下发后可直接查看安装或回退任务。
+
 ### 修复（Windows Agent 批量安装兼容）
 - **Windows Agent 批量安装摘要校验兼容 PowerShell 4.0（T3-02、B-06、D-03）** 节点 `agentinstall` 的 Windows 安装命令改为先把安装脚本写入临时文件再用 `Get-FileHash -Algorithm SHA256 -LiteralPath` 校验摘要，响应头 `X-Content-SHA256` 为数组时取首值，`finally` 清理临时文件；不再使用 `Get-FileHash -InputStream` 与直接比较响应头数组，避免 Windows Server 2012 R2 等 PowerShell 4.0 环境摘要校验失败导致安装退出码 1，与 Java 生成的一键安装命令保持一致；补充 Go 命令构造断言。
 

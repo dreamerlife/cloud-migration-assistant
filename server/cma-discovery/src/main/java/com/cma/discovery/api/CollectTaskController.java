@@ -69,9 +69,11 @@ public class CollectTaskController {
     @RequirePerm(Permission.TASK)
     public ApiResponse<CollectTaskDtos.TaskResponse> retry(
             @AuthenticationPrincipal TenantAware principal, @PathVariable UUID projectId,
-            @PathVariable UUID taskId) {
+            @PathVariable UUID taskId, @Valid @RequestBody(required = false) CollectTaskDtos.RetryRequest request) {
+        var command = request == null ? null
+                : new CollectTaskService.RetryCommand(request.targets(), request.credentialAlias());
         return ApiResponse.ok(CollectTaskDtos.TaskResponse.of(
-                tasks.retry(principal.tenantId(), projectId, principal.userId(), taskId)));
+                tasks.retry(principal.tenantId(), projectId, principal.userId(), taskId, command)));
     }
 
     @PostMapping("/{taskId}/cancel")

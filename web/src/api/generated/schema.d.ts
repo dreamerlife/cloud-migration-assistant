@@ -1110,6 +1110,10 @@ export interface components {
             finishedAt?: string;
             sampling?: components["schemas"]["SamplingSummary"];
         };
+        RetryRequest: {
+            targets: string[];
+            credentialAlias?: string;
+        };
         TriggerRequest: {
             /** Format: uuid */
             nodeId: string;
@@ -2063,7 +2067,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RetryRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

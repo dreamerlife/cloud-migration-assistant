@@ -118,6 +118,12 @@ public class CollectTaskService {
      * 原任务未结束或没有失败主机返回 40901。
      */
     public CollectTask retry(UUID tenantId, UUID projectId, UUID actor, UUID taskId) {
+        return retry(tenantId, projectId, actor, taskId, null);
+    }
+
+    public record RetryCommand(List<String> targets, String credentialAlias) {}
+
+    public CollectTask retry(UUID tenantId, UUID projectId, UUID actor, UUID taskId, RetryCommand command) {
         projectGuard.requireWritable(projectId);
         CollectTask original = get(tenantId, projectId, taskId);
         if (!original.terminal()) {
@@ -130,8 +136,21 @@ public class CollectTaskService {
         if (failedTargets.isEmpty()) {
             throw new BizException(ErrorCode.CONFLICT, "没有失败主机可重试");
         }
+        String alias = original.options().credentialAlias();
+        if (command != null) {
+            List<String> selected = command.targets();
+            if (selected == null || selected.isEmpty() || selected.size() > TargetResolver.MAX_TARGETS
+                    || new LinkedHashSet<>(selected).size() != selected.size()
+                    || !failedTargets.containsAll(selected) || !original.targets().containsAll(selected)) {
+                throw invalid("targets", "请选择原任务中失败的目标，且不能重复");
+            }
+            failedTargets = List.copyOf(selected);
+            if (command.credentialAlias() != null) {
+                alias = command.credentialAlias();
+            }
+        }
         CollectTaskOptions options = validateOptions(tenantId, projectId, original.nodeId(), original.method(),
-                original.options().credentialAlias(), original.options().jumpHosts(), original.options().items(),
+                alias, original.options().jumpHosts(), original.options().items(),
                 original.options().perfDays(), original.options().concurrency(), original.options().samplingEnabled());
         Instant now = clock.instant();
         String installToken = null;
@@ -148,13 +167,17 @@ public class CollectTaskService {
                 retryName(original.name()), original.method(), failedTargets, options, CollectTaskStatus.PENDING, 0,
                 List.of(), actor, original.id(), now, now, null, null);
         try {
-            return persistAndDispatch(retry, installToken);
+            persistAndDispatch(retry, installToken);
         } catch (RuntimeException e) {
             if (tokenId != null) {
                 agentTokens.delete(tenantId, projectId, tokenId);
             }
             throw e;
         }
+        audit.record(tenantId, actor, projectId, AuditActions.COLLECT_TASK_RETRY, retry.id().toString(),
+                Map.of("retryOf", taskId.toString(), "targetCount", failedTargets.size(),
+                        "credentialChanged", !original.options().credentialAlias().equals(options.credentialAlias())));
+        return retry;
     }
 
     /** 取消未结束的任务：向节点下发 TaskControl{action: cancel}，成功后将任务置为 cancelled */
@@ -238,12 +261,13 @@ public class CollectTaskService {
                                                boolean samplingEnabled) {
         String alias = validateAlias(credentialAlias, "credentialAlias");
         Map<String, String> versions = new TreeMap<>();
-        versions.put(alias, validateCredential(tenantId, projectId, nodeId, alias, method,
-                "credentialAlias", samplingEnabled));
+        CredentialMetadata main = validateCredential(tenantId, projectId, nodeId, alias, method,
+                "credentialAlias", samplingEnabled);
+        versions.put(alias, main.version());
 
         List<CollectTaskJumpHost> jumps = new ArrayList<>();
         if (jumpHosts != null && !jumpHosts.isEmpty()) {
-            if (!"ssh".equals(method)) {
+            if (main.type() != CredentialType.SSH_PASSWORD && main.type() != CredentialType.SSH_KEY) {
                 throw invalid("jumpHosts", "仅 SSH 采集支持跳板机");
             }
             if (jumpHosts.size() > MAX_JUMP_HOSTS) {
@@ -256,8 +280,12 @@ public class CollectTaskService {
                 String address = TargetResolver.normalizeJumpHostAddress(jump.address());
                 String jumpAlias = validateAlias(jump.credentialAlias(), "jumpHosts");
                 String field = "jumpHosts[" + jumps.size() + "].credentialAlias";
-                versions.put(jumpAlias, validateCredential(tenantId, projectId, nodeId, jumpAlias, "ssh",
-                        field, samplingEnabled));
+                CredentialMetadata hop = validateCredential(tenantId, projectId, nodeId, jumpAlias, "ssh",
+                        field, samplingEnabled);
+                if ("agent".equals(method) && hop.autoDelete()) {
+                    throw invalid(field, AgentInstallService.RETAINED_CREDENTIAL_MESSAGE);
+                }
+                versions.put(jumpAlias, hop.version());
                 jumps.add(new CollectTaskJumpHost(address, jumpAlias));
             }
         }
@@ -283,12 +311,22 @@ public class CollectTaskService {
         return value;
     }
 
-    private String validateCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias, String method,
-                                    String field, boolean samplingEnabled) {
+    private CredentialMetadata validateCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias, String method,
+                                              String field, boolean samplingEnabled) {
         CredentialMetadata metadata = credentialRepository.find(tenantId, projectId, alias)
                 .orElseThrow(() -> invalid(field, "凭据不存在"));
         if (!metadata.nodeId().equals(nodeId)) {
             throw invalid(field, "凭据不在所选节点上");
+        }
+        metadata.requireReady();
+        if ("cloud_api".equals(method) && metadata.type() != CredentialType.CLOUD_AK_SK) {
+            throw invalid(field, "云同步需使用云 API 凭据");
+        }
+        if ("agent".equals(method) && metadata.autoDelete()) {
+            throw invalid(field, AgentInstallService.RETAINED_CREDENTIAL_MESSAGE);
+        }
+        if ("agent".equals(method) && metadata.type() == CredentialType.CLOUD_AK_SK) {
+            throw invalid(field, "Agent 安装需使用 SSH 或 WinRM 凭据");
         }
         if ("ssh".equals(method)
                 && metadata.type() != CredentialType.SSH_PASSWORD && metadata.type() != CredentialType.SSH_KEY) {
@@ -300,7 +338,7 @@ public class CollectTaskService {
         if (samplingEnabled && metadata.autoDelete()) {
             throw invalid(field, "持续采样需使用保留凭据");
         }
-        return metadata.version();
+        return metadata;
     }
 
     private static List<String> normalizeItems(List<String> items) {

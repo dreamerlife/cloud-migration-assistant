@@ -43,7 +43,7 @@
 | `CMA_NODE_CA_DIR` | `./data/ca` | 未显式配置 CA 时自动生成的存放目录（`ca.crt` / `ca.key`） |
 | `CMA_NODE_CA_AUTO_GENERATE` | `true`（`prod` 环境为 `false`） | 未显式配置 CA 时是否自动生成自签 CA（EC P-256，有效期 10 年）。`application-prod.yml` 已设为 `false`：生产环境缺失 CA 即启动失败，把「备份 CA 私钥」变成部署前置条件；环境变量优先级高于该文件，可显式覆盖 |
 | `CMA_AGENT_DEFAULT_SERVER_ADDR` | （空） | Agent 一键安装命令的默认采集节点地址 `host:8443`（目标主机可达；未配置时页面要求工程师填写，T3-02，compose/Helm 已同步） |
-| `CMA_AGENT_DEFAULT_CONSOLE_URL` | （空） | Agent 一键安装命令的默认控制台地址（目标主机可达；页面优先传当前访问地址，未配置时 API 调用方必须显式传入，T3-02，compose/Helm 已同步） |
+| `CMA_AGENT_DEFAULT_CONSOLE_URL` | （空） | Agent 一键安装命令的默认控制台地址（目标主机可达；页面优先预填此地址，留空时使用当前访问地址，未配置时 API 调用方必须显式传入，T3-02，compose/Helm 已同步） |
 | `CMA_AGENT_DEFAULT_INSECURE` | `false` | 生成一键安装命令时是否默认附带 `curl -k` 与 `--insecure`（仅自签证书私有化部署开启，T3-02，compose/Helm 已同步） |
 | `CMA_AGENT_DIST_DIR` | 沿用 `node-dist` | Agent 二进制目录（默认随控制台镜像 `/app/node-dist`，一般无需覆盖，T3-02） |
 
@@ -317,7 +317,7 @@ WantedBy=multi-user.target
 
 Agent 安装与分发（T3-02）：
 
-- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认空）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认空）用于生成一键安装命令的默认值，`cma.agent.default-insecure`（`CMA_AGENT_DEFAULT_INSECURE`，默认 `false`）仅控制 Linux 是否默认附带 `curl -k` 与 `--insecure`，compose 与 Helm 已同步；页面生成命令时始终以当前 `window.location.origin` 作为控制台地址并可在表单确认/修改「Agent 接入地址」，控制台未配置任一地址时不会回退到 `127.0.0.1` 而是要求填写（`40001`）。`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`，镜像内为 `/app/node-dist`）为 Agent 二进制目录。AWS 部署示例：`CMA_AGENT_DEFAULT_SERVER_ADDR=<采集节点可达地址>:8443`、`CMA_AGENT_DEFAULT_CONSOLE_URL=https://<控制台公网域名>`、自签控制台设置 `CMA_AGENT_DEFAULT_INSECURE=true`。
+- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认空）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认空）用于生成一键安装命令的默认值，`cma.agent.default-insecure`（`CMA_AGENT_DEFAULT_INSECURE`，默认 `false`）仅控制 Linux 是否默认附带 `curl -k` 与 `--insecure`，compose 与 Helm 已同步；页面优先使用配置的控制台地址，留空时以当前 `window.location.origin` 预填，可在表单中修改控制台地址与 Agent 接入地址，控制台未配置任一地址时不会回退到 `127.0.0.1` 而是要求填写（`40001`）。`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`，镜像内为 `/app/node-dist`）为 Agent 二进制目录。AWS 部署示例：`CMA_AGENT_DEFAULT_SERVER_ADDR=<采集节点可达地址>:8443`、`CMA_AGENT_DEFAULT_CONSOLE_URL=https://<控制台公网域名>`、自签控制台设置 `CMA_AGENT_DEFAULT_INSECURE=true`。
 - 一键安装脚本 `GET /api/v1/public/agents/install.sh` 参数：`--token <安装令牌>`（必填，7 天有效）、`--server <采集节点 host:8443>`（必填）、`--console <控制台地址>`（必填）、`--host-ip <主机 IP>`（可选，缺省自动探测 `hostname -I` / `ip -4 addr` 首个全局 IP，探测失败要求显式指定）、`--work-dir`（默认 `/var/lib/cma-agent`）、`--config-dir`（默认 `/etc/cma-agent`）、`--proxy`、`--insecure`。脚本下载 `cma-agent-linux-<arch>` 并校验 SHA-256，安装到 `/usr/local/bin/cma-agent`，写入 `/etc/cma-agent/token`（0600）、`/etc/cma-agent/ca.crt`（控制台 CA，0644）与 `cma-agent.service`（`--collector`、`--tls --tls-ca /etc/cma-agent/ca.crt --tls-cert /etc/cma-agent/agent.crt --tls-key /etc/cma-agent/agent.key`、`--host-ip`、`--token-file`、`--work-dir`、`--config-dir`、`--service-unit`，`Restart=on-failure`）。
 - Windows 一键命令直接粘贴到管理员 x64 Windows PowerShell。要求目标信任控制台 HTTPS 证书，私有 CA 需预先纳入系统信任。HTTP 控制台只返回 Linux 命令。Windows 拒绝 `-Insecure`，不会绕过校验。脚本与 CA 依赖原样保留的 `X-Content-SHA256`，反向代理不得改写正文或过滤该响应头。EXE 仍按 `.sha256` 校验。所有下载禁止重定向。
 - `GET /api/v1/public/agents/install.ps1` 参数为 `-Token`、`-Server`、`-Console`，可选 `-HostIP`、`-Proxy`、`-ConfigDir`、`-WorkDir`。默认程序目录 `%ProgramFiles%\CmaAgent`，配置目录 `%ProgramData%\CmaAgent`，工作目录位于配置目录下的 `work`。仅允许本机专属绝对路径，拒绝根、重解析点、未标记的已有目录及不匹配的服务。目录 DACL 限定为 SYSTEM、Administrators，验证后才写入令牌、CA 和私钥。自定义 Linux 工作和配置目录也须由安装器创建并持有归属标记。

@@ -6,6 +6,10 @@ import { makeMember, makeProject } from '@/test/factories'
 import { DENIED_TITLE, vPerm } from '@/directives/perm'
 import type { Role } from '@/types/role'
 
+const auditApi = vi.hoisted(() => ({ list: vi.fn(), exportCsv: vi.fn() }))
+const saveBlob = vi.hoisted(() => vi.fn())
+vi.mock('@/api/audit', () => ({ auditApi }))
+vi.mock('@/utils/download', () => ({ saveBlob }))
 const projectApi = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
@@ -61,6 +65,27 @@ describe('项目设置页的按钮与页签权限（PRD 2.1、PJ-04）', () => {
     projectApi.invite.mockResolvedValue({ member: makeMember(), inviteUrl: null, mailSent: true })
     projectApi.removeMember.mockResolvedValue(undefined)
     confirm.mockResolvedValue({})
+  })
+
+  it('归档项目可按操作和日期查审计并导出同范围数据，客户不可见', async () => {
+    const { wrapper } = mountProject('PM', { status: 'archived', retentionDays: 180 })
+    expect(wrapper.text()).toContain('180 天')
+    auditApi.list.mockResolvedValue({ items: [{ action: 'AGENT_CONTROL', actor: 'operator' }], total: 24 })
+    const blob = new Blob(['csv'])
+    auditApi.exportCsv.mockResolvedValue(blob)
+    await openTab(wrapper, '审计日志')
+    const panel = wrapper.getComponent({ name: 'AuditPanel' })
+    panel.getComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'AGENT_CONTROL')
+    panel.getComponent({ name: 'ElDatePicker' }).vm.$emit('update:modelValue', [new Date(2026, 1, 1), new Date(2026, 1, 2)])
+    await flushPromises()
+    const filters = { action: 'AGENT_CONTROL', from: new Date(2026, 1, 1).toISOString(), to: new Date(2026, 1, 3).toISOString() }
+    expect(auditApi.list).toHaveBeenLastCalledWith('p1', { ...filters, page: 1, size: 20 })
+    expect(panel.text()).toContain('operator')
+    await button(wrapper, '导出 CSV').trigger('click')
+    await flushPromises()
+    expect(auditApi.exportCsv).toHaveBeenCalledWith('p1', filters)
+    expect(saveBlob).toHaveBeenCalledWith(blob, 'audit-logs.csv')
+    expect(mountProject('CUSTOMER').wrapper.text()).not.toContain('审计日志')
   })
 
   it('项目经理可保存、归档并管理成员', async () => {

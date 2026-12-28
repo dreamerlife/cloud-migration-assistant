@@ -1,6 +1,19 @@
 <!-- 凭据管理抽屉（A-04）：复用凭据列表与删除，使用中禁删 -->
 <template>
   <el-drawer v-model="visible" title="凭据管理" size="min(680px, 100vw)">
+    <div v-if="session.can('TASK')" class="flex-c gap-2 mb-3">
+      <el-select v-model="nodeId" placeholder="采集节点" filterable>
+        <el-option v-for="node in collectNodes" :key="node.id" :label="node.name" :value="node.id" :disabled="!node.online" />
+      </el-select>
+      <el-select v-model="method" aria-label="凭据类型">
+        <el-option label="SSH" value="ssh" />
+        <el-option label="WinRM" value="winrm" />
+        <el-option label="云 API" value="cloud_api" />
+      </el-select>
+      <el-button type="primary" :disabled="!online" @click="adding = true">新增凭据</el-button>
+    </div>
+    <CredentialDialog v-if="visible && session.can('TASK') && online" v-model="adding" :project-id="projectId"
+      :node-id="nodeId" :method="method" @saved="load" />
     <div v-loading="loading">
       <el-table :data="credentials" size="small" row-key="alias">
         <el-table-column prop="alias" label="别名" min-width="120" show-overflow-tooltip />
@@ -50,6 +63,8 @@
   import { ElMessage } from 'element-plus/es/components/message/index'
   import { ElMessageBox } from 'element-plus/es/components/message-box/index'
   import { credentialApi, CREDENTIAL_TYPE_LABEL, type CredentialInfo, type CredentialType } from '@/api/credentials'
+  import CredentialDialog from './CredentialDialog.vue'
+  import type { CredentialMethod } from '@/api/credentials'
   import type { NodeInfo } from '@/api/nodes'
   import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
@@ -69,6 +84,13 @@
     get: () => props.modelValue,
     set: (value: boolean) => emit('update:modelValue', value)
   })
+
+  const adding = ref(false)
+  const nodeId = ref('')
+  const method = ref<CredentialMethod>('ssh')
+  const collectNodes = computed(() => props.nodes.filter(node => node.mode === 'collect' && !node.revoked))
+  const online = computed(() => collectNodes.value.some(node => node.id === nodeId.value && node.online))
+  watch(online, value => { if (!value) adding.value = false })
 
   const credentials = ref<CredentialInfo[]>([])
   const loading = ref(false)
@@ -91,7 +113,11 @@
   watch(
     () => props.modelValue,
     (open) => {
-      if (open) void load()
+      adding.value = false
+      if (open) {
+        nodeId.value = collectNodes.value.find(node => node.online)?.id ?? ''
+        void load()
+      }
     },
     { immediate: true }
   )

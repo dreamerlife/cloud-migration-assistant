@@ -29,6 +29,10 @@ public final class CollectTaskDtos {
             @NotBlank(message = "不能为空") @Size(max = 64, message = "最大为 64")
             @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9._-]*", message = "格式不正确") String credentialAlias) {}
 
+    public record RetryRequest(
+            @NotEmpty @Size(min = 1, max = 500) List<@NotBlank @Size(min = 1, max = 253) String> targets,
+            @Size(max = 64) String credentialAlias) {}
+
     /** 创建采集任务请求；目标地址在服务层解析 IP / CIDR / 主机名并去重（≤500） */
     public record CreateRequest(
             @NotBlank(message = "不能为空") @Size(max = 128, message = "最大为 128") String name,

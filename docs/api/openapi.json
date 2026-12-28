@@ -590,6 +590,15 @@
             "format" : "uuid"
           }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RetryRequest"
+              }
+            }
+          }
+        },
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -2703,6 +2712,27 @@
             "$ref" : "#/components/schemas/SamplingSummary"
           }
         }
+      },
+      "RetryRequest" : {
+        "type" : "object",
+        "properties" : {
+          "targets" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "maxLength" : 253,
+              "minLength" : 1
+            },
+            "maxItems" : 500,
+            "minItems" : 1
+          },
+          "credentialAlias" : {
+            "type" : "string",
+            "maxLength" : 64,
+            "minLength" : 0
+          }
+        },
+        "required" : [ "targets" ]
       },
       "TriggerRequest" : {
         "type" : "object",
