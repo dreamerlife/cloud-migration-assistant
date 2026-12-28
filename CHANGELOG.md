@@ -4,6 +4,9 @@
 
 ## [未发布]
 
+### 修复（Windows Agent 批量安装兼容）
+- **Windows Agent 批量安装摘要校验兼容 PowerShell 4.0（T3-02、B-06、D-03）** 节点 `agentinstall` 的 Windows 安装命令改为先把安装脚本写入临时文件再用 `Get-FileHash -Algorithm SHA256 -LiteralPath` 校验摘要，响应头 `X-Content-SHA256` 为数组时取首值，`finally` 清理临时文件；不再使用 `Get-FileHash -InputStream` 与直接比较响应头数组，避免 Windows Server 2012 R2 等 PowerShell 4.0 环境摘要校验失败导致安装退出码 1，与 Java 生成的一键安装命令保持一致；补充 Go 命令构造断言。
+
 ### 修复（Agent 批量下发回退与凭据约束）
 - **Agent 批量下发失败主机重试补发安装令牌（T3-02、D-03）** 对 `method=agent` 任务执行失败主机重试时，重新生成 7 天有效、可用次数为失败主机数的安装令牌并随 `CollectTask.install_token` 下发（原通用重试路径未带令牌，节点安装时报 `agentinstall: invalid or missing install token`）；下发失败回滚时同步删除新令牌。补充 `CollectTaskServiceTest`、`AgentInstallIT`。
 - **Agent 批量下发回退任务失败隔离与保留凭据约束（T3-02、D-03）** Agent 批量下发的主凭据与 SSH 跳板凭据必须为保留型凭据，使用 `autoDelete=true` 凭据返回 `40001`（字段 `credentialAlias` / `jumpHosts[i].credentialAlias`），前端凭据下拉禁用并提示、录入弹窗强制保留、提交前校验；节点上报 `skipped_agentless` 时自动创建无代理回退任务改为 `REQUIRES_NEW` 独立事务执行，失败只回滚该事务并写 `AGENT_DEPLOY` 失败审计（`result=failed`）与告警，不再把节点上报所在事务标记为 rollback-only 或关闭 gRPC 流，避免一条失败上报阻塞节点上传队列；补充 `AgentInstallServiceTest`、`AgentInstallIT` 与前端表单测试。说明：节点重启/重连后控制台不自动重发 `pending/running` 任务（自动重发存在重复执行风险），被重启打断的任务需在控制台取消后重新下发。
