@@ -91,7 +91,7 @@ func TestEnsureCertificateEnrollsAndSkipsWhenValid(t *testing.T) {
 	go func() { _ = srv.Serve(lis) }()
 	defer srv.Stop()
 
-	dir := t.TempDir()
+	dir := agentTestDir(t)
 	caFile := filepath.Join(dir, "ca.crt")
 	if err := os.WriteFile(caFile, caPEM, 0o644); err != nil {
 		t.Fatal(err)

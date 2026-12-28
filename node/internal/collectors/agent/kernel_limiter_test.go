@@ -114,7 +114,7 @@ func TestMemoryLimit(t *testing.T) {
 		t.Fatalf("MemoryLimitBytes(100)=%d want %d", got, want)
 	}
 	// Windows 上 Agent 与 PowerShell 子进程共享 100 MiB 预算，Agent 自身 Go 堆软限取 42%。
-	if got, want := WindowsAgentMemoryLimitBytes(100), int64(42*1024*1024); got != want {
+	if got, want := WindowsAgentMemoryLimitBytes(100), int64(20*1024*1024); got != want {
 		t.Fatalf("WindowsAgentMemoryLimitBytes(100)=%d want %d", got, want)
 	}
 	if WindowsAgentMemoryLimitBytes(0) != 0 || WindowsAgentMemoryLimitBytes(-1) != 0 {

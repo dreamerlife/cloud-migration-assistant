@@ -37,7 +37,8 @@ func (a *udpAudit) close() {
 }
 
 func (a *udpAudit) open() error {
-	signal, err := windows.CreateEvent(nil, 1, 0, nil)
+	// 首轮主动枚举到 ERROR_NO_MORE_ITEMS，Windows 才会为后续事件发出通知。
+	signal, err := windows.CreateEvent(nil, 1, 1, nil)
 	if err != nil {
 		return err
 	}
@@ -68,13 +69,27 @@ func (a *udpAudit) poll(now time.Time, endpoints []Conn) ([]Conn, error) {
 			return nil, err
 		}
 	}
+	// 拉取式订阅只有在系统发出信号后才能枚举。先复位再读取，避免覆盖读取期间到达的新信号。
+	state, err := windows.WaitForSingleObject(a.signal, 0)
+	if err != nil {
+		return nil, fmt.Errorf("UDP event wait: %w", err)
+	}
+	if state == uint32(windows.WAIT_TIMEOUT) {
+		return nil, nil
+	}
+	if state != windows.WAIT_OBJECT_0 {
+		return nil, fmt.Errorf("UDP event wait: unexpected status %d", state)
+	}
+	if err := windows.ResetEvent(a.signal); err != nil {
+		return nil, fmt.Errorf("UDP event reset: %w", err)
+	}
 	var events [64]uintptr
 	var count uint32
 	ok, _, err := evtNext.Call(a.sub, uintptr(len(events)), uintptr(unsafe.Pointer(&events[0])), 0, 0, uintptr(unsafe.Pointer(&count)))
 	if ok == 0 {
 		// 无新事件时 EvtNext 返回 FALSE；部分系统在无事件时不会设置 last error，按无事件处理而不是记错。
 		if err == nil || err == windows.ERROR_NO_MORE_ITEMS || err == windows.ERROR_TIMEOUT {
-			return nil, windows.ResetEvent(a.signal)
+			return nil, nil
 		}
 		a.close()
 		return nil, fmt.Errorf("UDP event read: %w", err)
@@ -94,6 +109,11 @@ func (a *udpAudit) poll(now time.Time, endpoints []Conn) ([]Conn, error) {
 		if cn, matched := auditUDPConn(windows.UTF16ToString(buf[:used/2]), now, endpoints); matched {
 			conns = append(conns, cn)
 		}
+	}
+	// 即使本轮不足 64 条也需要再枚举至无数据，避免订阅在第一批之后不再通知。
+	// 每轮最多一批，下一轮继续，不在主循环中无限排空。
+	if err := windows.SetEvent(a.signal); err != nil {
+		return conns, fmt.Errorf("UDP event rearm: %w", err)
 	}
 	return conns, renderErr
 }

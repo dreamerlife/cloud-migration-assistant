@@ -146,11 +146,23 @@ Initialize-AgentDirectory $ConfigDir 'config'
 Initialize-AgentDirectory $WorkDir 'work'
 Initialize-AgentDirectory $InstallDir 'bin'
 
-# 清理此前失败安装遗留的 install-* 回滚备份（可能含证书、私钥与令牌）；仅匹配 installer 创建的目录名。
-Get-ChildItem -LiteralPath $ConfigDir -Directory -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '^install-[0-9a-f]{32}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-
+# 与 Agent 卸载使用相同的两层文件清单。未知文件和重解析点均保留。
+function Clear-InstallerFiles([string]$Path, [string[]]$Names) {
+    if (-not [IO.Directory]::Exists($Path)) { return }
+    if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) { return }
+    foreach ($name in $Names) {
+        $file = Join-Path $Path $name
+        if ([IO.File]::Exists($file) -and -not ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)) {
+            [IO.File]::Delete($file)
+        }
+    }
+    if (-not [IO.Directory]::GetFileSystemEntries($Path).Length) { [IO.Directory]::Delete($Path) }
+}
+foreach ($oldDir in (Get-ChildItem -LiteralPath $ConfigDir -Directory -Force)) {
+    if ($oldDir.Name -notmatch '^install-[0-9a-f]{32}$' -or ($oldDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    Clear-InstallerFiles (Join-Path $oldDir.FullName 'previous') @('agent.crt','agent.key','ca.crt','token','cma-agent.exe')
+    Clear-InstallerFiles $oldDir.FullName @('ca.crt','cma-agent.exe')
+}
 $TmpDir = Join-Path $ConfigDir ('install-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $TmpDir | Out-Null
 $changed = $false

@@ -12,7 +12,7 @@ const (
 	batchMarkerPrefix = "##CMA-BATCH-"
 	// maxBatchScriptChars 单次 PowerShell 批处理脚本的最大字符数（UTF-16 编码后仍远低于
 	// CreateProcess 32767 字符的命令行上限）。
-	maxBatchScriptChars = 6000
+	maxBatchScriptChars = 10800
 )
 
 func batchBeginMarker(i int) string { return fmt.Sprintf("%s%d-BEGIN##", batchMarkerPrefix, i) }
@@ -23,7 +23,7 @@ func batchEndMarker(i int) string { return fmt.Sprintf("%s%d-END##", batchMarker
 // 每条命令的输出（含错误流合并）与退出码独立成帧，等价于逐条启动 PowerShell 执行。
 func buildPowerShellBatchScript(commands []string) string {
 	var b strings.Builder
-	b.WriteString("[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);$ErrorActionPreference='Continue';")
+	b.WriteString("[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);$ErrorActionPreference='Stop';")
 	for i, command := range commands {
 		fmt.Fprintf(&b,
 			"try{$__r=& { %s } 2>&1 | Out-String;$__c=0}catch{$__r=$_.Exception.Message;$__c=1};"+

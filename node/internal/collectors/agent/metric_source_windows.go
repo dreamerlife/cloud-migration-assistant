@@ -102,15 +102,22 @@ func readWinSystemTimes() (winCPUTimes, error) {
 	}, nil
 }
 
-// winMemoryUsedPercent 通过 GlobalMemoryStatusEx 计算物理内存使用率（0~100）。
-func readWinMemoryUsedPercent() (float64, error) {
+func readWinMemoryStatus() (memoryStatusEx, error) {
 	ms := memoryStatusEx{Length: uint32(unsafe.Sizeof(memoryStatusEx{}))}
 	r1, _, callErr := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&ms)))
 	if r1 == 0 {
-		return 0, fmt.Errorf("GlobalMemoryStatusEx: %w", callErr)
+		return memoryStatusEx{}, fmt.Errorf("GlobalMemoryStatusEx: %w", callErr)
 	}
 	if ms.TotalPhys == 0 {
-		return 0, fmt.Errorf("GlobalMemoryStatusEx: total physical memory is zero")
+		return memoryStatusEx{}, fmt.Errorf("GlobalMemoryStatusEx: total physical memory is zero")
+	}
+	return ms, nil
+}
+
+func readWinMemoryUsedPercent() (float64, error) {
+	ms, err := readWinMemoryStatus()
+	if err != nil {
+		return 0, err
 	}
 	avail := ms.AvailPhys
 	if avail > ms.TotalPhys {

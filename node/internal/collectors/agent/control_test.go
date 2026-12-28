@@ -8,6 +8,35 @@ import (
 	"testing"
 )
 
+// Go 1.26 在 Server 2012 R2 上使用相对目录句柄递归清理时可能返回
+// openfdat: invalid parameter。先按实际路径移除本测试创建的夹具，再交由 testing 清理空父目录。
+func agentTestDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		var paths []string
+		err := filepath.WalkDir(dir, func(path string, _ os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			paths = append(paths, path)
+			return nil
+		})
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := len(paths) - 1; i >= 0; i-- {
+			if err := os.Remove(paths[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	return dir
+}
+
 func TestBoundedQueue(t *testing.T) {
 	q := NewBoundedQueue[int](3)
 	q.Push(1)
@@ -27,7 +56,7 @@ func TestBoundedQueue(t *testing.T) {
 }
 
 func TestControlHandler(t *testing.T) {
-	dir := t.TempDir()
+	dir := agentTestDir(t)
 	workDir := filepath.Join(dir, "agent-work")
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -61,7 +90,7 @@ func TestControlHandler(t *testing.T) {
 }
 
 func TestControlHandlerUninstallRemovesServiceUnit(t *testing.T) {
-	dir := t.TempDir()
+	dir := agentTestDir(t)
 	workDir := filepath.Join(dir, "work")
 	configDir := filepath.Join(dir, "config")
 	for _, path := range []string{workDir, configDir} {
@@ -131,7 +160,7 @@ func TestControlHandlerStopDisablesSystemdService(t *testing.T) {
 }
 
 func TestUninstallRejectsUnownedDirectoryBeforeAnyChange(t *testing.T) {
-	dir := t.TempDir()
+	dir := agentTestDir(t)
 	shared := filepath.Join(dir, "shared")
 	if err := os.Mkdir(shared, 0700); err != nil {
 		t.Fatal(err)
@@ -149,7 +178,7 @@ func TestUninstallRejectsUnownedDirectoryBeforeAnyChange(t *testing.T) {
 }
 
 func TestUninstallOnlyAgentFiles(t *testing.T) {
-	dir := t.TempDir()
+	dir := agentTestDir(t)
 	for _, name := range []string{".cma-agent", "token", "agent.crt", "agent.key", "ca.crt", "business.data"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("config"), 0600); err != nil {
 			t.Fatal(err)
@@ -178,7 +207,7 @@ func TestUninstallOnlyAgentFiles(t *testing.T) {
 
 func makeOwnedDir(t *testing.T, kind string, files ...string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), kind)
+	dir := filepath.Join(agentTestDir(t), kind)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -256,6 +285,34 @@ func TestUninstallCleansInstallBackupsOnly(t *testing.T) {
 	}
 }
 
+func TestInstallBackupPreservesUnrelatedFiles(t *testing.T) {
+	config := makeOwnedDir(t, "config")
+	dir := filepath.Join(config, "install-0123456789abcdef0123456789abcdef", "previous")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agent.key", "token", "client.dat"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := ControlHandler{ConfigDir: config}
+	if err := h.Execute(ControlActionUninstall); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkAgentDir(config, "config"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agent.key", "token"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatal("sensitive backup retained")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "client.dat")); err != nil {
+		t.Fatal("unrelated file removed")
+	}
+}
+
 // 正在运行的 EXE 无法当场删除时交由退出后清理，归属标记与目录在清理完成前保留。
 func TestUninstallProgramDirDefersInUseExecutable(t *testing.T) {
 	binDir := makeOwnedDir(t, "bin", "cma-agent.exe")
@@ -306,7 +363,7 @@ func TestUninstallProgramDirKeepsOwnershipWithCustomerFiles(t *testing.T) {
 }
 
 func TestUninstallRejectsUnownedProgramDir(t *testing.T) {
-	dir := t.TempDir()
+	dir := agentTestDir(t)
 	unowned := filepath.Join(dir, "program")
 	if err := os.MkdirAll(unowned, 0o755); err != nil {
 		t.Fatal(err)

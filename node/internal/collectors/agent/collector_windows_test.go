@@ -52,3 +52,17 @@ func TestNativeWindowsAgent(t *testing.T) {
 		t.Fatalf("PowerShell OS probe failed: %v, exit=%d", err, result.ExitCode)
 	}
 }
+
+// 真实 PowerShell 批处理也要单独验证，不能只验证走原生接口的两个基础字段。
+func TestWindowsPowerShellBatchFrames(t *testing.T) {
+	cmds := []string{wincollector.CmdProcessor, wincollector.CmdTimeZoneFallback}
+	result, err := (LocalCommandRunner{BatchTimeout: 25 * time.Second}).RunBatch(context.Background(), cmds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range cmds {
+		if result[cmd].ExitCode != 0 || !json.Valid(result[cmd].Stdout) {
+			t.Fatal("invalid PowerShell batch frame")
+		}
+	}
+}

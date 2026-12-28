@@ -80,6 +80,8 @@ Agent 批量安装（`CollectTask.method = agent`）除上述只读探测命令�
 
 ## Windows（PowerShell，只读，精确整条匹配）
 
+本机 Agent 批量采集在执行前逐条检查同一白名单。系统版本、产品名、主机名、可见物理内存和逻辑处理器数优先用只读 Win32 接口与 CurrentVersion 的 ProductName 读取，不可用时执行表中原有 CIM 命令。WinRM 路径不变。
+
 Windows 命令按整条只读 PowerShell 精确匹配（允许管道与 `$` 变量语法，但任何未列入清单的脚本、写操作或前缀/后缀扩展一律拒绝）。采集器实际执行的命令（T2-05）与保留的只读命令：
 
 | 命令 | 用途 |

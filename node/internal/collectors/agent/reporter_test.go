@@ -207,7 +207,7 @@ func TestReporterUninstallControlAction(t *testing.T) {
 	go func() { _ = srv.Serve(lis) }()
 	defer srv.Stop()
 
-	dir := t.TempDir()
+	dir := agentTestDir(t)
 	workDir := filepath.Join(dir, "work")
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -294,7 +294,7 @@ func TestReporterControlInstanceIsolationAndExpiry(t *testing.T) {
 
 // 同一 control_id 重复下发只执行一次；执行失败时回传产品级原因并保持 Agent 运行，不反复重试。
 func TestReporterControlDeduplicateAndReportFailure(t *testing.T) {
-	dir := t.TempDir()
+	dir := agentTestDir(t)
 	unowned := filepath.Join(dir, "not-agent")
 	if err := os.MkdirAll(unowned, 0o755); err != nil {
 		t.Fatal(err)

@@ -18,18 +18,13 @@ func MemoryLimitBytes(limitMB int) int64 {
 	return int64(float64(total) * memoryHeadroomFactor)
 }
 
-// windowsAgentMemoryFactor Windows 上 Agent 与 PowerShell 子进程共享 100 MiB 预算：
-// 作业内每进程工作集上限 48 MiB，Agent 自身 Go 堆软限按总预算的 42% 收紧，
-// 两者合计最坏不超过 96 MiB。
-const windowsAgentMemoryFactor = 0.42
-
-// WindowsAgentMemoryLimitBytes 计算 Windows 平台 Agent 自身的 Go 堆软限制（总预算的 42%）；limitMB <= 0 返回 0。
+// WindowsAgentMemoryLimitBytes 为 Go 运行时预留总预算的 20%，其余工作集留给代码、栈和子进程。
 func WindowsAgentMemoryLimitBytes(limitMB int) int64 {
 	if limitMB <= 0 {
 		return 0
 	}
 	total := int64(limitMB) * 1024 * 1024
-	return int64(float64(total) * windowsAgentMemoryFactor)
+	return total / 5
 }
 
 // ApplyMemoryLimit 通过 runtime/debug.SetMemoryLimit 施加软内存限制。

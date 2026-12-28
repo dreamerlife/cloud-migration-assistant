@@ -23,7 +23,7 @@ var (
 )
 
 // getExtendedIPTable 调用 GetExtendedTcpTable / GetExtendedUdpTable 取原始表缓冲。
-// 两次调用：先取所需大小，再按大小读取；返回 NO_ERROR 表示成功。
+// 先取所需大小，再按大小读取。跟踪器按连接键合并，无需让系统每秒排序四张表。
 func getExtendedIPTable(proc *windows.LazyProc, family, tableClass uint32) ([]byte, error) {
 	var size uint32
 	for attempt := 0; attempt < 3; attempt++ {
@@ -33,7 +33,7 @@ func getExtendedIPTable(proc *windows.LazyProc, family, tableClass uint32) ([]by
 			buf = make([]byte, size)
 			ptr = uintptr(unsafe.Pointer(&buf[0]))
 		}
-		r1, _, _ := proc.Call(ptr, uintptr(unsafe.Pointer(&size)), 1, uintptr(family), uintptr(tableClass), 0)
+		r1, _, _ := proc.Call(ptr, uintptr(unsafe.Pointer(&size)), 0, uintptr(family), uintptr(tableClass), 0)
 		if r1 == 0 {
 			return buf, nil
 		}

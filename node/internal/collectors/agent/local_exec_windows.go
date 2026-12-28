@@ -5,13 +5,21 @@ package agent
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf16"
 
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+
+	wc "cma/node/internal/collectors/windows"
 	"cma/node/internal/executor"
 	"cma/node/internal/whitelist"
 )
@@ -28,6 +36,7 @@ const (
 
 // runWindowsCommand 启动 PowerShell 子进程并等待完成；命中 CPU Governor 时按滚动窗口暂停/恢复。
 func runWindowsCommand(ctx context.Context, cmd *exec.Cmd) error {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 	if agentCPUGovernor != nil {
 		return agentCPUGovernor.runCommand(ctx, cmd)
 	}
@@ -91,7 +100,22 @@ func (r LocalCommandRunner) RunBatch(ctx context.Context, commands []string) (ma
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	results := make(map[string]executor.CommandResult, len(commands))
-	for _, chunk := range chunkBatchCommands(commands, maxBatchScriptChars) {
+	// 基础系统和容量字段走本机只读接口，避免为这些高频字段冷启动 CIM。
+	// 保留相同的返回字段，单项不可用时仍由原来的白名单命令采集。
+	var pending []string
+	for _, cmd := range commands {
+		if err := runCtx.Err(); err != nil {
+			return nil, err
+		}
+		if cmd == wc.CmdOS || cmd == wc.CmdComputerSystem {
+			if data, err := nativeSystemInfo(cmd); err == nil {
+				results[cmd] = executor.CommandResult{Stdout: data}
+				continue
+			}
+		}
+		pending = append(pending, cmd)
+	}
+	for _, chunk := range chunkBatchCommands(pending, maxBatchScriptChars) {
 		parsed, err := runPowerShellBatch(runCtx, chunk)
 		if err != nil {
 			return nil, err
@@ -101,6 +125,50 @@ func (r LocalCommandRunner) RunBatch(ctx context.Context, commands []string) (ma
 		}
 	}
 	return results, nil
+}
+
+// nativeSystemInfo 复用 Windows 采集器的系统信息字段合同。只读当前主机，失败时交回 CIM。
+func nativeSystemInfo(command string) ([]byte, error) {
+	name, err := os.Hostname()
+	if err != nil {
+		return nil, err
+	}
+	switch command {
+	case wc.CmdOS:
+		if runtime.GOARCH != "amd64" {
+			return nil, errors.New("unsupported system architecture")
+		}
+		key, err := registry.OpenKey(registry.LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", registry.QUERY_VALUE)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = key.Close() }()
+		caption, _, err := key.GetStringValue("ProductName")
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(caption) == "" {
+			return nil, errors.New("empty Windows product name")
+		}
+		v := windows.RtlGetVersion()
+		return json.Marshal(map[string]string{
+			"Caption": caption, "CSName": name, "OSArchitecture": "64-bit",
+			"Version":     fmt.Sprintf("%d.%d.%d", v.MajorVersion, v.MinorVersion, v.BuildNumber),
+			"BuildNumber": fmt.Sprint(v.BuildNumber),
+		})
+	case wc.CmdComputerSystem:
+		mem, err := readWinMemoryStatus()
+		if err != nil {
+			return nil, err
+		}
+		count := windows.GetActiveProcessorCount(windows.ALL_PROCESSOR_GROUPS)
+		if count == 0 {
+			return nil, errors.New("no active processors")
+		}
+		return json.Marshal(map[string]any{"Name": name, "TotalPhysicalMemory": mem.TotalPhys, "NumberOfLogicalProcessors": count})
+	default:
+		return nil, errors.New("unsupported system query")
+	}
 }
 
 func runPowerShellBatch(ctx context.Context, commands []string) ([]executor.CommandResult, error) {
@@ -129,7 +197,7 @@ func runPowerShellBatch(ctx context.Context, commands []string) ([]executor.Comm
 	parsed, frames := parsePowerShellBatchOutput(stdout.buf.Bytes(), len(commands))
 	// 外层 PowerShell 未正常完成且没有任何有效帧时，交由调用方回退逐条执行。
 	if frames == 0 {
-		return nil, fmt.Errorf("agent: batch powershell produced no output: %s", strings.TrimSpace(string(stderr.buf.Bytes())))
+		return nil, errors.New("agent: batch powershell produced no complete output")
 	}
 	return parsed, nil
 }

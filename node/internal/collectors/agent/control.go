@@ -310,9 +310,50 @@ func cleanInstallBackups(configDir string) error {
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		if err := os.RemoveAll(path); err != nil {
-			return fmt.Errorf("remove agent install backup %s: %w", entry.Name(), err)
+		// 安装器的备份只有两层。按清单逐项移除，既不跟随目录链接，也不递归删除用户内容。
+		if err := cleanBackupFiles(filepath.Join(path, "previous"), "agent.crt", "agent.key", "ca.crt", "token", "cma-agent.exe"); err != nil {
+			return err
 		}
+		if err := cleanBackupFiles(path, "ca.crt", "cma-agent.exe"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func cleanBackupFiles(dir string, names ...string) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("invalid agent backup directory %q", dir)
+	}
+	for _, name := range names {
+		file := filepath.Join(dir, name)
+		st, err := os.Lstat(file)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !st.Mode().IsRegular() {
+			continue
+		}
+		if err := os.Remove(file); err != nil {
+			return fmt.Errorf("remove agent backup %s: %w", name, err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return os.Remove(dir)
 	}
 	return nil
 }

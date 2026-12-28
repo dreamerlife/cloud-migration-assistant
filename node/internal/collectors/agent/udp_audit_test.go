@@ -26,7 +26,7 @@ func TestUDPConnectionRequiresEventAndOwnedEndpoint(t *testing.T) {
 		}
 		tr := newTracker(trackerConfig{})
 		tr.ApplyPoll([]Conn{cn}, now)
-		if got := ToProtoConnections(cn.LocalAddr, tr.Snapshot(), t.TempDir()); len(got) != 1 || got[0].Protocol != cn.Proto {
+		if got := ToProtoConnections(cn.LocalAddr, tr.Snapshot(), agentTestDir(t)); len(got) != 1 || got[0].Protocol != cn.Proto {
 			t.Fatalf("not reported: %v", got)
 		}
 	}

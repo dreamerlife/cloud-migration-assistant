@@ -63,17 +63,17 @@ type cpuTick struct {
 //
 // Windows 作业对象的 CPU 速率硬限按较长周期结算，短窗口内仍可能出现超过 2% 的突发
 // （例如冷启动 PowerShell/CIM 查询）。本 Governor 以 5 秒滚动窗口内作业 CPU ≤ 目标上限的
-// 75% 为预算，超出时用 NtSuspendProcess 暂停子进程、窗口预算恢复后继续，从而约束任意时刻的
-// 瞬时 CPU 不超过配置上限，同时保留完整采集能力（只拉长执行时间，不丢项）。
+// 75% 为预算，超出时用 NtSuspendProcess 暂停子进程、窗口预算恢复后继续，抑制短窗口尖峰。
 type cpuGovernor struct {
 	limitPercent float64
 	window       time.Duration
 	safety       float64
 
-	mu    sync.Mutex
-	ticks []cpuTick
-	stop  chan struct{}
-	once  sync.Once
+	mu           sync.Mutex
+	ticks        []cpuTick
+	stop         chan struct{}
+	childRunning bool
+	once         sync.Once
 }
 
 func startCPUGovernor(limitPercent float64) *cpuGovernor {
@@ -103,9 +103,14 @@ func (g *cpuGovernor) sampleLoop() {
 		select {
 		case <-g.stop:
 			return
-		case now := <-ticker.C:
-			if cpu, err := jobCPUTime(); err == nil {
-				g.record(now, cpu)
+		case <-ticker.C:
+			g.mu.Lock()
+			active := g.childRunning
+			g.mu.Unlock()
+			if !active {
+				if cpu, err := jobCPUTime(); err == nil {
+					g.record(time.Now(), cpu)
+				}
 			}
 		}
 	}
@@ -114,9 +119,9 @@ func (g *cpuGovernor) sampleLoop() {
 func (g *cpuGovernor) record(now time.Time, cpu time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if n := len(g.ticks); n > 0 && (cpu < g.ticks[n-1].cpu || now.Before(g.ticks[n-1].at)) {
-		// 计数器或时钟回退：重置历史，避免负增量被误判为预算充足。
-		g.ticks = nil
+	// 两个采样协程可能乱序到达，旧值不能清掉已经消耗的预算。
+	if n := len(g.ticks); n > 0 && (cpu < g.ticks[n-1].cpu || !now.After(g.ticks[n-1].at)) {
+		return
 	}
 	g.ticks = append(g.ticks, cpuTick{at: now, cpu: cpu})
 	// 保留比窗口多 1 秒的历史，使窗口起点前最近的一个样本可作为基准。
@@ -203,13 +208,20 @@ func (g *cpuGovernor) runCommand(ctx context.Context, cmd *exec.Cmd) error {
 		return <-waitCh
 	}
 	defer func() { _ = windows.CloseHandle(procHandle) }()
+	// 批处理串行执行。运行期间只保留一个采样源，挂起时按空闲频率检查预算。
+	g.mu.Lock()
+	g.childRunning = true
+	g.mu.Unlock()
+	defer func() { g.mu.Lock(); g.childRunning = false; g.mu.Unlock() }()
 	ticker := time.NewTicker(cpuGovernorTick)
 	defer ticker.Stop()
 	suspended := false
 	resume := func() {
 		if suspended {
-			_, _, _ = procNtResumeProcess.Call(uintptr(procHandle))
-			suspended = false
+			if status, _, _ := procNtResumeProcess.Call(uintptr(procHandle)); status == 0 {
+				suspended = false
+				ticker.Reset(cpuGovernorTick)
+			}
 		}
 	}
 	defer resume()
@@ -221,20 +233,21 @@ func (g *cpuGovernor) runCommand(ctx context.Context, cmd *exec.Cmd) error {
 			// CommandContext 的取消协程会终止进程；确保子进程未被悬挂后等待退出。
 			resume()
 			return <-waitCh
-		case now := <-ticker.C:
+		case <-ticker.C:
 			if cpu, err := jobCPUTime(); err == nil {
-				g.record(now, cpu)
+				g.record(time.Now(), cpu)
 			}
-			used, allowed, ok := g.usage(now)
+			used, allowed, ok := g.usage(time.Now())
 			if !ok || allowed <= 0 {
 				continue
 			}
 			if !suspended && used >= allowed*55/100 {
-				_, _, _ = procNtSuspendProcess.Call(uintptr(procHandle))
-				suspended = true
+				if status, _, _ := procNtSuspendProcess.Call(uintptr(procHandle)); status == 0 {
+					suspended = true
+					ticker.Reset(cpuGovernorSampleInterval)
+				}
 			} else if suspended && used <= allowed*30/100 {
-				_, _, _ = procNtResumeProcess.Call(uintptr(procHandle))
-				suspended = false
+				resume()
 			}
 		}
 	}

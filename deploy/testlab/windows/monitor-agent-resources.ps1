@@ -22,7 +22,16 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$header = 'timestamp_utc,service_state,start_mode,pid,process_count,worker_process_count,cpu_seconds,agent_cpu_seconds,child_cpu_seconds,interval_s,cpu_one_core_pct,cpu_system_pct,working_set_mb,agent_working_set_mb,child_working_set_mb,private_mb,node_running,https_running,online_file'
+function Get-CreationTicks($Process) {
+    if ($Process.CreationDate -is [DateTime]) { return $Process.CreationDate.ToUniversalTime().Ticks }
+    if ($Process.CreationDate) {
+        try { return [Management.ManagementDateTimeConverter]::ToDateTime([string]$Process.CreationDate).ToUniversalTime().Ticks }
+        catch { return 0 }
+    }
+    return 0
+}
+
+$header = 'timestamp_utc,service_state,start_mode,pid,process_count,worker_process_count,cpu_seconds,agent_cpu_seconds,child_cpu_seconds,interval_s,cpu_one_core_pct,cpu_system_pct,working_set_mb,agent_working_set_mb,child_working_set_mb,private_mb,node_running,https_running,online_file,stale_parent_edges,unknown_creation_times'
 if (-not [IO.File]::Exists($OutFile)) {
     Set-Content -LiteralPath $OutFile -Value $header -Encoding UTF8
 }
@@ -41,6 +50,8 @@ while (([DateTime]::UtcNow - $start).TotalSeconds -lt $DurationSeconds) {
     if ($agent) { $agentPid = [int]$agent.Id }
 
     # Process tree snapshot (agent process and all descendants), read from one process table query.
+    $staleEdges = 0
+    $unknownTimes = 0
     $tree = @()
     if ($agentPid -gt 0) {
         $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate, KernelModeTime, UserModeTime, WorkingSetSize -ErrorAction SilentlyContinue)
@@ -59,10 +70,15 @@ while (([DateTime]::UtcNow - $start).TotalSeconds -lt $DurationSeconds) {
         while ($queue.Count -gt 0) {
             $cur = $queue.Dequeue()
             $curPid = [int]$cur.ProcessId
+            $parentTicks = Get-CreationTicks $cur
+            if ($parentTicks -eq 0) { $unknownTimes++ }
             if (-not $seen.Add($curPid)) { continue }
             [void]$items.Add($cur)
             if ($childMap.ContainsKey($curPid)) {
                 foreach ($c in $childMap[$curPid]) {
+                    # ParentProcessId survives parent exit. A child older than this PID instance belongs to a different tree.
+                    $childTicks = Get-CreationTicks $c
+                    if ($childTicks -gt 0 -and $childTicks -lt $parentTicks) { $staleEdges++; continue }
                     if (-not $seen.Contains([int]$c.ProcessId)) { [void]$queue.Enqueue($c) }
                 }
             }
@@ -79,12 +95,7 @@ while (([DateTime]::UtcNow - $start).TotalSeconds -lt $DurationSeconds) {
     $childWs = 0.0
     $workerCount = 0
     foreach ($p in $tree) {
-        $creationTicks = 0
-        if ($p.CreationDate -is [DateTime]) {
-            $creationTicks = ([DateTime]$p.CreationDate).ToUniversalTime().Ticks
-        } elseif ($p.CreationDate) {
-            try { $creationTicks = [Management.ManagementDateTimeConverter]::ToDateTime([string]$p.CreationDate).ToUniversalTime().Ticks } catch { }
-        }
+        $creationTicks = Get-CreationTicks $p
         $key = '' + [int]$p.ProcessId + '|' + $creationTicks
         $cum = ([double]$p.KernelModeTime + [double]$p.UserModeTime) / 10000000.0
         $cpuNow[$key] = $cum
@@ -92,6 +103,10 @@ while (([DateTime]::UtcNow - $start).TotalSeconds -lt $DurationSeconds) {
         if ($prevCpu.ContainsKey($key)) {
             $delta = $cum - [double]$prevCpu[$key]
             if ($delta -lt 0) { $delta = 0 }
+        }
+        elseif ($prevAt -and $creationTicks -gt $prevAt.Ticks -and $creationTicks -le $at.Ticks) {
+            # A process born within this interval has no previous row, but all of its CPU is attributable.
+            $delta = $cum
         }
         $ws = [double]$p.WorkingSetSize / 1MB
         if ([int]$p.ProcessId -eq $agentPid) {
@@ -138,7 +153,7 @@ while (([DateTime]::UtcNow - $start).TotalSeconds -lt $DurationSeconds) {
         $at.ToString('o'), $state, $startMode, $agentPid, $tree.Count, $workerCount,
         [math]::Round($totalCpu, 4), [math]::Round($agentCpu, 4), [math]::Round($childCpu, 4), $interval,
         $oneCore, $systemPct, [math]::Round($totalWs, 4), [math]::Round($agentWs, 4), [math]::Round($childWs, 4),
-        [math]::Round($privateMb, 4), $nodeRunning, $httpsRunning, $online
+        [math]::Round($privateMb, 4), $nodeRunning, $httpsRunning, $online, $staleEdges, $unknownTimes
     ) -join ','
     Add-Content -LiteralPath $OutFile -Value $row -Encoding UTF8
     $prevCpu = $cpuNow
