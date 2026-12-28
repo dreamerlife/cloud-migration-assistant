@@ -294,6 +294,8 @@ func (c *Collector) collectWindows(ctx context.Context, req executor.Request, se
 
 // buildWindowsInstallCommand 按固定模板构造 Windows 安装命令：经 PowerShell 下载 install.ps1 并带参数执行。
 // 参数（token/server/console/host-ip）均经正则校验或以单引号包裹且拒绝引号/换行，不接受任意命令拼接。
+// 摘要校验使用临时文件 + Get-FileHash -LiteralPath，兼容 Windows Server 2012 R2 的 PowerShell 4.0
+// （不使用 Get-FileHash -InputStream），并取响应头数组第一个值与 Java 生成的一键命令保持一致。
 func (c *Collector) buildWindowsInstallCommand(token, target string) (string, error) {
 	console := strings.TrimRight(strings.TrimSpace(c.opts.ConsoleURL), "/")
 	if !windowsConsolePattern.MatchString(console) || !tokenPattern.MatchString(token) {
@@ -309,9 +311,11 @@ func (c *Collector) buildWindowsInstallCommand(token, target string) (string, er
 	b.WriteString("[System.Net.ServicePointManager]::SecurityProtocol=[System.Net.SecurityProtocolType]::Tls12;")
 	b.WriteString("$r=Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30 -Uri '")
 	b.WriteString(scriptURL)
-	b.WriteString("';$s=$r.RawContentStream;$s.Position=0;")
-	b.WriteString("if((Get-FileHash -Algorithm SHA256 -InputStream $s).Hash -ne $r.Headers['X-Content-SHA256']){throw 'Invalid installer digest'};")
-	b.WriteString("& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($s.ToArray()))) -Token ([Console]::ReadLine()) -Server '")
+	b.WriteString("';$h=$r.Headers['X-Content-SHA256'];if($h -is [array]){$h=$h[0]};")
+	b.WriteString("$b=$r.RawContentStream.ToArray();$f=[IO.Path]::GetTempFileName();")
+	b.WriteString("try{[IO.File]::WriteAllBytes($f,$b);")
+	b.WriteString("if((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash -ne $h){throw 'Invalid installer digest'};")
+	b.WriteString("& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b))) -Token ([Console]::ReadLine()) -Server '")
 	b.WriteString(server)
 	b.WriteString("' -Console '")
 	b.WriteString(console)
@@ -321,6 +325,7 @@ func (c *Collector) buildWindowsInstallCommand(token, target string) (string, er
 		b.WriteString(ip.String())
 		b.WriteString("'")
 	}
+	b.WriteString(" }finally{Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue}")
 	return b.String(), nil
 }
 

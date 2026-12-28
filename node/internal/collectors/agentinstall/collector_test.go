@@ -273,10 +273,15 @@ func TestBuildWindowsInstallCommandValidation(t *testing.T) {
 		t.Fatalf("buildWindowsInstallCommand: %v", err)
 	}
 	if !strings.Contains(cmd, "/api/v1/public/agents/install.ps1") ||
-		!strings.Contains(cmd, "X-Content-SHA256") || !strings.Contains(cmd, "[Console]::ReadLine()") ||
+		!strings.Contains(cmd, "X-Content-SHA256") || !strings.Contains(cmd, "$h -is [array]") ||
+		!strings.Contains(cmd, "Get-FileHash -Algorithm SHA256 -LiteralPath $f") ||
+		!strings.Contains(cmd, "Remove-Item -LiteralPath $f") ||
+		!strings.Contains(cmd, "[Console]::ReadLine()") ||
+		!strings.Contains(cmd, "Tls12") ||
 		!strings.Contains(cmd, "-Server '10.0.0.5:8443'") ||
 		!strings.Contains(cmd, "-Console 'https://console.example.com'") ||
 		!strings.Contains(cmd, "-HostIP '10.0.1.7'") ||
+		strings.Contains(cmd, "-InputStream") ||
 		strings.Contains(cmd, "ServerCertificateValidationCallback") || strings.Contains(cmd, "-Insecure") {
 		t.Fatalf("unexpected command: %s", cmd)
 	}
