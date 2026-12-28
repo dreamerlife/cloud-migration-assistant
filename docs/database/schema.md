@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V21 |
+| 当前版本 | V22 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -337,7 +337,7 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 
 ### host
 
-合并后的主机记录（D-04；同项目按 IP 合并，IP 为空按主机名匹配，字段按来源优先级 Agent > 无代理 > 云 API > 导入清单取值）
+合并后的主机记录（D-04；云 API 主机按 `cloud.provider + cloud.region + cloud.instance_id` 优先匹配已有主机并刷新 IP/主机名等字段，其余按同项目 IP 合并，IP 为空按主机名匹配；字段按来源优先级 Agent > 无代理 > 云 API > 导入清单取值）
 
 | 列 | 类型 | 约束 / 默认 | 说明 |
 |---|---|---|---|
@@ -383,6 +383,7 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 | collected_at | `timestamptz` | not null | — |
 | payload | `jsonb` | not null | 原始采集结果（字段合同见 `docs/protocol/node-v1.md`） |
 | （索引） | `host_snapshot_host_collected_idx` | `(tenant_id, host_id, collected_at desc)` | 按主机读取快照（V9，T2-08） |
+| （索引） | `host_snapshot_cloud_identity_idx` | `(tenant_id, (payload->'cloud'->>'provider'), (payload->'cloud'->>'region'), (payload->'cloud'->>'instance_id')) where source = 'cloud_api'` | 云 API 主机按实例身份匹配与二次同步清理（V22，T3-04） |
 
 ### host_middleware
 

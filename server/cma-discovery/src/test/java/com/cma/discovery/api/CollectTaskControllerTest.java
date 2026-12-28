@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -133,5 +134,14 @@ class CollectTaskControllerTest {
         assertEquals(TASK, controller.detail(principal, PROJECT, TASK).data().id());
         assertEquals(TASK, controller.retry(principal, PROJECT, TASK).data().id());
         assertEquals(TASK, controller.cancel(principal, PROJECT, TASK).data().id());
+    }
+
+    @Test
+    void deleteDelegatesToService() {
+        ApiResponse<Void> response = controller.delete(principal, PROJECT, TASK);
+
+        verify(service).delete(TENANT, PROJECT, USER, TASK);
+        assertEquals(0, response.code());
+        assertNull(response.data());
     }
 }

@@ -190,19 +190,23 @@ type BucketStorageClass struct {
 }
 
 // Bucket 对象存储桶统一模型；D-02 要求清单及每个桶的对象数、容量、存储类型。
+// 对象数与容量未采集时为 nil（JSON 省略），与真实 0 值区分；创建时间缺失时不输出。
 type Bucket struct {
 	Provider       ProviderKind         `json:"provider"`
 	Name           string               `json:"name"`
 	Region         string               `json:"region"`
 	Location       string               `json:"location,omitempty"`
 	StorageClass   string               `json:"storage_class,omitempty"`
-	ObjectCount    int64                `json:"object_count"`
-	SizeBytes      int64                `json:"size_bytes"`
+	ObjectCount    *int64               `json:"object_count,omitempty"`
+	SizeBytes      *int64               `json:"size_bytes,omitempty"`
 	StorageClasses []BucketStorageClass `json:"storage_classes,omitempty"`
-	CreatedAt      time.Time            `json:"created_at,omitempty"`
-	// Notes 记录该桶数据缺失或受限的说明（例如腾讯云 COS 无桶统计 API）。
+	CreatedAt      time.Time            `json:"created_at,omitzero"`
+	// Notes 记录该桶数据缺失或受限的说明（面向用户的产品级原因，例如对象数/容量需客户导入补齐）。
 	Notes []string `json:"notes,omitempty"`
 }
+
+// Int64Ptr 返回 int64 指针，用于桶统计等可空字段。
+func Int64Ptr(v int64) *int64 { return &v }
 
 // MetricQuery 监控指标查询参数。
 type MetricQuery struct {

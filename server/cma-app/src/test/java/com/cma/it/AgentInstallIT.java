@@ -13,7 +13,9 @@ import com.cma.node.v1.ConsoleMessage;
 import com.cma.node.v1.CredentialDeleteRequest;
 import com.cma.node.v1.CredentialResponse;
 import com.cma.node.v1.CredentialStoreRequest;
+import com.cma.node.v1.HostFailure;
 import com.cma.node.v1.NodeMessage;
+import com.cma.node.v1.TaskEvent;
 import com.cma.nodegateway.app.NodeRegistryService;
 import com.cma.nodegateway.app.NodeSessionRegistry;
 import com.cma.nodegateway.domain.NodeRecord;
@@ -245,13 +247,17 @@ class AgentInstallIT extends IntegrationTestBase {
     }
 
     private void saveCredential(String projectId, Account engineer, String nodeId, String alias) {
+        saveCredential(projectId, engineer, nodeId, alias, false);
+    }
+
+    private void saveCredential(String projectId, Account engineer, String nodeId, String alias, boolean autoDelete) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("alias", alias);
         body.put("nodeId", nodeId);
         body.put("type", "ssh_key");
         body.put("username", "root");
         body.put("secret", "-----BEGIN OPENSSH PRIVATE KEY-----");
-        body.put("autoDelete", false);
+        body.put("autoDelete", autoDelete);
         ResponseEntity<JsonNode> res = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/credentials",
                 engineer.token(), body);
         assertEquals(HttpStatus.OK, res.getStatusCode(), String.valueOf(res.getBody()));
@@ -366,6 +372,7 @@ class AgentInstallIT extends IntegrationTestBase {
         FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
         node.connect();
         saveCredential(projectId, engineer, nodeId, "ssh-main");
+        saveCredential(projectId, engineer, nodeId, "ssh-temp", true);
 
         seedHost(manager.tenantId(), projectId, "10.0.1.1", "centos6", "CentOS", "6.10", false);
         seedHost(manager.tenantId(), projectId, "10.0.1.2", "win2008", "Windows Server 2008 R2", "6.1", false);
@@ -373,6 +380,11 @@ class AgentInstallIT extends IntegrationTestBase {
         seedHost(manager.tenantId(), projectId, "10.0.1.4", "ubuntu22", "Ubuntu", "22.04", false);
 
         String deployPath = "/api/v1/projects/" + projectId + "/agents/deploy";
+        ResponseEntity<JsonNode> rejected = call(HttpMethod.POST, deployPath, engineer.token(),
+                deployBody(nodeId, "ssh-temp", List.of("10.0.1.4")));
+        assertEquals(HttpStatus.BAD_REQUEST, rejected.getStatusCode(), String.valueOf(rejected.getBody()));
+        assertEquals(40001, rejected.getBody().path("code").asInt());
+        assertTrue(node.receivedTasks.isEmpty(), "自动删除型凭据应在下发前被拒绝");
         ResponseEntity<JsonNode> deployed = call(HttpMethod.POST, deployPath, engineer.token(),
                 deployBody(nodeId, "ssh-main", List.of("10.0.1.1", "10.0.1.2", "10.0.1.3", "10.0.1.4")));
         assertEquals(HttpStatus.OK, deployed.getStatusCode(), String.valueOf(deployed.getBody()));
@@ -498,6 +510,71 @@ class AgentInstallIT extends IntegrationTestBase {
 
         assertEquals(40001, call(HttpMethod.POST, controlPath, engineer.token(),
                 Map.of("hostId", hostId.toString(), "action", "reboot")).getBody().path("code").asInt());
+    }
+
+    @Test
+    void agentInstallReportDoesNotBreakStreamWhenFallbackCreationConflicts() throws Exception {
+        Account manager = account("agent-stream");
+        String projectId = createProject(manager, "Agent 回退冲突项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "agent-stream-engineer");
+        String nodeId = registerNode(projectId, engineer, "collect");
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "ssh-main");
+
+        String deployPath = "/api/v1/projects/" + projectId + "/agents/deploy";
+        ResponseEntity<JsonNode> deployed = call(HttpMethod.POST, deployPath, engineer.token(),
+                deployBody(nodeId, "ssh-main", List.of("10.0.1.9")));
+        assertEquals(HttpStatus.OK, deployed.getStatusCode(), String.valueOf(deployed.getBody()));
+        String deployTaskId = deployed.getBody().path("data").path("deployTaskId").asText();
+        assertFalse(deployTaskId.isBlank());
+
+        // 模拟历史数据：凭据在任务创建后被改为自动删除型，上报跳过目标时回退任务创建冲突
+        UUID projectUuid = UUID.fromString(projectId);
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.update(
+                "update credential set auto_delete = true where project_id = ? and alias = 'ssh-main'", projectUuid));
+        NodeMessage skipped = NodeMessage.newBuilder().setSeq(1)
+                .setAgentInstallBatch(AgentInstallBatch.newBuilder()
+                        .addItems(AgentInstallReport.newBuilder()
+                                .setTaskId(deployTaskId).setTarget("10.0.1.9").setAction("skipped_agentless")
+                                .setReason("PRD 3.2.2 不支持 CentOS 6.10")
+                                .setOsName("CentOS").setOsVersion("6.10").setArch("x86_64")))
+                .build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), skipped)));
+        assertEquals(1, node.receivedTasks.size(), "回退任务创建失败时不额外下发任务");
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'AGENT_DEPLOY'"
+                + " and detail->>'result' = 'failed'", projectUuid));
+
+        // 同一上传队列后续的进度事件仍可正常接收
+        NodeMessage progress = NodeMessage.newBuilder().setSeq(2)
+                .setTaskEvent(TaskEvent.newBuilder()
+                        .setTaskId(deployTaskId).setStatus("running").setPercent(50))
+                .build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), progress)));
+        assertEquals("running", call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/collect-tasks/"
+                + deployTaskId, engineer.token(), null).getBody().path("data").path("status").asText());
+
+        // 失败主机重试：为 method=agent 的重试任务重新签发安装令牌并下发
+        NodeMessage failed = NodeMessage.newBuilder().setSeq(3)
+                .setTaskEvent(TaskEvent.newBuilder().setTaskId(deployTaskId).setStatus("failed").setPercent(100)
+                        .addFailures(HostFailure.newBuilder().setTarget("10.0.1.9")
+                                .setReason("connect_timeout").setDetail("timeout")))
+                .build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), failed)));
+        ResponseEntity<JsonNode> retried = call(HttpMethod.POST, "/api/v1/projects/" + projectId
+                + "/collect-tasks/" + deployTaskId + "/retry", engineer.token(), null);
+        assertEquals(HttpStatus.OK, retried.getStatusCode(), String.valueOf(retried.getBody()));
+        JsonNode retryData = retried.getBody().path("data");
+        assertEquals("agent", retryData.path("method").asText());
+        assertEquals(deployTaskId, retryData.path("retryOf").asText());
+        assertEquals(List.of("10.0.1.9"), textList(retryData.path("targets")));
+        assertEquals(2, node.receivedTasks.size());
+        assertNotEquals(node.receivedTasks.get(0).getInstallToken(),
+                node.receivedTasks.get(1).getInstallToken());
+        assertEquals(43, node.receivedTasks.get(1).getInstallToken().length());
     }
 
     @Test

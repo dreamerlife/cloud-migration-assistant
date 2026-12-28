@@ -153,6 +153,15 @@ func (c *SyncCollector) Collect(ctx context.Context, req executor.Request, _ exe
 	return executor.CollectResult{Hosts: hosts, Metrics: metrics}, nil
 }
 
+// resourceItems 对成功采集但为空的资源集合输出空数组（而非 null），
+// 使控制台能区分「云上已无该类资源」与「采集失败/未知」并清理陈旧资源；失败项保持 nil。
+func resourceItems[T any](items []T, errs map[ResourceKind]string, kind ResourceKind) []T {
+	if items == nil && errs[kind] == "" {
+		return []T{}
+	}
+	return items
+}
+
 // SnapshotToHostRecords 将云快照转换为控制台 HostRecord（source=cloud_api）。
 // 首个记录（或无实例时 cloud.summary=true 的地域摘要记录）携带 cloud_resources 与 ADR-13 supplements 供控制台入库；
 // 摘要记录仅用于携带云资源与缺失项，控制台不会为其创建主机。
@@ -161,13 +170,13 @@ func SnapshotToHostRecords(snap *Snapshot, collectedAt time.Time) ([]executor.Ho
 		return nil, nil
 	}
 	resources := map[string]any{
-		"disks":           snap.Disks,
-		"vpcs":            snap.VPCs,
-		"subnets":         snap.Subnets,
-		"security_groups": snap.SecurityGroups,
-		"load_balancers":  snap.LoadBalancers,
-		"eips":            snap.EIPs,
-		"buckets":         snap.Buckets,
+		"disks":           resourceItems(snap.Disks, snap.Errors, ResourceDisk),
+		"vpcs":            resourceItems(snap.VPCs, snap.Errors, ResourceVPC),
+		"subnets":         resourceItems(snap.Subnets, snap.Errors, ResourceSubnet),
+		"security_groups": resourceItems(snap.SecurityGroups, snap.Errors, ResourceSecurityGroup),
+		"load_balancers":  resourceItems(snap.LoadBalancers, snap.Errors, ResourceLoadBalancer),
+		"eips":            resourceItems(snap.EIPs, snap.Errors, ResourceEIP),
+		"buckets":         resourceItems(snap.Buckets, snap.Errors, ResourceBucket),
 	}
 	supplements := snap.Capabilities.Supplements
 

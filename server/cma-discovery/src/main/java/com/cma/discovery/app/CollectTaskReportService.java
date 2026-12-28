@@ -15,6 +15,8 @@ import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.IpAddresses;
 import com.cma.discovery.domain.PerfSamplingRepository;
 import com.cma.discovery.domain.TaskEventReport;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,13 +24,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -53,6 +62,7 @@ public class CollectTaskReportService {
     private final ObjectMapper mapper;
     private AgentHostSupportRepository agentHostSupport;
     private CloudSyncService cloudSyncService;
+    private AuditService auditService;
     private PerfSamplingRepository samplingRepository;
     private SamplingService samplingService;
     private final Clock clock;
@@ -132,6 +142,11 @@ public class CollectTaskReportService {
     }
 
     @Autowired(required = false)
+    public void setAuditService(AuditService auditService) {
+        this.auditService = auditService;
+    }
+
+    @Autowired(required = false)
     public void setSamplingRepository(PerfSamplingRepository samplingRepository) {
         this.samplingRepository = samplingRepository;
     }
@@ -141,13 +156,16 @@ public class CollectTaskReportService {
         this.samplingService = samplingService;
     }
 
-    /** 应用节点上报的主机采集结果（HostBatch）：校验来源枚举与 payload 后合并落库 */
+    /** 应用节点上报的主机采集结果（HostBatch）：校验来源枚举与 payload 后合并落库；云 API 批次先对账清理陈旧数据 */
+    @Transactional
     public void applyHostBatch(UUID tenantId, UUID projectId, UUID nodeId, String taskId, List<HostReport> reports) {
         projectGuard.requireWritable(projectId);
         if (reports == null || reports.isEmpty()) {
             return;
         }
         Instant now = clock.instant();
+        List<PreparedReport> prepared = new ArrayList<>();
+        Map<CloudScopeKey, CloudScope> cloudScopes = new LinkedHashMap<>();
         for (HostReport report : reports) {
             if (report == null) {
                 continue;
@@ -170,23 +188,180 @@ public class CollectTaskReportService {
                 continue;
             }
             Instant collectedAt = report.collectedAt() == null ? now : report.collectedAt();
+            boolean skipHost = false;
             if (source == HostSource.CLOUD_API && cloudSyncService != null) {
-                cloudSyncService.ingestFromHostPayload(tenantId, projectId, payload, collectedAt);
-                if (isCloudSummaryPayload(payload)) {
+                CloudSyncService.CloudPayload cloud = cloudSyncService.ingestFromHostPayload(
+                        tenantId, projectId, payload, collectedAt).orElse(null);
+                if (isCloudSummaryPayload(payload) || (cloud != null && cloud.summary())) {
                     // 无实例地域的摘要记录仅承载云资源与缺失项，不创建主机
-                    continue;
+                    skipHost = true;
+                }
+                if (cloud != null) {
+                    CloudScopeKey key = new CloudScopeKey(cloud.provider(), cloud.region());
+                    CloudScope scope = cloudScopes.computeIfAbsent(key,
+                            ignored -> new CloudScope(key.provider(), key.region()));
+                    if (cloud.completeSnapshot()) {
+                        scope.complete = true;
+                        cloud.resourceIdsByKind().forEach((kind, ids) -> scope.resourceIdsByKind
+                                .computeIfAbsent(kind, ignored -> new LinkedHashSet<>()).addAll(ids));
+                    }
+                    scope.failedKinds.addAll(cloud.failedKinds());
+                    if (!skipHost && cloud.instanceId() != null) {
+                        scope.instanceIps.putIfAbsent(cloud.instanceId(), normalizeIp(ip));
+                    }
                 }
             }
-            UUID hostId = hosts.saveHost(tenantId, projectId, ip, hostname, source, payload, collectedAt);
+            prepared.add(new PreparedReport(report, ip, hostname, source, payload, collectedAt, skipHost));
+        }
+        for (CloudScope scope : cloudScopes.values()) {
+            if (!scope.complete) {
+                continue;
+            }
+            CleanupResult cleanup = new CleanupResult();
+            reconcileCloudHosts(tenantId, projectId, scope, cleanup);
+            reconcileCloudResources(tenantId, projectId, scope, cleanup);
+            recordCleanupAudit(tenantId, projectId, nodeId, taskId, scope, cleanup);
+        }
+        for (PreparedReport item : prepared) {
+            if (item.skipHost()) {
+                continue;
+            }
+            UUID hostId = hosts.saveHost(tenantId, projectId, item.ip(), item.hostname(), item.source(),
+                    item.payload(), item.collectedAt());
             if (hostId != null) {
                 detection.recompute(tenantId, projectId, hostId);
-                if (source == HostSource.AGENT) {
-                    applyAgentCapabilities(tenantId, projectId, hostId, payload);
-                } else if (source == HostSource.SSH) {
-                    applyPermissionGaps(tenantId, projectId, hostId, payload);
+                if (item.source() == HostSource.AGENT) {
+                    applyAgentCapabilities(tenantId, projectId, hostId, item.payload());
+                } else if (item.source() == HostSource.SSH) {
+                    applyPermissionGaps(tenantId, projectId, hostId, item.payload());
                 }
-                bindSamplingTarget(tenantId, projectId, nodeId, taskId, report, hostId);
+                bindSamplingTarget(tenantId, projectId, nodeId, taskId, item.report(), hostId);
             }
+        }
+    }
+
+    /** 清理本次云同步范围内已不存在的云主机，并去除旧版本因 IP 变化产生的重复主机；存在用户保留数据的主机不清理 */
+    private void reconcileCloudHosts(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup) {
+        if (scope.failedKinds.contains("instance")) {
+            return;
+        }
+        List<HostReportRepository.CloudHostRecord> existing =
+                hosts.findCloudHosts(tenantId, projectId, scope.provider, scope.region);
+        if (existing == null || existing.isEmpty()) {
+            return;
+        }
+        Map<String, HostReportRepository.CloudHostRecord> keepByInstance = new HashMap<>();
+        for (HostReportRepository.CloudHostRecord record : existing) {
+            if (record.instanceId() == null || !scope.instanceIps.containsKey(record.instanceId())) {
+                continue;
+            }
+            String targetIp = scope.instanceIps.get(record.instanceId());
+            HostReportRepository.CloudHostRecord current = keepByInstance.get(record.instanceId());
+            if (current == null || prefersIp(record, current, targetIp)) {
+                keepByInstance.put(record.instanceId(), record);
+            }
+        }
+        Set<String> targetIps = new HashSet<>(scope.instanceIps.values());
+        for (HostReportRepository.CloudHostRecord record : existing) {
+            boolean keep;
+            if (record.instanceId() != null && scope.instanceIps.containsKey(record.instanceId())) {
+                HostReportRepository.CloudHostRecord chosen = keepByInstance.get(record.instanceId());
+                keep = chosen != null && chosen.hostId().equals(record.hostId());
+            } else if (record.instanceId() == null && record.ip() != null && targetIps.contains(record.ip())) {
+                // 旧版本快照缺少 instance_id 时，保留与本次实例 IP 一致的主机，由 saveHost 按 IP 回退接管
+                keep = true;
+            } else {
+                keep = false;
+            }
+            if (!keep && isCloudApiOnly(record.sources())) {
+                if (hosts.hasRetainedHostData(tenantId, projectId, record.hostId())) {
+                    cleanup.retainedHosts++;
+                    continue;
+                }
+                hosts.deleteHost(tenantId, projectId, record.hostId());
+                cleanup.deletedHosts++;
+            }
+        }
+    }
+
+    private void reconcileCloudResources(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup) {
+        if (cloudSyncService == null) {
+            return;
+        }
+        scope.resourceIdsByKind.forEach((kind, ids) -> {
+            if (!scope.failedKinds.contains(kind)) {
+                int deleted = cloudSyncService.deleteStaleResources(
+                        tenantId, projectId, scope.provider, scope.region, kind, ids);
+                if (deleted > 0) {
+                    cleanup.deletedResources.put(kind, deleted);
+                }
+            }
+        });
+    }
+
+    private void recordCleanupAudit(UUID tenantId, UUID projectId, UUID nodeId, String taskId,
+                                    CloudScope scope, CleanupResult cleanup) {
+        if (auditService == null || (cleanup.deletedHosts == 0 && cleanup.deletedResources.isEmpty())) {
+            return;
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("taskId", taskId == null ? "" : taskId);
+        detail.put("deletedHosts", cleanup.deletedHosts);
+        detail.put("retainedHosts", cleanup.retainedHosts);
+        detail.put("deletedResources", cleanup.deletedResources);
+        try {
+            auditService.record(tenantId, nodeId, projectId, AuditActions.CLOUD_SYNC_RECONCILE,
+                    scope.provider + ":" + scope.region, detail);
+        } catch (RuntimeException e) {
+            log.warn("cloud sync cleanup audit failed region={}:{}: {}",
+                    scope.provider, scope.region, e.getMessage());
+        }
+    }
+
+    private static boolean prefersIp(HostReportRepository.CloudHostRecord candidate,
+                                     HostReportRepository.CloudHostRecord current, String targetIp) {
+        if (targetIp == null) {
+            return false;
+        }
+        return targetIp.equals(candidate.ip()) && !targetIp.equals(current.ip());
+    }
+
+    private static boolean isCloudApiOnly(List<HostSource> sources) {
+        return sources != null && sources.size() == 1 && sources.get(0) == HostSource.CLOUD_API;
+    }
+
+    private static String normalizeIp(String ip) {
+        if (ip == null) {
+            return null;
+        }
+        String trimmed = ip.trim();
+        return IpAddresses.isIpLiteral(trimmed) ? IpAddresses.normalizeIp(trimmed) : null;
+    }
+
+    private record PreparedReport(HostReport report, String ip, String hostname, HostSource source,
+                                  String payload, Instant collectedAt, boolean skipHost) {
+    }
+
+    private record CloudScopeKey(String provider, String region) {
+    }
+
+    private static final class CleanupResult {
+        private int deletedHosts;
+        private int retainedHosts;
+        private final Map<String, Integer> deletedResources = new LinkedHashMap<>();
+    }
+
+    private static final class CloudScope {
+        private final String provider;
+        private final String region;
+        private boolean complete;
+        private final Map<String, String> instanceIps = new LinkedHashMap<>();
+        private final Map<String, Set<String>> resourceIdsByKind = new LinkedHashMap<>();
+        private final Set<String> failedKinds = new HashSet<>();
+
+        private CloudScope(String provider, String region) {
+            this.provider = provider;
+            this.region = region;
         }
     }
 

@@ -24,6 +24,7 @@ const taskApi = vi.hoisted(() => ({
   create: vi.fn(),
   retry: vi.fn(),
   cancel: vi.fn(),
+  remove: vi.fn(),
   stopSampling: vi.fn(),
   sampling: vi.fn()
 }))
@@ -149,6 +150,7 @@ describe('采集任务面板', () => {
     taskApi.create.mockResolvedValue(makeTask({ id: 't-new', name: '新任务', status: 'pending', percent: 0 }))
     taskApi.retry.mockResolvedValue(makeTask({ id: 't-retry', status: 'pending', percent: 0 }))
     taskApi.cancel.mockResolvedValue(makeTask({ status: 'cancelled', percent: 50 }))
+    taskApi.remove.mockResolvedValue(undefined)
     confirm.mockResolvedValue({})
   })
 
@@ -251,6 +253,82 @@ describe('采集任务面板', () => {
     await button(wrapper, '停止采样').trigger('click')
     await flushPromises()
     expect(taskApi.stopSampling).toHaveBeenCalledWith('p1', 't1')
+  })
+
+  it('删除已结束任务需确认并刷新列表', async () => {
+    const failed = makeTask({
+      id: 't-failed',
+      name: '失败采集',
+      status: 'failed',
+      percent: 100,
+      failures: [{ target: '10.0.0.2', reason: 'credential_invalid', detail: 'authentication failed' }]
+    })
+    taskApi.list.mockResolvedValue({ items: [failed], total: 1, page: 1, size: 20 })
+    const { wrapper } = mountPanel()
+    await flushPromises()
+
+    await button(wrapper, '删除').trigger('click')
+    await flushPromises()
+
+    expect(confirm.mock.calls[0][0]).toContain('失败采集')
+    expect(taskApi.remove).toHaveBeenCalledWith('p1', 't-failed')
+    expect(message.success).toHaveBeenCalledWith('任务已删除')
+    expect(taskApi.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('进行中任务不显示删除按钮，取消确认不会调用删除接口', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    expect(wrapper.findAll('button').filter((item) => item.text().trim() === '删除')).toHaveLength(0)
+    wrapper.unmount()
+
+    const failed = makeTask({ id: 't-failed', name: '失败采集', status: 'failed', percent: 100 })
+    taskApi.list.mockResolvedValue({ items: [failed], total: 1, page: 1, size: 20 })
+    const second = mountPanel()
+    await flushPromises()
+    confirm.mockRejectedValueOnce('cancel')
+    await button(second.wrapper, '删除').trigger('click')
+    await flushPromises()
+    expect(taskApi.remove).not.toHaveBeenCalled()
+    expect(message.success).not.toHaveBeenCalledWith('任务已删除')
+  })
+
+  it('性能采样进行中的任务删除按钮置灰并提示先停止采样', async () => {
+    const sampling = {
+      enabled: true,
+      days: 14,
+      startedAt: '2026-12-22T02:00:00Z',
+      expiresAt: '2027-01-05T02:00:00Z',
+      status: 'running',
+      total: 1,
+      pending: 0,
+      running: 1,
+      degraded: 0,
+      stopping: 0,
+      completed: 0,
+      stopped: 0,
+      failed: 0,
+      skipped: 0
+    }
+    const task = makeTask({ status: 'completed', percent: 100, sampling })
+    taskApi.list.mockResolvedValue({ items: [task], total: 1, page: 1, size: 20 })
+    const { wrapper } = mountPanel()
+    await flushPromises()
+
+    const remove = button(wrapper, '删除')
+    expect(remove.attributes('disabled')).toBeDefined()
+    expect(remove.attributes('title')).toBe('请先停止性能采样')
+  })
+
+  it('非工程师角色删除已结束任务按钮置灰并提示无权限', async () => {
+    const failed = makeTask({ id: 't-failed', name: '失败采集', status: 'failed', percent: 100 })
+    taskApi.list.mockResolvedValue({ items: [failed], total: 1, page: 1, size: 20 })
+    const { wrapper } = mountPanel('PM')
+    await flushPromises()
+
+    const remove = button(wrapper, '删除')
+    expect(remove.attributes('disabled')).toBeDefined()
+    expect(remove.attributes('title')).toBe(DENIED_TITLE)
   })
 
   it('非工程师角色写操作置灰并提示无权限', async () => {

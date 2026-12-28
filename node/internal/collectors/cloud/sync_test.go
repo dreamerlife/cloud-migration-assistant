@@ -56,7 +56,7 @@ func (p *syncFakeProvider) ListLoadBalancers(context.Context) ([]LoadBalancer, e
 }
 func (p *syncFakeProvider) ListEIPs(context.Context) ([]EIP, error) { return nil, nil }
 func (p *syncFakeProvider) ListBuckets(context.Context) ([]Bucket, error) {
-	return []Bucket{{Provider: p.name, Name: "my-bucket", Region: p.region, SizeBytes: 1024}}, nil
+	return []Bucket{{Provider: p.name, Name: "my-bucket", Region: p.region, SizeBytes: Int64Ptr(1024)}}, nil
 }
 func (p *syncFakeProvider) QueryMetrics(context.Context, MetricQuery) ([]MetricSeries, error) {
 	return []MetricSeries{{
@@ -155,6 +155,40 @@ func TestSnapshotToHostRecords_SummaryRecordForEmptyRegion(t *testing.T) {
 	}
 }
 
+func TestSnapshotToHostRecords_EmptyResourceKindsSerializeAsArrays(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	snap := &Snapshot{
+		Provider: ProviderAliyun,
+		Region:   "cn-hangzhou",
+		Instances: []Instance{{ID: "i-1", Name: "web", Region: "cn-hangzhou",
+			PrivateIPs: []string{"10.0.0.5"}}},
+		Errors: map[ResourceKind]string{ResourceVPC: "denied"},
+	}
+	records, err := SnapshotToHostRecords(snap, now)
+	if err != nil {
+		t.Fatalf("SnapshotToHostRecords: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("expected 1 record, got %d", len(records))
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(records[0].PayloadJSON, &doc); err != nil {
+		t.Fatal(err)
+	}
+	resources, _ := doc["cloud_resources"].(map[string]any)
+	disks, ok := resources["disks"].([]any)
+	if !ok || len(disks) != 0 {
+		t.Fatalf("expected empty disk array, got %#v", resources["disks"])
+	}
+	if resources["vpcs"] != nil {
+		t.Fatalf("expected failed vpc collection to stay null, got %#v", resources["vpcs"])
+	}
+	cloudErrors, _ := doc["cloud_errors"].(map[string]any)
+	if cloudErrors["vpc"] != "denied" {
+		t.Fatalf("expected vpc error in payload, got %#v", doc["cloud_errors"])
+	}
+}
+
 func TestParseCloudTargetAndProviderErrors(t *testing.T) {
 	provider, region, err := ParseCloudTarget(" Aliyun:cn-hangzhou ")
 	if err != nil || provider != ProviderAliyun || region != "cn-hangzhou" {
@@ -226,5 +260,40 @@ func TestSnapshotToMetricPointsNoIPSkips(t *testing.T) {
 	}
 	if pts := SnapshotToMetricPoints(snap); len(pts) != 0 {
 		t.Fatalf("expected no points for instance without IP, got %+v", pts)
+	}
+}
+
+func TestBucketJSONDistinguishesUnknownStatsAndOmitsZeroCreatedAt(t *testing.T) {
+	unknown := Bucket{Provider: ProviderCtyun, Name: "unknown-bucket", Region: "200000002401"}
+	raw, err := json.Marshal(unknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc["object_count"]; ok {
+		t.Fatalf("expected object_count omitted when unknown, got %#v", doc["object_count"])
+	}
+	if _, ok := doc["size_bytes"]; ok {
+		t.Fatalf("expected size_bytes omitted when unknown, got %#v", doc["size_bytes"])
+	}
+	if _, ok := doc["created_at"]; ok {
+		t.Fatalf("expected created_at omitted when zero, got %#v", doc["created_at"])
+	}
+
+	zero := Bucket{Provider: ProviderAliyun, Name: "empty-bucket", Region: "cn-hangzhou",
+		ObjectCount: Int64Ptr(0), SizeBytes: Int64Ptr(0)}
+	raw, err = json.Marshal(zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc = map[string]any{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["object_count"] != float64(0) || doc["size_bytes"] != float64(0) {
+		t.Fatalf("expected real zero stats preserved, got %#v", doc)
 	}
 }

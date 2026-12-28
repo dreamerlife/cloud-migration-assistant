@@ -26,8 +26,13 @@ import com.cma.discovery.domain.NodeTaskChannel;
 import com.cma.discovery.domain.TargetResolver;
 import com.cma.platform.audit.AuditActions;
 import com.cma.platform.audit.AuditService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -48,6 +53,9 @@ import java.util.UUID;
  */
 @Service
 public class AgentInstallService {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentInstallService.class);
+    static final String RETAINED_CREDENTIAL_MESSAGE = "Agent 批量下发需使用保留凭据";
 
     /** Agent 安装令牌有效期 7 天（PRD D-03）。 */
     public static final Duration TOKEN_TTL = Duration.ofDays(7);
@@ -73,6 +81,7 @@ public class AgentInstallService {
     private final String defaultServerAddr;
     private final String defaultConsoleUrl;
     private final boolean defaultInsecure;
+    private final TransactionTemplate fallbackTx;
 
     public AgentInstallService(
             AgentInstallTokenRepository tokenRepository,
@@ -86,7 +95,8 @@ public class AgentInstallService {
             Clock clock,
             @Value("${cma.agent.default-server-addr:}") String defaultServerAddr,
             @Value("${cma.agent.default-console-url:}") String defaultConsoleUrl,
-            @Value("${cma.agent.default-insecure:false}") boolean defaultInsecure) {
+            @Value("${cma.agent.default-insecure:false}") boolean defaultInsecure,
+            PlatformTransactionManager transactionManager) {
         this.tokenRepository = tokenRepository;
         this.hostSupportRepository = hostSupportRepository;
         this.controlRepository = controlRepository;
@@ -99,6 +109,13 @@ public class AgentInstallService {
         this.defaultServerAddr = blankOrDefault(defaultServerAddr, "");
         this.defaultConsoleUrl = stripTrailingSlash(blankOrDefault(defaultConsoleUrl, ""));
         this.defaultInsecure = defaultInsecure;
+        if (transactionManager == null) {
+            this.fallbackTx = null;
+        } else {
+            TransactionTemplate template = new TransactionTemplate(transactionManager);
+            template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.fallbackTx = template;
+        }
     }
 
     /** 一键安装命令的默认参数：Agent 接入地址与控制台地址均不再内置本机回环默认值 */
@@ -286,6 +303,9 @@ public class AgentInstallService {
         }
         boolean fallbackToAgentless = command.fallbackToAgentless() == null || command.fallbackToAgentless();
         List<CollectTaskJumpHost> jumpHosts = command.jumpHosts() == null ? List.of() : command.jumpHosts();
+        for (int i = 0; i < jumpHosts.size(); i++) {
+            validateJumpCredential(tenantId, projectId, command.nodeId(), jumpHosts.get(i), i);
+        }
 
         // 根据项目内已知主机系统信息预先筛选 3.2.2 不支持的主机
         Map<String, KnownHost> knownMap = indexKnownHosts(hostSupportRepository.findByProject(tenantId, projectId));
@@ -410,7 +430,45 @@ public class AgentInstallService {
             }
         }
         if (!skippedTargets.isEmpty()) {
-            createRuntimeAgentlessFallback(tenantId, projectId, nodeId, sourceTaskId, skippedTargets);
+            try {
+                runFallbackCreation(tenantId, projectId, nodeId, sourceTaskId, skippedTargets);
+            } catch (RuntimeException e) {
+                // 回退任务创建在独立事务（REQUIRES_NEW）中执行，失败只回滚该事务，不会把节点上报
+                // 所在的 NodeRegistryService.accept 事务标记为 rollback-only，也不是把异常抛回节点
+                // gRPC 流：批次仍正常 Ack，节点上传队列不会被毒消息阻塞。
+                recordFallbackFailure(tenantId, projectId, sourceTaskId, skippedTargets.size(), e);
+            }
+        }
+    }
+
+    private void runFallbackCreation(UUID tenantId, UUID projectId, UUID nodeId,
+                                     String sourceTaskId, List<String> targets) {
+        if (fallbackTx == null) {
+            createRuntimeAgentlessFallback(tenantId, projectId, nodeId, sourceTaskId, targets);
+            return;
+        }
+        fallbackTx.executeWithoutResult(status ->
+                createRuntimeAgentlessFallback(tenantId, projectId, nodeId, sourceTaskId, targets));
+    }
+
+    private void recordFallbackFailure(UUID tenantId, UUID projectId, String sourceTaskId,
+                                       int skippedCount, RuntimeException failure) {
+        log.warn("agent install: create agentless fallback failed for task {} ({} targets): {}",
+                sourceTaskId, skippedCount, failure.getMessage());
+        if (sourceTaskId == null || sourceTaskId.isBlank()) {
+            return;
+        }
+        try {
+            taskRepository.find(tenantId, projectId, UUID.fromString(sourceTaskId)).ifPresent(source ->
+                    auditService.record(tenantId, source.createdBy(), projectId, AuditActions.AGENT_DEPLOY,
+                            sourceTaskId, Map.of(
+                                    "autoFallback", true,
+                                    "result", "failed",
+                                    "unsupportedSkippedCount", skippedCount,
+                                    "reason", failure.getMessage() == null
+                                            ? "fallback task creation failed" : failure.getMessage())));
+        } catch (RuntimeException ignored) {
+            // 审计与告警失败不影响上报批次确认
         }
     }
 
@@ -485,12 +543,33 @@ public class AgentInstallService {
         if (!metadata.nodeId().equals(nodeId)) {
             throw invalid("credentialAlias", "凭据不在所选节点上");
         }
+        if (metadata.autoDelete()) {
+            throw invalid("credentialAlias", RETAINED_CREDENTIAL_MESSAGE);
+        }
         if ("ssh".equals(method)
                 && metadata.type() != CredentialType.SSH_PASSWORD && metadata.type() != CredentialType.SSH_KEY) {
             throw invalid("credentialAlias", "SSH 通道需使用 SSH 凭据");
         }
         if ("winrm".equals(method) && metadata.type() != CredentialType.WINRM_PASSWORD) {
             throw invalid("credentialAlias", "WinRM 通道需使用 winrm_password 凭据");
+        }
+    }
+
+    /** 跳板机凭据同样用于可能的无代理回退任务，自动删除型会造成同一别名并发占用冲突，前置拒绝。 */
+    private void validateJumpCredential(UUID tenantId, UUID projectId, UUID nodeId,
+                                        CollectTaskJumpHost jump, int index) {
+        String field = "jumpHosts[" + index + "].credentialAlias";
+        String alias = jump == null || jump.credentialAlias() == null ? "" : jump.credentialAlias().trim();
+        if (alias.isEmpty()) {
+            throw invalid(field, "不能为空");
+        }
+        CredentialMetadata metadata = credentialRepository.find(tenantId, projectId, alias)
+                .orElseThrow(() -> invalid(field, "凭据不存在"));
+        if (!metadata.nodeId().equals(nodeId)) {
+            throw invalid(field, "凭据不在所选节点上");
+        }
+        if (metadata.autoDelete()) {
+            throw invalid(field, RETAINED_CREDENTIAL_MESSAGE);
         }
     }
 

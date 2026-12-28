@@ -50,6 +50,11 @@ describe('采集任务接口', () => {
     expect(http.post).toHaveBeenLastCalledWith('/projects/p1/collect-tasks/t1/cancel')
   })
 
+  it('删除已结束任务', async () => {
+    await taskApi.remove('p1', 't1')
+    expect(http.delete).toHaveBeenCalledWith('/projects/p1/collect-tasks/t1')
+  })
+
   it('终态判定', () => {
     expect(isTerminalStatus('pending')).toBe(false)
     expect(isTerminalStatus('running')).toBe(false)

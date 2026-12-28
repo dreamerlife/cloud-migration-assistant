@@ -39,6 +39,10 @@ public final class AuditActions {
     public static final String AGENT_CONTROL = "AGENT_CONTROL";
     /** 云 API 同步（T3-04~T3-07） */
     public static final String CLOUD_SYNC = "CLOUD_SYNC";
+    /** 云 API 二次同步清理陈旧资源与主机（T3-04） */
+    public static final String CLOUD_SYNC_RECONCILE = "CLOUD_SYNC_RECONCILE";
+    /** 删除已结束的采集任务（T2-07） */
+    public static final String COLLECT_TASK_DELETE = "COLLECT_TASK_DELETE";
     /** 资产清单导入比对（T3-09） */
     public static final String INVENTORY_IMPORT = "INVENTORY_IMPORT";
     /** 资产清单导入确认合并（T3-09） */

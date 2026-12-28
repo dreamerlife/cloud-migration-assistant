@@ -1469,6 +1469,39 @@
             }
           }
         }
+      },
+      "delete" : {
+        "tags" : [ "collect-task-controller" ],
+        "operationId" : "delete",
+        "parameters" : [ {
+          "name" : "projectId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "taskId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseVoid"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/projects/{projectId}/collect-tasks/{taskId}/sampling" : {
@@ -1813,7 +1846,7 @@
     "/api/v1/projects/{projectId}/credentials/{alias}" : {
       "delete" : {
         "tags" : [ "credential-controller" ],
-        "operationId" : "delete",
+        "operationId" : "delete_1",
         "parameters" : [ {
           "name" : "projectId",
           "in" : "path",
@@ -2590,12 +2623,12 @@
             "type" : "integer",
             "format" : "int32"
           },
-          "status" : {
-            "type" : "string"
-          },
           "total" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
           }
         }
       },

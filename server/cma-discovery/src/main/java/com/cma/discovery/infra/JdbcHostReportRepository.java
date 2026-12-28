@@ -11,6 +11,8 @@ import com.cma.discovery.domain.IpAddresses;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -21,6 +23,8 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -33,6 +37,8 @@ import java.util.UUID;
  */
 @Repository
 public class JdbcHostReportRepository implements HostReportRepository {
+
+    private static final Logger log = LoggerFactory.getLogger(JdbcHostReportRepository.class);
 
     private static final int MAX_PROCESS_LENGTH = 128;
     private static final String HOST_SELECT = "select id, host(ip) as ip, hostname, os_name, os_version, vcpu,"
@@ -70,21 +76,36 @@ public class JdbcHostReportRepository implements HostReportRepository {
         }
         Instant at = collectedAt == null ? clock.instant() : collectedAt;
         String payload = payloadJson == null || payloadJson.isBlank() ? "{}" : payloadJson;
-        UUID hostId = upsertHost(tenantId, projectId, normalizedIp, fields, source);
+        HostPayload.CloudIdentity cloudIdentity = source == HostSource.CLOUD_API
+                ? HostPayload.parseCloudIdentity(payload, mapper) : null;
+        UUID hostId = upsertHost(tenantId, projectId, normalizedIp, fields, source, cloudIdentity);
         jdbc.update(SNAPSHOT_INSERT, Ids.uuidv7(), tenantId, hostId, source.code(), Timestamp.from(at), payload);
         return hostId;
     }
 
     /**
-     * 找到或创建主机并按优先级合并字段；插入遇到并发唯一冲突时重查已有主机再合并，
-     * 保证同一主机（同项目同 IP 或同名无 IP）只有一条记录。
+     * 找到或创建主机并按优先级合并字段；云 API 主机优先按 cloud.instance_id 匹配已有主机（允许 IP/主机名等
+     * 字段刷新），未命中时回退按 IP/主机名匹配；插入遇到并发唯一冲突时重查已有主机再合并。
      */
     private UUID upsertHost(UUID tenantId, UUID projectId, String normalizedIp, HostFields fields,
-                            HostSource source) {
+                            HostSource source, HostPayload.CloudIdentity cloudIdentity) {
         for (int attempt = 0; attempt < 2; attempt++) {
-            Host existing = findExisting(tenantId, projectId, normalizedIp, fields.hostname());
+            Host existing = null;
+            if (cloudIdentity != null) {
+                existing = findExistingByCloudIdentity(tenantId, projectId, cloudIdentity, normalizedIp);
+            }
+            if (existing == null) {
+                existing = findExisting(tenantId, projectId, normalizedIp, fields.hostname());
+            }
             HostMerger.Merged merged = HostMerger.merge(existing, source,
                     new HostMerger.Candidate(normalizedIp, fields));
+            if (existing != null && merged.ip() != null && !merged.ip().equals(existing.ip())
+                    && ipOwnedByOtherHost(tenantId, projectId, merged.ip(), existing.id())) {
+                // 目标 IP 已被项目内其他主机占用：保留原 IP，避免命中唯一约束 (project_id, ip) 导致整批上报回滚
+                log.warn("host {} keeps ip {} because target ip belongs to another host",
+                        existing.id(), existing.ip());
+                merged = keepExistingIp(merged, existing);
+            }
             if (existing != null) {
                 jdbc.update(HOST_UPDATE, nullToEmpty(merged.ip()), merged.hostname(), merged.osName(),
                         merged.osVersion(), merged.vcpu(), merged.memGb(), sourceArray(merged.sources()),
@@ -100,6 +121,42 @@ public class JdbcHostReportRepository implements HostReportRepository {
             }
         }
         throw new IllegalStateException("failed to merge host after concurrent insert");
+    }
+
+    private boolean ipOwnedByOtherHost(UUID tenantId, UUID projectId, String ip, UUID excludeHostId) {
+        Integer count = jdbc.queryForObject(
+                "select count(*) from host where tenant_id = ? and project_id = ? and ip = ?::inet and id <> ?",
+                Integer.class, tenantId, projectId, ip, excludeHostId);
+        return count != null && count > 0;
+    }
+
+    private static HostMerger.Merged keepExistingIp(HostMerger.Merged merged, Host existing) {
+        Map<String, String> fieldSources = new LinkedHashMap<>(merged.fieldSources());
+        String previousSource = existing.fieldSources().get(HostMerger.FIELD_IP);
+        if (previousSource == null) {
+            fieldSources.remove(HostMerger.FIELD_IP);
+        } else {
+            fieldSources.put(HostMerger.FIELD_IP, previousSource);
+        }
+        return new HostMerger.Merged(existing.ip(), merged.hostname(), merged.osName(), merged.osVersion(),
+                merged.vcpu(), merged.memGb(), merged.sources(), Collections.unmodifiableMap(fieldSources));
+    }
+
+    private Host findExistingByCloudIdentity(UUID tenantId, UUID projectId, HostPayload.CloudIdentity identity,
+                                             String normalizedIp) {
+        List<Host> matches = jdbc.query(HOST_SELECT
+                        + " where tenant_id = ? and project_id = ? and exists ("
+                        + " select 1 from host_snapshot hs where hs.tenant_id = host.tenant_id"
+                        + " and hs.host_id = host.id and hs.source = 'cloud_api'"
+                        + " and hs.payload->'cloud'->>'provider' = ?"
+                        + " and hs.payload->'cloud'->>'region' = ?"
+                        + " and hs.payload->'cloud'->>'instance_id' = ?)"
+                        + " order by case when ip = nullif(?, '')::inet then 0 else 1 end,"
+                        + " updated_at desc, id desc limit 1",
+                (rs, rowNum) -> mapHost(rs, tenantId, projectId),
+                tenantId, projectId, identity.provider(), identity.region(), identity.instanceId(),
+                nullToEmpty(normalizedIp));
+        return matches.isEmpty() ? null : matches.get(0);
     }
 
     private Host findExisting(UUID tenantId, UUID projectId, String normalizedIp, String normalizedHostname) {
@@ -135,18 +192,26 @@ public class JdbcHostReportRepository implements HostReportRepository {
         String osVersion = rs.getString("os_version");
         Integer vcpu = (Integer) rs.getObject("vcpu");
         Integer memGb = (Integer) rs.getObject("mem_gb");
-        List<HostSource> sources = new ArrayList<>();
-        Array array = rs.getArray("sources");
-        if (array != null) {
-            Object[] values = (Object[]) array.getArray();
-            for (Object value : values) {
-                HostSource.parse(value == null ? null : value.toString()).ifPresent(sources::add);
-            }
-            array.free();
-        }
+        List<HostSource> sources = readSources(rs);
         Map<String, String> fieldSources = parseFieldSources(rs.getString("field_sources"));
         return new Host(id, tenantId, projectId, ip, hostname, osName, osVersion, vcpu, memGb, sources,
                 fieldSources);
+    }
+
+    private static List<HostSource> readSources(ResultSet rs) throws SQLException {
+        List<HostSource> sources = new ArrayList<>();
+        Array array = rs.getArray("sources");
+        if (array != null) {
+            try {
+                Object[] values = (Object[]) array.getArray();
+                for (Object value : values) {
+                    HostSource.parse(value == null ? null : value.toString()).ifPresent(sources::add);
+                }
+            } finally {
+                array.free();
+            }
+        }
+        return sources;
     }
 
     @Override
@@ -189,6 +254,64 @@ public class JdbcHostReportRepository implements HostReportRepository {
                 Ids.uuidv7(), tenantId, projectId, hosts.get(0), normalizedDst, dstPort,
                 truncate(blankToNull(process), MAX_PROCESS_LENGTH), normalizedProtocol, argsJson,
                 Timestamp.from(first), Timestamp.from(last), Math.max(0, count));
+    }
+
+    @Override
+    public List<CloudHostRecord> findCloudHosts(UUID tenantId, UUID projectId, String provider, String region) {
+        return jdbc.query("select h.id, host(h.ip) as ip, h.sources,"
+                        + " (select hs.payload->'cloud'->>'instance_id' from host_snapshot hs"
+                        + " where hs.tenant_id = h.tenant_id and hs.host_id = h.id and hs.source = 'cloud_api'"
+                        + " and hs.payload->'cloud'->>'provider' = ? and hs.payload->'cloud'->>'region' = ?"
+                        + " and nullif(hs.payload->'cloud'->>'instance_id', '') is not null"
+                        + " order by hs.collected_at desc, hs.id desc limit 1) as instance_id"
+                        + " from host h where h.tenant_id = ? and h.project_id = ?"
+                        + " and exists (select 1 from host_snapshot hs where hs.tenant_id = h.tenant_id"
+                        + " and hs.host_id = h.id and hs.source = 'cloud_api'"
+                        + " and hs.payload->'cloud'->>'provider' = ? and hs.payload->'cloud'->>'region' = ?)"
+                        + " order by h.updated_at desc, h.id desc",
+                (rs, rowNum) -> new CloudHostRecord(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("ip"),
+                        blankToNull(rs.getString("instance_id")),
+                        readSources(rs)),
+                provider, region, tenantId, projectId, provider, region);
+    }
+
+    @Override
+    public void deleteHost(UUID tenantId, UUID projectId, UUID hostId) {
+        // 仅清理无用户保留数据的 cloud_api 陈旧主机，按依赖表顺序删除采集派生数据；
+        // 用户评估/调整/风险/采样数据保留，由调用方先经 hasRetainedHostData 判断跳过删除。
+        jdbc.update("delete from host_snapshot where tenant_id = ? and host_id = ?", tenantId, hostId);
+        jdbc.update("delete from host_middleware where tenant_id = ? and project_id = ? and host_id = ?",
+                tenantId, projectId, hostId);
+        jdbc.update("delete from metric_gap where tenant_id = ? and project_id = ? and host_id = ?",
+                tenantId, projectId, hostId);
+        jdbc.update("delete from agent_control_request where tenant_id = ? and project_id = ? and host_id = ?",
+                tenantId, projectId, hostId);
+        jdbc.update("delete from perf_sampling_binding where tenant_id = ? and project_id = ? and host_id = ?",
+                tenantId, projectId, hostId);
+        jdbc.update("delete from connection where tenant_id = ? and project_id = ? and src_host = ?",
+                tenantId, projectId, hostId);
+        jdbc.update("delete from metric_1m where tenant_id = ? and host_id = ?", tenantId, hostId);
+        jdbc.update("delete from metric_stat where tenant_id = ? and host_id = ?", tenantId, hostId);
+        jdbc.update("delete from host where tenant_id = ? and project_id = ? and id = ?",
+                tenantId, projectId, hostId);
+    }
+
+    @Override
+    public boolean hasRetainedHostData(UUID tenantId, UUID projectId, UUID hostId) {
+        Boolean retained = jdbc.queryForObject(
+                "select exists (select 1 from assessment_auto where tenant_id = ? and host_id = ?)"
+                        + " or exists (select 1 from assessment_override where tenant_id = ? and host_id = ?)"
+                        + " or exists (select 1 from inventory_adjustment"
+                        + " where tenant_id = ? and project_id = ? and host_id = ?)"
+                        + " or exists (select 1 from risk"
+                        + " where tenant_id = ? and project_id = ? and target_id = ?)"
+                        + " or exists (select 1 from perf_sampling"
+                        + " where tenant_id = ? and project_id = ? and host_id = ?)",
+                Boolean.class, tenantId, hostId, tenantId, hostId, tenantId, projectId, hostId,
+                tenantId, projectId, hostId, tenantId, projectId, hostId);
+        return Boolean.TRUE.equals(retained);
     }
 
     private static String normalizeProtocol(String protocol) {

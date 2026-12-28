@@ -62,7 +62,7 @@
       <el-table-column label="失败" width="64">
         <template #default="{ row }">{{ row.failures.length }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="210" align="right">
+      <el-table-column label="操作" width="270" align="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button
@@ -97,6 +97,16 @@
             @click="cancelTask(row)"
           >
             取消
+          </el-button>
+          <el-button
+            v-if="canDelete(row)"
+            link
+            type="danger"
+            :disabled="!session.can('TASK') || samplingActive(row) || busyTaskId === row.id"
+            :title="deleteTitle(row)"
+            @click="deleteTask(row)"
+          >
+            删除
           </el-button>
         </template>
       </el-table-column>
@@ -374,6 +384,20 @@
     return task.status === 'pending' || task.status === 'running'
   }
 
+  function canDelete(task: CollectTask): boolean {
+    return isTerminalStatus(task.status)
+  }
+
+  function samplingActive(task: CollectTask): boolean {
+    const sampling = task.sampling
+    return !!sampling?.enabled && sampling.pending + sampling.running + sampling.degraded + sampling.stopping > 0
+  }
+
+  function deleteTitle(task: CollectTask): string {
+    if (!session.can('TASK')) return DENIED_TITLE
+    return samplingActive(task) ? '请先停止性能采样' : ''
+  }
+
   function canStopSampling(task: CollectTask): boolean {
     const sampling = task.sampling
     return !!sampling?.enabled && sampling.pending + sampling.running + sampling.degraded > 0
@@ -439,6 +463,33 @@
       const cancelled = await taskApi.cancel(session.projectId, task.id)
       ElMessage.success('任务已取消')
       if (detail.value?.id === task.id) detail.value = cancelled
+      await loadTasks()
+    } catch {
+      // 错误提示由请求层统一给出
+    } finally {
+      busyTaskId.value = ''
+    }
+  }
+
+  async function deleteTask(task: CollectTask) {
+    if (!session.projectId || !session.can('TASK') || busyTaskId.value) return
+    const confirmed = await ElMessageBox.confirm(
+      `确认删除任务 ${task.name}？任务记录与失败明细将被永久删除。`,
+      '删除任务',
+      { type: 'warning' }
+    )
+      .then(() => true)
+      .catch(() => false)
+    if (!confirmed) return
+    busyTaskId.value = task.id
+    try {
+      await taskApi.remove(session.projectId, task.id)
+      ElMessage.success('任务已删除')
+      if (detail.value?.id === task.id) {
+        detailVisible.value = false
+        detail.value = null
+      }
+      if (tasks.value.length === 1 && page.value > 1) page.value -= 1
       await loadTasks()
     } catch {
       // 错误提示由请求层统一给出

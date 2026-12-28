@@ -56,7 +56,7 @@
                 :label="credential.alias"
                 :value="credential.alias"
                 :disabled="credentialDisabled(credential)"
-                :title="credentialDisabled(credential) ? '持续采样需使用保留凭据' : ''"
+                :title="credentialDisabledTitle(credential)"
               />
             </el-select>
             <el-button
@@ -79,7 +79,7 @@
                   :label="credential.alias"
                   :value="credential.alias"
                   :disabled="credentialDisabled(credential)"
-                  :title="credentialDisabled(credential) ? '持续采样需使用保留凭据' : ''"
+                  :title="credentialDisabledTitle(credential)"
                 />
               </el-select>
               <el-button link type="danger" title="移除" aria-label="移除跳板机" @click="removeJump(index)">
@@ -208,6 +208,8 @@
                   :key="credential.alias"
                   :label="credential.alias"
                   :value="credential.alias"
+                  :disabled="credentialDisabled(credential)"
+                  :title="credentialDisabledTitle(credential)"
                 />
               </el-select>
               <el-button
@@ -238,6 +240,8 @@
                     :key="credential.alias"
                     :label="credential.alias"
                     :value="credential.alias"
+                    :disabled="credentialDisabled(credential)"
+                    :title="credentialDisabledTitle(credential)"
                   />
                 </el-select>
                 <el-button
@@ -385,7 +389,7 @@
       :project-id="projectId"
       :node-id="form.nodeId"
       :method="credentialContext"
-      :sampling="isDirectMethod && form.samplingEnabled"
+      :sampling="(isDirectMethod && form.samplingEnabled) || isAgentDeploy"
       @saved="onCredentialSaved"
     />
   </el-dialog>
@@ -474,6 +478,7 @@
   const deployResult = ref<AgentDeployResult | null>(null)
 
   const isDirectMethod = computed(() => form.method === 'ssh' || form.method === 'winrm')
+  const isAgentDeploy = computed(() => form.method === 'agent' && form.agentMode === 'deploy')
   const isResultDone = computed(
     () =>
       (form.method === 'agent' &&
@@ -611,6 +616,8 @@
       fieldErrors.value = {}
       tokenResult.value = null
       deployResult.value = null
+      const selected = selectedCredential(form.credentialAlias)
+      if (selected && credentialDisabled(selected)) form.credentialAlias = ''
     }
   )
 
@@ -632,7 +639,14 @@
   )
 
   function credentialDisabled(credential: CredentialInfo): boolean {
-    return isDirectMethod.value && form.samplingEnabled && credential.autoDelete
+    if (isDirectMethod.value && form.samplingEnabled && credential.autoDelete) return true
+    return isAgentDeploy.value && credential.autoDelete
+  }
+
+  function credentialDisabledTitle(credential: CredentialInfo): string {
+    if (!credentialDisabled(credential)) return ''
+    if (isDirectMethod.value && form.samplingEnabled) return '持续采样需使用保留凭据'
+    return 'Agent 批量下发需使用保留凭据'
   }
 
   watch(
@@ -716,10 +730,16 @@
       if (!targets.length) errors.targets = '请填写目标'
       else if (targets.length > 500) errors.targets = '最多 500 个目标'
       if (!form.credentialAlias) errors.credentialAlias = '请选择凭据'
+      else if (selectedCredential(form.credentialAlias)?.autoDelete) {
+        errors.credentialAlias = 'Agent 批量下发需使用保留凭据'
+      }
       if (form.agentDeployMethod === 'ssh') {
         if (form.jumpHosts.length > 8) errors.jumpHosts = '最多 8 级跳板机'
         else if (form.jumpHosts.some((jump) => !jump.address.trim() || !jump.credentialAlias)) {
           errors.jumpHosts = '请填写跳板机地址与凭据'
+        }
+        if (form.jumpHosts.some((jump) => selectedCredential(jump.credentialAlias)?.autoDelete)) {
+          errors.jumpHosts = 'Agent 批量下发需使用保留凭据'
         }
       }
       if (!form.concurrency || form.concurrency < 1 || form.concurrency > 200) {

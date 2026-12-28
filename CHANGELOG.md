@@ -4,6 +4,24 @@
 
 ## [未发布]
 
+### 修复（Agent 批量下发回退与凭据约束）
+- **Agent 批量下发失败主机重试补发安装令牌（T3-02、D-03）** 对 `method=agent` 任务执行失败主机重试时，重新生成 7 天有效、可用次数为失败主机数的安装令牌并随 `CollectTask.install_token` 下发（原通用重试路径未带令牌，节点安装时报 `agentinstall: invalid or missing install token`）；下发失败回滚时同步删除新令牌。补充 `CollectTaskServiceTest`、`AgentInstallIT`。
+- **Agent 批量下发回退任务失败隔离与保留凭据约束（T3-02、D-03）** Agent 批量下发的主凭据与 SSH 跳板凭据必须为保留型凭据，使用 `autoDelete=true` 凭据返回 `40001`（字段 `credentialAlias` / `jumpHosts[i].credentialAlias`），前端凭据下拉禁用并提示、录入弹窗强制保留、提交前校验；节点上报 `skipped_agentless` 时自动创建无代理回退任务改为 `REQUIRES_NEW` 独立事务执行，失败只回滚该事务并写 `AGENT_DEPLOY` 失败审计（`result=failed`）与告警，不再把节点上报所在事务标记为 rollback-only 或关闭 gRPC 流，避免一条失败上报阻塞节点上传队列；补充 `AgentInstallServiceTest`、`AgentInstallIT` 与前端表单测试。说明：节点重启/重连后控制台不自动重发 `pending/running` 任务（自动重发存在重复执行风险），被重启打断的任务需在控制台取消后重新下发。
+
+### 修复（分支审查问题）
+- **云同步清理保护用户数据与导入资源，主机合并处理 IP 冲突（T3-04、D-02）** 云 API 二次同步清理不再删除 `payload.source=customer_import` 的客户导入补齐资源；陈旧 `cloud_api` 主机存在评估、人工调整、风险或采样数据时不自动清理，其余主机仅清理采集派生数据（`deleteHost` 不再删除评估/调整/风险表）；自动清理写入审计动作 `CLOUD_SYNC_RECONCILE`（记录删除主机数、保留主机数与按类型删除资源数）。按 `instance_id` 命中已有主机后目标 IP 已被项目内其他主机占用时保留原 IP 并记录告警，避免 `(project_id, ip)` 唯一约束冲突导致整批 HostBatch 回滚。补充 `CollectTaskReportServiceTest`、`JdbcHostReportRepositoryTest`、`CloudSyncIT`（保留导入资源与含用户数据主机、清理审计）。
+- **删除采集任务接入审计（T2-07）** `DELETE /projects/{projectId}/collect-tasks/{taskId}` 写入审计动作 `COLLECT_TASK_DELETE`（记录任务名）；`AuditActions` 新增 `COLLECT_TASK_DELETE` 与 `CLOUD_SYNC_RECONCILE`；补充 `CollectTaskServiceTest` 审计断言。
+- **对象存储页签修正（T3-04~T3-07、D-02）** 节点桶信息 `object_count`/`size_bytes` 改为可空并在未采集时省略（与真实 0 区分），`created_at` 零值省略；桶说明改为产品级文案（移除内部接口名、FAQ 编号与“待实测”等过程性文字），对象数与容量获取失败时原始错误仅写节点日志；前端页签按 `session.can('VIEW')` 显示（客户定版后可见），对象数/容量按接口真实值显示（不再以说明文字猜测缺失），忽略旧数据中的零值创建时间；桶表次要列（存储类型、创建时间、说明）默认隐藏到列设置，移除额外计数文案。同步前端测试、Go 云采集测试、`docs/protocol/node-v1.md`、`docs/api/endpoints.md`。
+
+### 修复（云 API 二次同步）
+- **云 API 二次同步主机匹配与陈旧数据清理（T3-04、D-02）** 主机匹配优先使用 payload `cloud.provider + cloud.region + cloud.instance_id`（经 `host_snapshot` 云身份索引 `V22`），云端修改 VPC/私有 IP/主机名/规格后再次同步命中同一主机并刷新 IP、主机名、OS、规格等现有字段，不再因 IP 变化新增重复主机；无实例身份时保留按 IP/主机名回退。携带 `cloud_resources` 的云同步批次按厂商+地域对账：删除 `cloud_resource` 中本次已不存在的资源；删除来源仅为 `cloud_api` 且云上已不存在的陈旧主机及其依赖数据（混合来源主机保留），并清理旧版本因 IP 变化产生的重复主机；`cloud_errors`/`cloud.errors` 标记失败的类型（含 `instance`）跳过清理。节点对成功采集但为空的资源集合输出空数组 `[]`，失败/未知保持 `null`。新增 Flyway `V22__cloud_sync_host_reconcile.sql`；补充 `CloudSyncServiceTest`、`CollectTaskReportServiceTest`、`JdbcHostReportRepositoryTest`、`CloudSyncIT`（二次同步更新与空集合清理）及 Go `TestSnapshotToHostRecords_EmptyResourceKindsSerializeAsArrays`；同步 `docs/database/schema.md`/`changelog.md`、`docs/protocol/node-v1.md`、`docs/api/endpoints.md`。
+
+### 新增（资源清单对象存储）
+- **资源清单页新增「对象存储」页签** 非客户角色可在资源清单页切换到「对象存储」查看云 API 同步与导入补齐的存储桶（调用 `GET /projects/{projectId}/cloud-resources?resourceKind=bucket`）：展示桶名、厂商、地域、存储类型、对象数、容量、来源（云 API 同步 / 客户导入）、创建时间与说明；支持按厂商与关键字（桶名 / 地域）本地筛选及刷新；有说明且统计值为 0/缺省时对象数/容量显示 `—`（如天翼云 ZOS 仅同步桶清单）；客户角色不显示该页签；导入清单应用后刷新已加载的桶列表。
+
+### 新增（采集任务删除）
+- **删除已结束的采集任务** 采集任务列表操作栏对终态任务（已完成 / 失败 / 已取消 / 已停止）显示「删除」，确认后调用新增 `DELETE /api/v1/projects/{projectId}/collect-tasks/{taskId}`（`TASK`，归档项目 `40302`）删除任务记录与失败明细；未结束任务返回 `40901`，性能采样仍在进行时需先停止采样（返回 `40901`）；已结束的 `perf_sampling` 作业随任务清理，重试任务保留并解除 `retryOf` 引用；主机、指标与审计记录不受影响。同步 `docs/api/endpoints.md`、`docs/api/openapi.json` 与前端生成类型。
+
 ### 修复（B-07 验收缺陷补齐）
 - **Windows Agent 卸载与重装（B-04、D-03）** 远程 `uninstall` 一并清理配置目录、工作目录与程序目录及 `cma-agent.exe`，清理 installer 的 `install-*` 回滚备份（严格名称匹配，含证书/私钥/令牌）；正在运行的 EXE 由退出后隐藏清理进程删除；目录仍有客户文件时保留 `.cma-agent` 归属标记，目录清空时才移除标记与目录，修复归属标记提前删除导致无法重装；卸载重复调用幂等，卸载后可直接重装；`install.ps1` 安装前清理遗留 `install-*` 备份。
 - **Agent 远程控制指令（B-04、D-03）** 控制台生成 `controlId` 与 120 秒有效期并落库 `agent_control_request`（V21，强制 RLS）；采集节点只对当前活跃（90 秒内有上报）的 Agent 安装实例绑定指令，实例变化（重新安装）、过期或被新指令覆盖即失效，旧指令不再误作用于新安装实例；Agent 上报 `instance_id` 并校验 `control_id`/`instance_id`/`expires_at` 后只执行一次，执行结果经 `AgentReport.control_result` 回传并由控制台记 `completed`/`failed`；`POST /agents/control` 返回 `status=issued`（仅下发待确认，不代表执行成功），新增 `GET /agents/control/{controlId}` 查询 `issued`/`completed`/`failed`/`expired`。

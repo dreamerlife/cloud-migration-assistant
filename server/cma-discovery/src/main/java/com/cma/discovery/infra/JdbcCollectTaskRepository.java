@@ -153,7 +153,21 @@ public class JdbcCollectTaskRepository implements CollectTaskRepository {
     }
 
     @Override
+    @Transactional
     public boolean delete(UUID tenantId, UUID projectId, UUID taskId) {
+        Long activeSampling = jdbc.queryForObject("select count(*) from perf_sampling"
+                        + " where tenant_id = ? and project_id = ? and task_id = ?"
+                        + " and status in ('pending', 'running', 'degraded', 'stopping')", Long.class,
+                tenantId, projectId, taskId);
+        if (activeSampling != null && activeSampling > 0) {
+            throw new BizException(ErrorCode.CONFLICT, "任务性能采样尚未结束，请先停止采样");
+        }
+        // perf_sampling 外键不级联，已结束的采样作业随任务清理；perf_sampling_binding 由外键级联删除。
+        jdbc.update("delete from perf_sampling where tenant_id = ? and project_id = ? and task_id = ?",
+                tenantId, projectId, taskId);
+        // 重试任务通过 retry_of 引用原任务，先解除引用并保留重试任务本身。
+        jdbc.update("update collect_task set retry_of = null where tenant_id = ? and project_id = ? and retry_of = ?",
+                tenantId, projectId, taskId);
         return jdbc.update("delete from collect_task where tenant_id = ? and project_id = ? and id = ?",
                 tenantId, projectId, taskId) > 0;
     }

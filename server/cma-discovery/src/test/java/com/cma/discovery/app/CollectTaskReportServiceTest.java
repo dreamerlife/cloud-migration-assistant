@@ -13,6 +13,8 @@ import com.cma.discovery.domain.HostReport;
 import com.cma.discovery.domain.HostReportRepository;
 import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.TaskEventReport;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,7 +30,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -45,6 +49,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.timeout;
@@ -292,6 +297,102 @@ class CollectTaskReportServiceTest {
 
         verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.5", null, HostSource.AGENT, "{}", NOW);
         verify(detection).recompute(TENANT, PROJECT, HOST_ID);
+    }
+
+    @Test
+    void cloudBatchReconcilesStaleHostsAndResourcesBeforeSaving() {
+        CloudSyncService cloudSync = mock(CloudSyncService.class);
+        service.setCloudSyncService(cloudSync);
+        String payload = "{\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-1\"},"
+                + "\"cloud_resources\":{\"disks\":[],\"vpcs\":[{\"id\":\"vpc-1\"}]}}";
+        when(cloudSync.ingestFromHostPayload(TENANT, PROJECT, payload, NOW)).thenReturn(Optional.of(
+                new CloudSyncService.CloudPayload("aliyun", "cn-hangzhou", "i-1", false, true,
+                        Map.of("disk", Set.of(), "vpc", Set.of("vpc-1")), Set.of())));
+        UUID staleId = UUID.randomUUID();
+        UUID duplicateId = UUID.randomUUID();
+        UUID currentId = UUID.randomUUID();
+        UUID mixedId = UUID.randomUUID();
+        when(hosts.findCloudHosts(TENANT, PROJECT, "aliyun", "cn-hangzhou")).thenReturn(List.of(
+                new HostReportRepository.CloudHostRecord(staleId, "10.0.0.5", "i-old",
+                        List.of(HostSource.CLOUD_API)),
+                new HostReportRepository.CloudHostRecord(duplicateId, "10.0.0.8", "i-1",
+                        List.of(HostSource.CLOUD_API)),
+                new HostReportRepository.CloudHostRecord(currentId, "10.0.0.9", "i-1",
+                        List.of(HostSource.CLOUD_API)),
+                new HostReportRepository.CloudHostRecord(mixedId, "10.0.0.7", "i-old",
+                        List.of(HostSource.CLOUD_API, HostSource.AGENT))));
+        when(hosts.saveHost(TENANT, PROJECT, "10.0.0.9", "ecs-1", HostSource.CLOUD_API, payload, NOW))
+                .thenReturn(HOST_ID);
+
+        service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
+                List.of(new HostReport("10.0.0.9", "ecs-1", "cloud_api", payload, NOW)));
+
+        verify(hosts).deleteHost(TENANT, PROJECT, staleId);
+        verify(hosts).deleteHost(TENANT, PROJECT, duplicateId);
+        verify(hosts, never()).deleteHost(TENANT, PROJECT, currentId);
+        verify(hosts, never()).deleteHost(TENANT, PROJECT, mixedId);
+        verify(cloudSync).deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "disk", Set.of());
+        verify(cloudSync).deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "vpc", Set.of("vpc-1"));
+        verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.9", "ecs-1", HostSource.CLOUD_API, payload, NOW);
+        verify(detection).recompute(TENANT, PROJECT, HOST_ID);
+    }
+
+    @Test
+    void cloudBatchRetainsHostsWithUserDataAndAuditsCleanup() {
+        CloudSyncService cloudSync = mock(CloudSyncService.class);
+        AuditService audit = mock(AuditService.class);
+        service.setCloudSyncService(cloudSync);
+        service.setAuditService(audit);
+        String payload = "{\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true},"
+                + "\"cloud_resources\":{\"disks\":[]}}";
+        when(cloudSync.ingestFromHostPayload(TENANT, PROJECT, payload, NOW)).thenReturn(Optional.of(
+                new CloudSyncService.CloudPayload("aliyun", "cn-hangzhou", null, true, true,
+                        Map.of("disk", Set.of()), Set.of())));
+        UUID protectedId = UUID.randomUUID();
+        UUID staleId = UUID.randomUUID();
+        when(hosts.findCloudHosts(TENANT, PROJECT, "aliyun", "cn-hangzhou")).thenReturn(List.of(
+                new HostReportRepository.CloudHostRecord(protectedId, "10.0.0.5", "i-old",
+                        List.of(HostSource.CLOUD_API)),
+                new HostReportRepository.CloudHostRecord(staleId, "10.0.0.6", "i-stale",
+                        List.of(HostSource.CLOUD_API))));
+        when(hosts.hasRetainedHostData(TENANT, PROJECT, protectedId)).thenReturn(true);
+        when(hosts.hasRetainedHostData(TENANT, PROJECT, staleId)).thenReturn(false);
+        when(cloudSync.deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "disk", Set.of()))
+                .thenReturn(2);
+
+        service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
+                List.of(new HostReport("", "aliyun-cn-hangzhou-summary", "cloud_api", payload, NOW)));
+
+        verify(hosts, never()).deleteHost(TENANT, PROJECT, protectedId);
+        verify(hosts).deleteHost(TENANT, PROJECT, staleId);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+        verify(audit).record(eq(TENANT), eq(NODE), eq(PROJECT), eq(AuditActions.CLOUD_SYNC_RECONCILE),
+                eq("aliyun:cn-hangzhou"), detail.capture());
+        assertEquals(1, detail.getValue().get("deletedHosts"));
+        assertEquals(1, detail.getValue().get("retainedHosts"));
+        assertEquals(Map.of("disk", 2), detail.getValue().get("deletedResources"));
+    }
+
+    @Test
+    void cloudBatchSkipsCleanupForFailedInstanceOrResourceKinds() {
+        CloudSyncService cloudSync = mock(CloudSyncService.class);
+        service.setCloudSyncService(cloudSync);
+        String payload = "{\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true,"
+                + "\"errors\":{\"instance\":\"timeout\",\"disk\":\"denied\"}},"
+                + "\"cloud_resources\":{\"disks\":[],\"vpcs\":[{\"id\":\"vpc-1\"}]}}";
+        when(cloudSync.ingestFromHostPayload(TENANT, PROJECT, payload, NOW)).thenReturn(Optional.of(
+                new CloudSyncService.CloudPayload("aliyun", "cn-hangzhou", null, true, true,
+                        Map.of("disk", Set.of(), "vpc", Set.of("vpc-1")), Set.of("instance", "disk"))));
+
+        service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
+                List.of(new HostReport("", "aliyun-cn-hangzhou-summary", "cloud_api", payload, NOW)));
+
+        verify(hosts, never()).findCloudHosts(any(), any(), any(), any());
+        verify(hosts, never()).deleteHost(any(), any(), any());
+        verify(cloudSync, never()).deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "disk", Set.of());
+        verify(cloudSync).deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "vpc", Set.of("vpc-1"));
+        verify(hosts, never()).saveHost(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

@@ -467,6 +467,112 @@ class CloudSyncIT extends IntegrationTestBase {
     }
 
     @Test
+    void cloudResyncMatchesByInstanceIdUpdatesHostAndDeletesStaleData() throws Exception {
+        Account manager = account("cloud-resync");
+        String projectId = createProject(manager, "云二次同步项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "cloud-resync-engineer");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        UUID projectUuid = UUID.fromString(projectId);
+
+        String first = "{"
+                + "\"system\":{\"hostname\":\"ecs-web-1\",\"os_name\":\"CentOS\",\"os_version\":\"7.9\"},"
+                + "\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-abc\"},"
+                + "\"cloud_resources\":{\"disks\":[{\"id\":\"d-old\",\"name\":\"old\"}],"
+                + "\"vpcs\":[{\"id\":\"vpc-1\",\"name\":\"old-vpc\"}]}}";
+        sendHostBatch(node, 1, cloudRecord("10.0.2.5", "ecs-web-1", first));
+
+        UUID hostId = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select id from host where project_id = ? and ip = '10.0.2.5'::inet", UUID.class, projectUuid));
+        assertEquals(1, countRows("host", "project_id = ?", projectUuid));
+        assertEquals(2, countRows("cloud_resource", "project_id = ? and provider = 'aliyun'", projectUuid));
+
+        // 云端修改 VPC 与私有 IP 后再次同步：按 instance_id 命中同一主机并刷新字段，清理陈旧资源
+        String second = "{"
+                + "\"system\":{\"hostname\":\"ecs-renamed\",\"os_name\":\"Ubuntu\",\"os_version\":\"22.04\"},"
+                + "\"resources\":{\"vcpu\":8,\"mem_bytes\":17179869184},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-abc\","
+                + "\"vpc_id\":\"vpc-2\"},"
+                + "\"cloud_resources\":{\"disks\":[{\"id\":\"d-new\",\"name\":\"new\"}],"
+                + "\"vpcs\":[{\"id\":\"vpc-1\",\"name\":\"new-vpc\"}]}}";
+        sendHostBatch(node, 2, cloudRecord("10.0.2.9", "ecs-renamed", second));
+
+        Map<String, Object> host = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForMap(
+                "select id, host(ip) as ip, hostname, os_name, os_version, vcpu, mem_gb from host"
+                        + " where project_id = ?", projectUuid));
+        assertEquals(hostId, host.get("id"));
+        assertEquals("10.0.2.9", host.get("ip"));
+        assertEquals("ecs-renamed", host.get("hostname"));
+        assertEquals("Ubuntu", host.get("os_name"));
+        assertEquals("22.04", host.get("os_version"));
+        assertEquals(8, host.get("vcpu"));
+        assertEquals(16, host.get("mem_gb"));
+        assertEquals(1, countRows("host", "project_id = ?", projectUuid));
+        assertEquals(2, countRows("host_snapshot", "tenant_id = ? and host_id = ?", manager.tenantId(), hostId));
+        assertEquals(0, countRows("cloud_resource",
+                "project_id = ? and resource_kind = 'disk' and resource_id = 'd-old'", projectUuid));
+        assertEquals(1, countRows("cloud_resource",
+                "project_id = ? and resource_kind = 'disk' and resource_id = 'd-new'", projectUuid));
+        String vpcName = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select name from cloud_resource where project_id = ? and resource_kind = 'vpc'"
+                        + " and resource_id = 'vpc-1'", String.class, projectUuid));
+        assertEquals("new-vpc", vpcName);
+
+        // 云上实例与资源均已不存在：地域摘要空集合触发清理
+        String empty = "{"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true},"
+                + "\"cloud_resources\":{\"disks\":[],\"vpcs\":[]}}";
+        sendHostBatch(node, 3, cloudRecord("", "aliyun-cn-hangzhou-summary", empty));
+
+        assertEquals(0, countRows("host", "project_id = ?", projectUuid));
+        assertEquals(0, countRows("host_snapshot", "tenant_id = ? and host_id = ?", manager.tenantId(), hostId));
+        assertEquals(0, countRows("cloud_resource", "project_id = ? and provider = 'aliyun'", projectUuid));
+    }
+
+    @Test
+    void cloudResyncRetainsImportedResourcesAndHostsWithUserData() throws Exception {
+        Account manager = account("cloud-retain");
+        String projectId = createProject(manager, "云同步保留项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "cloud-retain-engineer");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        UUID projectUuid = UUID.fromString(projectId);
+
+        String first = "{"
+                + "\"system\":{\"hostname\":\"ecs-keep\",\"os_name\":\"CentOS\"},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-keep\"},"
+                + "\"cloud_resources\":{\"disks\":[{\"id\":\"d-1\",\"name\":\"sys\"}],\"buckets\":[]}}";
+        sendHostBatch(node, 1, cloudRecord("10.0.3.5", "ecs-keep", first));
+        UUID hostId = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select id from host where project_id = ? and ip = '10.0.3.5'::inet", UUID.class, projectUuid));
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            jdbc.update("insert into assessment_override(id, tenant_id, host_id, field, old_value, new_value,"
+                            + " reason, created_by) values (?, ?, ?, 'strategy', 'rehost', 'replatform', 'manual', ?)",
+                    UUID.randomUUID(), manager.tenantId(), hostId, manager.userId());
+            jdbc.update("insert into cloud_resource(id, tenant_id, project_id, provider, region, resource_kind,"
+                            + " resource_id, name, payload, synced_at) values (?, ?, ?, 'aliyun', 'cn-hangzhou',"
+                            + " 'bucket', 'imported-bucket', 'imported-bucket',"
+                            + " '{\"source\":\"customer_import\",\"object_count\":5}'::jsonb, now())",
+                    UUID.randomUUID(), manager.tenantId(), projectUuid);
+            return null;
+        });
+
+        String empty = "{\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true},"
+                + "\"cloud_resources\":{\"disks\":[],\"buckets\":[]}}";
+        sendHostBatch(node, 2, cloudRecord("", "aliyun-cn-hangzhou-summary", empty));
+
+        assertEquals(1, countRows("host", "project_id = ?", projectUuid));
+        assertEquals(1, countRows("assessment_override", "tenant_id = ? and host_id = ?",
+                manager.tenantId(), hostId));
+        assertEquals(1, countRows("cloud_resource", "project_id = ? and resource_kind = 'bucket'", projectUuid));
+        assertEquals(0, countRows("cloud_resource", "project_id = ? and resource_kind = 'disk'", projectUuid));
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC_RECONCILE'", projectUuid));
+    }
+
+    @Test
     void huaweiSyncTriggerAndIngestReusesCloudFramework() throws Exception {
         Account manager = account("huawei-sync");
         String projectId = createProject(manager, "华为云同步项目");

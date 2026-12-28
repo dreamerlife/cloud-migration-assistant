@@ -213,6 +213,8 @@ export const taskApi = {
     http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/retry`),
   cancel: (projectId: string, taskId: string) =>
     http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/cancel`),
+  remove: (projectId: string, taskId: string) =>
+    http.delete<void>(`/projects/${projectId}/collect-tasks/${taskId}`),
   stopSampling: (projectId: string, taskId: string) =>
     http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/stop-sampling`),
   sampling: (projectId: string, taskId: string, params: { page?: number; size?: number } = {}) =>

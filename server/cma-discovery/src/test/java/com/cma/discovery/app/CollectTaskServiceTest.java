@@ -7,6 +7,8 @@ import com.cma.common.ErrorCode;
 import com.cma.common.PageQuery;
 import com.cma.common.PageResult;
 import com.cma.discovery.domain.CollectTask;
+import com.cma.discovery.domain.AgentInstallToken;
+import com.cma.discovery.domain.AgentInstallTokenRepository;
 import com.cma.discovery.domain.CollectTaskDispatch;
 import com.cma.discovery.domain.CollectTaskFailure;
 import com.cma.discovery.domain.CollectTaskJumpHost;
@@ -16,6 +18,8 @@ import com.cma.discovery.domain.CredentialMetadata;
 import com.cma.discovery.domain.CredentialRepository;
 import com.cma.discovery.domain.CredentialType;
 import com.cma.discovery.domain.NodeTaskChannel;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -60,15 +64,19 @@ class CollectTaskServiceTest {
     @Mock
     private CredentialRepository credentialRepository;
     @Mock
+    private AgentInstallTokenRepository agentTokens;
+    @Mock
     private NodeTaskChannel channel;
     @Mock
     private ActiveProjectGuard projectGuard;
+    @Mock
+    private AuditService audit;
 
     private CollectTaskService service;
 
     @BeforeEach
     void setUp() {
-        service = new CollectTaskService(repository, credentialRepository, channel, projectGuard,
+        service = new CollectTaskService(repository, credentialRepository, agentTokens, channel, projectGuard, audit,
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -275,6 +283,47 @@ class CollectTaskServiceTest {
     }
 
     @Test
+    void retryAgentTaskIssuesFreshInstallTokenAndRollsBackWhenDispatchFails() {
+        credential("ssh-main", NODE, CredentialType.SSH_KEY);
+        UUID originalId = UUID.randomUUID();
+        CollectTask original = new CollectTask(originalId, TENANT, PROJECT, NODE, "Agent 批量下发", "agent",
+                List.of("10.0.0.1", "10.0.0.2"),
+                new CollectTaskOptions("ssh-main", List.of(), List.of("agent_install", "capabilities_probe"), 14, 50),
+                CollectTaskStatus.FAILED, 100,
+                List.of(new CollectTaskFailure("10.0.0.2", "connect_timeout", "timeout")),
+                ACTOR, null, NOW.minusSeconds(60), NOW.minusSeconds(10), NOW.minusSeconds(50), NOW.minusSeconds(10));
+        when(repository.find(TENANT, PROJECT, originalId)).thenReturn(Optional.of(original));
+
+        CollectTask retry = service.retry(TENANT, PROJECT, ACTOR, originalId);
+
+        assertEquals("agent", retry.method());
+        assertEquals(List.of("10.0.0.2"), retry.targets());
+        ArgumentCaptor<AgentInstallToken> tokenCap = ArgumentCaptor.forClass(AgentInstallToken.class);
+        verify(agentTokens).insert(tokenCap.capture(), any());
+        assertEquals(1, tokenCap.getValue().maxUses());
+        assertEquals(NOW.plus(AgentInstallService.TOKEN_TTL), tokenCap.getValue().expiresAt());
+        ArgumentCaptor<CollectTaskDispatch> sent = ArgumentCaptor.forClass(CollectTaskDispatch.class);
+        verify(channel).dispatch(eq(TENANT), eq(PROJECT), eq(NODE), sent.capture());
+        assertNotNull(sent.getValue().installToken());
+        assertEquals(43, sent.getValue().installToken().length());
+        verify(agentTokens, never()).delete(any(), any(), any());
+
+        UUID offlineId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, offlineId)).thenReturn(Optional.of(
+                new CollectTask(offlineId, TENANT, PROJECT, NODE, "Agent 批量下发", "agent", List.of("10.0.0.1"),
+                        new CollectTaskOptions("ssh-main", List.of(), List.of("agent_install"), 14, 50),
+                        CollectTaskStatus.FAILED, 100,
+                        List.of(new CollectTaskFailure("10.0.0.1", "connect_timeout", "timeout")),
+                        ACTOR, null, NOW.minusSeconds(60), NOW.minusSeconds(10), NOW.minusSeconds(50),
+                        NOW.minusSeconds(10))));
+        doThrow(new BizException(ErrorCode.NODE_OFFLINE, "节点离线"))
+                .when(channel).dispatch(eq(TENANT), eq(PROJECT), eq(NODE), any());
+        assertEquals(ErrorCode.NODE_OFFLINE, assertThrows(BizException.class,
+                () -> service.retry(TENANT, PROJECT, ACTOR, offlineId)).errorCode());
+        verify(agentTokens).delete(eq(TENANT), eq(PROJECT), any(UUID.class));
+    }
+
+    @Test
     void retryRejectsRunningStoppedOrNoFailureTasks() {
         UUID runningId = UUID.randomUUID();
         when(repository.find(TENANT, PROJECT, runningId)).thenReturn(Optional.of(task(runningId,
@@ -332,6 +381,56 @@ class CollectTaskServiceTest {
         assertEquals(ErrorCode.NODE_OFFLINE, assertThrows(BizException.class,
                 () -> service.cancel(TENANT, PROJECT, ACTOR, runningId)).errorCode());
         verify(repository, never()).updateRuntime(any());
+    }
+
+    @Test
+    void deleteRejectsRunningAndMissingTasks() {
+        UUID runningId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, runningId))
+                .thenReturn(Optional.of(task(runningId, CollectTaskStatus.RUNNING, List.of())));
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, runningId)).errorCode());
+        verify(repository, never()).delete(any(), any(), any());
+
+        UUID missingId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, missingId)).thenReturn(Optional.empty());
+        assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, missingId)).errorCode());
+    }
+
+    @Test
+    void deleteTerminalTaskAndPropagatesSamplingConflict() {
+        UUID failedId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, failedId))
+                .thenReturn(Optional.of(task(failedId, CollectTaskStatus.FAILED, List.of())));
+        when(repository.delete(TENANT, PROJECT, failedId)).thenReturn(true);
+        service.delete(TENANT, PROJECT, ACTOR, failedId);
+        verify(repository).delete(TENANT, PROJECT, failedId);
+        verify(audit).record(eq(TENANT), eq(ACTOR), eq(PROJECT), eq(AuditActions.COLLECT_TASK_DELETE),
+                eq(failedId.toString()), any());
+
+        UUID samplingId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, samplingId))
+                .thenReturn(Optional.of(task(samplingId, CollectTaskStatus.COMPLETED, List.of())));
+        when(repository.delete(TENANT, PROJECT, samplingId))
+                .thenThrow(new BizException(ErrorCode.CONFLICT, "任务性能采样尚未结束，请先停止采样"));
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, samplingId)).errorCode());
+
+        UUID goneId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, goneId))
+                .thenReturn(Optional.of(task(goneId, CollectTaskStatus.CANCELLED, List.of())));
+        when(repository.delete(TENANT, PROJECT, goneId)).thenReturn(false);
+        assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, goneId)).errorCode());
+    }
+
+    @Test
+    void deleteRejectedWhenProjectArchived() {
+        doThrow(new BizException(ErrorCode.PROJECT_ARCHIVED, "项目已归档")).when(projectGuard).requireWritable(PROJECT);
+        assertEquals(ErrorCode.PROJECT_ARCHIVED, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, UUID.randomUUID())).errorCode());
+        verify(repository, never()).delete(any(), any(), any());
     }
 
     @Test

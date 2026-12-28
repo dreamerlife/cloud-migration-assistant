@@ -24,6 +24,10 @@ public interface CollectTaskRepository {
     /** 仅更新非终态任务的运行时字段，返回是否实际写入。 */
     boolean updateRuntime(CollectTask task);
 
+    /**
+     * 删除任务及其附属数据：活动中的性能采样作业拒绝删除（40901）；已结束的采样作业、
+     * 采样绑定随任务清理，重试任务仅解除 retry_of 引用而不删除。返回是否删除了任务本身。
+     */
     boolean delete(UUID tenantId, UUID projectId, UUID taskId);
 
     /** 读取配置任务完成后的采样跳过原因（A-04）。 */

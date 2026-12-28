@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.util.Locale;
+
 /**
  * 主机采集结果 payload_json 的主字段提取（T2-08）：按 docs/protocol/node-v1.md 字段合同读取
  * system.hostname / system.os_name / system.os_version 与 resources.vcpu / resources.mem_bytes，
@@ -14,6 +16,45 @@ public final class HostPayload {
     private static final double BYTES_PER_GIB = 1024d * 1024d * 1024d;
 
     private HostPayload() {}
+
+    /** 云 API 主机身份（cloud.provider / cloud.region / cloud.instance_id） */
+    public record CloudIdentity(String provider, String region, String instanceId) {
+    }
+
+    /** 解析云 API 主机身份；非 cloud_api payload 或字段不全时返回 null */
+    public static CloudIdentity parseCloudIdentity(String payloadJson, ObjectMapper mapper) {
+        if (payloadJson == null || payloadJson.isBlank() || mapper == null) {
+            return null;
+        }
+        try {
+            JsonNode root = mapper.readTree(payloadJson);
+            if (root == null || !root.isObject()) {
+                return null;
+            }
+            JsonNode cloud = root.path("cloud");
+            if (!cloud.isObject()) {
+                return null;
+            }
+            String provider = trimmedText(cloud, "provider");
+            String region = trimmedText(cloud, "region");
+            String instanceId = trimmedText(cloud, "instance_id");
+            if (provider == null || region == null || instanceId == null) {
+                return null;
+            }
+            return new CloudIdentity(provider.toLowerCase(Locale.ROOT), region, instanceId);
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    private static String trimmedText(JsonNode parent, String field) {
+        String value = text(parent, field);
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
 
     public static HostFields parse(String payloadJson, String fallbackHostname, ObjectMapper mapper) {
         String fallback = HostNames.normalize(fallbackHostname);

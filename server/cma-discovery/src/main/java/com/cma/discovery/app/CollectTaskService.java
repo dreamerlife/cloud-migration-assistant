@@ -7,6 +7,9 @@ import com.cma.common.FieldViolation;
 import com.cma.common.Ids;
 import com.cma.common.PageQuery;
 import com.cma.common.PageResult;
+import com.cma.common.TokenDigests;
+import com.cma.discovery.domain.AgentInstallToken;
+import com.cma.discovery.domain.AgentInstallTokenRepository;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskDispatch;
 import com.cma.discovery.domain.CollectTaskFailure;
@@ -18,6 +21,10 @@ import com.cma.discovery.domain.CredentialRepository;
 import com.cma.discovery.domain.CredentialType;
 import com.cma.discovery.domain.NodeTaskChannel;
 import com.cma.discovery.domain.TargetResolver;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -39,6 +46,8 @@ import java.util.regex.Pattern;
 @Service
 public class CollectTaskService {
 
+    private static final Logger log = LoggerFactory.getLogger(CollectTaskService.class);
+
     static final int MAX_JUMP_HOSTS = 8;
     static final int MAX_ITEMS = 32;
     static final int MAX_ITEM_LENGTH = 64;
@@ -49,16 +58,21 @@ public class CollectTaskService {
 
     private final CollectTaskRepository repository;
     private final CredentialRepository credentialRepository;
+    private final AgentInstallTokenRepository agentTokens;
     private final NodeTaskChannel channel;
     private final ActiveProjectGuard projectGuard;
+    private final AuditService audit;
     private final Clock clock;
 
     public CollectTaskService(CollectTaskRepository repository, CredentialRepository credentialRepository,
-                              NodeTaskChannel channel, ActiveProjectGuard projectGuard, Clock clock) {
+                              AgentInstallTokenRepository agentTokens, NodeTaskChannel channel,
+                              ActiveProjectGuard projectGuard, AuditService audit, Clock clock) {
         this.repository = repository;
         this.credentialRepository = credentialRepository;
+        this.agentTokens = agentTokens;
         this.channel = channel;
         this.projectGuard = projectGuard;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -120,10 +134,27 @@ public class CollectTaskService {
                 original.options().credentialAlias(), original.options().jumpHosts(), original.options().items(),
                 original.options().perfDays(), original.options().concurrency(), original.options().samplingEnabled());
         Instant now = clock.instant();
+        String installToken = null;
+        UUID tokenId = null;
+        if ("agent".equals(original.method())) {
+            // Agent 批量下发的重试需要新的一次性安装令牌，不能沿用到期/已用完的原令牌。
+            installToken = TokenDigests.randomToken();
+            tokenId = Ids.uuidv7();
+            AgentInstallToken token = new AgentInstallToken(tokenId, tenantId, projectId, original.nodeId(),
+                    Math.max(1, failedTargets.size()), 0, now.plus(AgentInstallService.TOKEN_TTL), actor, now);
+            agentTokens.insert(token, TokenDigests.sha256Hex(installToken));
+        }
         CollectTask retry = new CollectTask(Ids.uuidv7(), tenantId, projectId, original.nodeId(),
                 retryName(original.name()), original.method(), failedTargets, options, CollectTaskStatus.PENDING, 0,
                 List.of(), actor, original.id(), now, now, null, null);
-        return persistAndDispatch(retry);
+        try {
+            return persistAndDispatch(retry, installToken);
+        } catch (RuntimeException e) {
+            if (tokenId != null) {
+                agentTokens.delete(tenantId, projectId, tokenId);
+            }
+            throw e;
+        }
     }
 
     /** 取消未结束的任务：向节点下发 TaskControl{action: cancel}，成功后将任务置为 cancelled */
@@ -141,14 +172,39 @@ public class CollectTaskService {
         return cancelled;
     }
 
+    /**
+     * 删除已结束的任务记录：仅终态任务可删，未结束返回 40901；性能采样仍在进行时由仓储拒绝（40901）。
+     * 删除任务记录与失败明细，重试任务保留但解除与原任务的引用；不删除主机、指标与审计记录。
+     */
+    public void delete(UUID tenantId, UUID projectId, UUID actor, UUID taskId) {
+        projectGuard.requireWritable(projectId);
+        CollectTask task = get(tenantId, projectId, taskId);
+        if (!task.terminal()) {
+            throw new BizException(ErrorCode.CONFLICT, "任务尚未结束，无法删除");
+        }
+        if (!repository.delete(tenantId, projectId, taskId)) {
+            throw new BizException(ErrorCode.NOT_FOUND, "采集任务不存在");
+        }
+        try {
+            audit.record(tenantId, actor, projectId, AuditActions.COLLECT_TASK_DELETE, taskId.toString(),
+                    Map.of("name", task.name()));
+        } catch (RuntimeException e) {
+            log.warn("collect task delete audit failed task={}: {}", taskId, e.getMessage());
+        }
+    }
+
     private CollectTask persistAndDispatch(CollectTask task) {
+        return persistAndDispatch(task, null);
+    }
+
+    private CollectTask persistAndDispatch(CollectTask task, String installToken) {
         repository.insert(task);
         try {
             CollectTaskOptions options = task.options();
             channel.dispatch(task.tenantId(), task.projectId(), task.nodeId(), new CollectTaskDispatch(
                     task.id().toString(), task.projectId().toString(), task.method(), task.targets(),
                     options.credentialAlias(), options.jumpHosts(), options.items(), options.perfDays(),
-                    options.concurrency(), task.createdBy().toString(), null, options.samplingEnabled()));
+                    options.concurrency(), task.createdBy().toString(), installToken, options.samplingEnabled()));
         } catch (RuntimeException e) {
             // 下发失败不保留任务记录（例如节点离线 50301）
             repository.delete(task.tenantId(), task.projectId(), task.id());

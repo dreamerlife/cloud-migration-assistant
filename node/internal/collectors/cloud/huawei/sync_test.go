@@ -57,7 +57,7 @@ func (p *fakeHuaweiProvider) ListLoadBalancers(context.Context) ([]cloud.LoadBal
 }
 func (p *fakeHuaweiProvider) ListEIPs(context.Context) ([]cloud.EIP, error) { return nil, nil }
 func (p *fakeHuaweiProvider) ListBuckets(context.Context) ([]cloud.Bucket, error) {
-	return []cloud.Bucket{{Provider: cloud.ProviderHuawei, Name: "obs-hw-bucket", Region: p.region, SizeBytes: 2048}}, nil
+	return []cloud.Bucket{{Provider: cloud.ProviderHuawei, Name: "obs-hw-bucket", Region: p.region, SizeBytes: cloud.Int64Ptr(2048)}}, nil
 }
 func (p *fakeHuaweiProvider) QueryMetrics(context.Context, cloud.MetricQuery) ([]cloud.MetricSeries, error) {
 	return []cloud.MetricSeries{{
