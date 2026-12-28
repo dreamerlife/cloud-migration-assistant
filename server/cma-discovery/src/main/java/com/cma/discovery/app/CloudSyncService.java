@@ -28,10 +28,13 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -152,10 +155,29 @@ public class CloudSyncService {
         return cloudResources.findSupplements(tenantId, projectId, provider);
     }
 
-    /** 从 source=cloud_api 的 HostRecord payload 中提取非主机云资源与 ADR-13 缺失项入库。 */
-    public void ingestFromHostPayload(UUID tenantId, UUID projectId, String payloadJson, Instant collectedAt) {
+    /** 云 API 主机 payload 解析结果：用于二次同步识别实例身份与完整快照范围 */
+    public record CloudPayload(String provider, String region, String instanceId, boolean summary,
+                               boolean completeSnapshot, Map<String, Set<String>> resourceIdsByKind,
+                               Set<String> failedKinds) {
+
+        public CloudPayload {
+            Map<String, Set<String>> copy = new LinkedHashMap<>();
+            if (resourceIdsByKind != null) {
+                resourceIdsByKind.forEach((kind, ids) -> copy.put(kind, ids == null ? Set.of() : Set.copyOf(ids)));
+            }
+            resourceIdsByKind = Collections.unmodifiableMap(copy);
+            failedKinds = failedKinds == null ? Set.of() : Set.copyOf(failedKinds);
+        }
+    }
+
+    /**
+     * 从 source=cloud_api 的 HostRecord payload 中提取非主机云资源与 ADR-13 缺失项入库，
+     * 并返回实例身份、资源集合与失败项信息供二次同步对账清理使用。
+     */
+    public Optional<CloudPayload> ingestFromHostPayload(UUID tenantId, UUID projectId, String payloadJson,
+                                                         Instant collectedAt) {
         if (payloadJson == null || payloadJson.isBlank()) {
-            return;
+            return Optional.empty();
         }
         try {
             JsonNode root = mapper.readTree(payloadJson);
@@ -163,12 +185,19 @@ public class CloudSyncService {
             String provider = cloudMeta.path("provider").asText("").trim().toLowerCase(Locale.ROOT);
             String region = cloudMeta.path("region").asText("").trim();
             if (provider.isEmpty() || region.isEmpty()) {
-                return;
+                return Optional.empty();
             }
             Instant ts = collectedAt == null ? clock.instant() : collectedAt;
+            boolean summary = cloudMeta.path("summary").asBoolean(false);
+            String instanceId = cloudMeta.path("instance_id").asText("").trim();
+            Set<String> failedKinds = new LinkedHashSet<>();
+            collectFailedKinds(root.path("cloud_errors"), failedKinds);
+            collectFailedKinds(cloudMeta.path("errors"), failedKinds);
 
+            Map<String, Set<String>> resourceIdsByKind = new LinkedHashMap<>();
             JsonNode resources = root.path("cloud_resources");
-            if (resources.isObject()) {
+            boolean completeSnapshot = resources.isObject();
+            if (completeSnapshot) {
                 var fields = resources.fields();
                 while (fields.hasNext()) {
                     Map.Entry<String, JsonNode> entry = fields.next();
@@ -176,17 +205,20 @@ public class CloudSyncService {
                     if (kind == null || !entry.getValue().isArray()) {
                         continue;
                     }
+                    Set<String> ids = new LinkedHashSet<>();
                     for (JsonNode item : entry.getValue()) {
                         String resId = item.hasNonNull("id") ? item.path("id").asText()
                                 : item.path("name").asText("");
                         if (resId.isBlank()) {
                             continue;
                         }
+                        ids.add(resId);
                         String name = item.hasNonNull("name") ? item.path("name").asText() : resId;
                         cloudResources.upsertResource(new CloudResource(
                                 Ids.uuidv7(), tenantId, projectId, provider, region, kind,
                                 resId, name, item.toString(), ts));
                     }
+                    resourceIdsByKind.put(kind, ids);
                 }
             }
 
@@ -203,9 +235,33 @@ public class CloudSyncService {
                             Ids.uuidv7(), tenantId, projectId, provider, region, item, reason, fallback, ts));
                 }
             }
+            return Optional.of(new CloudPayload(provider, region,
+                    instanceId.isEmpty() ? null : instanceId, summary, completeSnapshot,
+                    resourceIdsByKind, failedKinds));
         } catch (JsonProcessingException e) {
             // 不输出 payload 片段，避免把资源详情写入日志
             log.debug("failed to parse cloud_api payload");
+            return Optional.empty();
+        }
+    }
+
+    /** 删除指定厂商/地域/资源类型下本次同步已不存在的陈旧资源 */
+    public void deleteStaleResources(UUID tenantId, UUID projectId, String provider, String region,
+                                     String resourceKind, Set<String> keepResourceIds) {
+        cloudResources.deleteStaleResources(tenantId, projectId, provider, region, resourceKind,
+                keepResourceIds == null ? Set.of() : keepResourceIds);
+    }
+
+    private static void collectFailedKinds(JsonNode node, Set<String> target) {
+        if (node == null || !node.isObject()) {
+            return;
+        }
+        var names = node.fieldNames();
+        while (names.hasNext()) {
+            String name = names.next();
+            if (name != null && !name.isBlank()) {
+                target.add(name.trim().toLowerCase(Locale.ROOT));
+            }
         }
     }
 

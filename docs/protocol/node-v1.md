@@ -318,9 +318,10 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 **主机来源枚举与合并规则（T2-08，D-04 / 架构 6.4）**：
 
 - 来源统一枚举与字段取值优先级（数值越小优先级越高）：`agent`（1）> `ssh` / `winrm`（2，无代理）> `cloud_api`（3）> `import`（4）。
-- 匹配合并：同一项目内按 IP 合并；IP 为空（或非 IP 字面量）按主机名匹配（主机名大小写不敏感，统一小写并去掉末尾点）。先以无 IP 主机名入库的记录（如导入清单）在后续带 IP 的同名记录到达时补齐 IP，合并为同一条主机记录；不同项目或不同租户互不影响。
+- 匹配合并：云 API 主机优先按 payload `cloud.provider + cloud.region + cloud.instance_id` 匹配已有主机（云端修改 VPC/IP/主机名后仍更新同一记录，并刷新 IP、主机名、OS、规格等已有字段），未命中再回退按 IP 匹配；其余来源及无实例身份的云记录在同一项目内按 IP 合并，IP 为空（或非 IP 字面量）按主机名匹配（主机名大小写不敏感，统一小写并去掉末尾点）。先以无 IP 主机名入库的记录（如导入清单）在后续带 IP 的同名记录到达时补齐 IP，合并为同一条主机记录；不同项目或不同租户互不影响。
 - 字段映射：`hostname` ← `system.hostname`（缺失时取 `HostRecord.hostname`）、`os_name` ← `system.os_name`、`os_version` ← `system.os_version`、`vcpu` ← `resources.vcpu`、`mem_gb` ← `resources.mem_bytes` 按 GiB 四舍五入（至少 1）；`ip` 取记录 IP。未采集字段不覆盖已有值。
 - 冲突与重复：高优先级来源覆盖低优先级来源并更新 `host.field_sources[field]`；低优先级来源不覆盖已有高优先级字段，但仍记入 `host.sources` 并保存原始快照；同来源再次采集刷新字段值；字段为空时由任意来源补齐；同一优先级的不同来源保持已有取值。`host_snapshot` 保留每个来源每次上报的原始 `payload`（`source` / `collected_at` / `payload`）。
+- 云 API 二次同步清理：携带 `cloud_resources` 对象的批次视为该 `provider + region` 的完整快照；`cloud_errors` / `cloud.errors` 标记失败的资源类型（含 `instance`）不清理对应数据。完整快照中云上已不存在的 `cloud_resource` 资源按类型删除；已不存在的实例若主机来源仅为 `cloud_api` 则删除主机及其依赖数据（混合来源主机保留），并清理旧版本因 IP 变化产生的重复主机。节点对成功采集但为空的资源集合输出空数组 `[]`，采集失败或未知保持 `null`。
 
 **中间件与数据库识别（T2-09，D-10，PRD 3.2.5）**：控制台在主机上报落库后基于 `host_snapshot` 的 `software.processes` / `software.packages` / `software.services`、`network.listening_ports`、`storage.mounts` 识别 10 类中间件/数据库（`nginx`、`apache`、`tomcat`、`iis`、`mysql`、`postgresql`、`redis`、`oracle`、`sql_server`、`mongodb`）并推断主机角色（`database` / `cache` / `file` / `web` / `app`），结果写入 `host_middleware` 与 `host.roles`。识别数据源按来源优先级（`agent` > `ssh` / `winrm` > `cloud_api` > `import`）取首个含运行时清单的快照，同来源取最新，不跨快照累积陈旧结果；低优先级精简快照（如仅含主机名的导入清单）不会覆盖已有识别结果。版本从快照软件包/进程参数解析（Tomcat 支持 `-Dcatalina.version` 与 `catalina.base` 路径，Oracle 支持 `/product/<version>/` 安装路径），不额外执行版本命令；版本缺失时仍输出识别结果并标记 `versionSource = missing`。数据库/缓存类型需同时满足进程名与监听端口（MySQL 3306、PostgreSQL 5432、Redis 6379、Oracle 1521、SQL Server 1433、MongoDB 27017），端口不符不识别。
 

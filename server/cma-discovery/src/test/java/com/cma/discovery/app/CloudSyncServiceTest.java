@@ -23,9 +23,11 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -85,27 +87,64 @@ class CloudSyncServiceTest {
     @Test
     void ingestFromHostPayloadPersistsResourcesAndAdr13Supplements() {
         String payload = "{"
-                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\"},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-1\"},"
                 + "\"cloud_resources\":{"
                 + "  \"disks\":[{\"id\":\"d-1\",\"name\":\"sys\"}],"
                 + "  \"vpcs\":[{\"id\":\"vpc-1\",\"name\":\"main\"}],"
-                + "  \"buckets\":[{\"name\":\"oss-b1\"}]"
+                + "  \"buckets\":[{\"name\":\"oss-b1\"}],"
+                + "  \"subnets\":[]"
                 + "},"
                 + "\"supplements\":["
                 + "  {\"item\":\"memory_usage\",\"reason\":\"未装云监控组件\",\"fallback\":\"host_collect\"},"
                 + "  {\"item\":\"alb_nlb\",\"reason\":\"仅覆盖SLB\",\"fallback\":\"customer_import\"}"
                 + "]}";
 
-        service.ingestFromHostPayload(tenantId, projectId, payload, NOW);
+        CloudSyncService.CloudPayload cloud = service.ingestFromHostPayload(tenantId, projectId, payload, NOW)
+                .orElseThrow();
 
         verify(cloudRepo, times(3)).upsertResource(any(CloudResource.class));
         ArgumentCaptor<CloudSupplement> supCap = ArgumentCaptor.forClass(CloudSupplement.class);
         verify(cloudRepo, times(2)).upsertSupplement(supCap.capture());
         assertEquals("host_collect", supCap.getAllValues().get(0).fallback());
         assertEquals("customer_import", supCap.getAllValues().get(1).fallback());
+        assertEquals("aliyun", cloud.provider());
+        assertEquals("cn-hangzhou", cloud.region());
+        assertEquals("i-1", cloud.instanceId());
+        assertFalse(cloud.summary());
+        assertTrue(cloud.completeSnapshot());
+        assertEquals(Set.of("d-1"), cloud.resourceIdsByKind().get("disk"));
+        assertEquals(Set.of("vpc-1"), cloud.resourceIdsByKind().get("vpc"));
+        assertEquals(Set.of("oss-b1"), cloud.resourceIdsByKind().get("bucket"));
+        assertTrue(cloud.resourceIdsByKind().get("subnet").isEmpty());
+        assertTrue(cloud.failedKinds().isEmpty());
 
         // 多来源合并优先级：agent(1) > ssh/winrm(2) > cloud_api(3)
         assertTrue(HostSource.AGENT.priority() < HostSource.CLOUD_API.priority());
         assertTrue(HostSource.SSH.priority() < HostSource.CLOUD_API.priority());
+    }
+
+    @Test
+    void ingestFromHostPayloadReportsFailedKindsAndSummary() {
+        String payload = "{"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true,"
+                + "  \"errors\":{\"instance\":\"timeout\",\"disk\":\"denied\"}},"
+                + "\"cloud_resources\":{\"disks\":null,\"vpcs\":[]}}";
+
+        CloudSyncService.CloudPayload cloud = service.ingestFromHostPayload(tenantId, projectId, payload, NOW)
+                .orElseThrow();
+
+        assertTrue(cloud.summary());
+        assertTrue(cloud.completeSnapshot());
+        assertTrue(cloud.failedKinds().containsAll(Set.of("instance", "disk")));
+        assertFalse(cloud.resourceIdsByKind().containsKey("disk"));
+        assertTrue(cloud.resourceIdsByKind().get("vpc").isEmpty());
+    }
+
+    @Test
+    void deleteStaleResourcesDelegatesToRepository() {
+        service.deleteStaleResources(tenantId, projectId, "aliyun", "cn-hangzhou", "disk", Set.of("d-2"));
+
+        verify(cloudRepo).deleteStaleResources(tenantId, projectId, "aliyun", "cn-hangzhou", "disk",
+                Set.of("d-2"));
     }
 }

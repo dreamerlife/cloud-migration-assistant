@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -79,6 +80,35 @@ public class JdbcCloudResourceRepository implements CloudResourceRepository {
                 rs.getString("name"),
                 rs.getString("payload_text"),
                 rs.getTimestamp("synced_at").toInstant()), args.toArray());
+    }
+
+    @Override
+    public void deleteStaleResources(UUID tenantId, UUID projectId, String provider, String region,
+                                     String resourceKind, Set<String> keepResourceIds) {
+        if (keepResourceIds == null || keepResourceIds.isEmpty()) {
+            jdbc.update("delete from cloud_resource where tenant_id = ? and project_id = ? and provider = ?"
+                            + " and region = ? and resource_kind = ?",
+                    tenantId, projectId, provider, region, resourceKind);
+            return;
+        }
+        jdbc.update("delete from cloud_resource where tenant_id = ? and project_id = ? and provider = ?"
+                        + " and region = ? and resource_kind = ? and not (resource_id = any(?::varchar[]))",
+                tenantId, projectId, provider, region, resourceKind, arrayLiteral(keepResourceIds));
+    }
+
+    private static String arrayLiteral(Set<String> values) {
+        StringBuilder builder = new StringBuilder("{");
+        boolean first = true;
+        for (String value : values) {
+            if (!first) {
+                builder.append(',');
+            }
+            first = false;
+            builder.append('"')
+                    .append(value.replace("\\", "\\\\").replace("\"", "\\\""))
+                    .append('"');
+        }
+        return builder.append('}').toString();
     }
 
     @Override

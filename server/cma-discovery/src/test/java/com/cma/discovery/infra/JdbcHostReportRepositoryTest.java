@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -88,6 +89,66 @@ class JdbcHostReportRepositoryTest {
                 eq(HOST), eq(TENANT));
         verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), eq(HOST),
                 eq("agent"), eq(java.sql.Timestamp.from(NOW)), eq(agentPayload));
+    }
+
+    @Test
+    void matchesExistingCloudHostByInstanceIdAndRefreshesIpHostnameAndSpec() {
+        Host current = new Host(HOST, TENANT, PROJECT, "10.0.0.5", "ecs-old", "centos", "7.9", 4, 8,
+                List.of(HostSource.CLOUD_API),
+                Map.of("ip", "cloud_api", "hostname", "cloud_api", "os_name", "cloud_api",
+                        "os_version", "cloud_api", "vcpu", "cloud_api", "mem_gb", "cloud_api"));
+        when(jdbc.query(contains("hs.payload->'cloud'->>'instance_id'"), any(RowMapper.class),
+                any(Object[].class))).thenReturn(List.of(current));
+        String payload = "{\"system\":{\"hostname\":\"ecs-renamed\",\"os_name\":\"Ubuntu\",\"os_version\":\"22.04\"},"
+                + "\"resources\":{\"vcpu\":8,\"mem_bytes\":17179869184},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-abc\"}}";
+
+        UUID hostId = repository.saveHost(TENANT, PROJECT, "10.0.0.9", "ecs-renamed",
+                HostSource.CLOUD_API, payload, NOW);
+
+        assertEquals(HOST, hostId);
+        verify(jdbc).update(contains("update host set"), eq("10.0.0.9"), eq("ecs-renamed"), eq("Ubuntu"),
+                eq("22.04"), eq(8), eq(16), eq("{cloud_api}"),
+                eq("{\"hostname\":\"cloud_api\",\"ip\":\"cloud_api\",\"mem_gb\":\"cloud_api\","
+                        + "\"os_name\":\"cloud_api\",\"os_version\":\"cloud_api\",\"vcpu\":\"cloud_api\"}"),
+                eq(HOST), eq(TENANT));
+        verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), eq(HOST),
+                eq("cloud_api"), eq(java.sql.Timestamp.from(NOW)), eq(payload));
+    }
+
+    @Test
+    void fallsBackToIpMatchWhenCloudInstanceIdNotFound() {
+        Host current = new Host(HOST, TENANT, PROJECT, "10.0.0.5", "ecs-old", "centos", "7.9", 4, 8,
+                List.of(HostSource.CLOUD_API),
+                Map.of("ip", "cloud_api", "hostname", "cloud_api", "os_name", "cloud_api",
+                        "os_version", "cloud_api", "vcpu", "cloud_api", "mem_gb", "cloud_api"));
+        when(jdbc.query(contains("hs.payload->'cloud'->>'instance_id'"), any(RowMapper.class),
+                any(Object[].class))).thenReturn(List.of());
+        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(current));
+        String payload = "{\"system\":{\"hostname\":\"ecs-new\"},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-new\"}}";
+
+        UUID hostId = repository.saveHost(TENANT, PROJECT, "10.0.0.5", "ecs-new",
+                HostSource.CLOUD_API, payload, NOW);
+
+        assertEquals(HOST, hostId);
+        verify(jdbc).update(contains("update host set"), eq("10.0.0.5"), eq("ecs-new"), eq("centos"), eq("7.9"),
+                eq(4), eq(8), eq("{cloud_api}"), anyString(), eq(HOST), eq(TENANT));
+    }
+
+    @Test
+    void deletesHostAndDependentRowsForCloudReconcile() {
+        repository.deleteHost(TENANT, PROJECT, HOST);
+
+        verify(jdbc).update(contains("delete from host_snapshot where"), eq(TENANT), eq(HOST));
+        verify(jdbc).update(contains("delete from host_middleware where"), eq(TENANT), eq(PROJECT), eq(HOST));
+        verify(jdbc).update(contains("delete from metric_gap where"), eq(TENANT), eq(PROJECT), eq(HOST));
+        verify(jdbc).update(contains("delete from perf_sampling where"), eq(TENANT), eq(PROJECT), eq(HOST));
+        verify(jdbc).update(contains("update inventory_adjustment set host_id = null"),
+                eq(TENANT), eq(PROJECT), eq(HOST));
+        verify(jdbc).update(contains("delete from metric_1m where"), eq(TENANT), eq(HOST));
+        verify(jdbc).update(contains("delete from host where"), eq(TENANT), eq(PROJECT), eq(HOST));
     }
 
     @Test

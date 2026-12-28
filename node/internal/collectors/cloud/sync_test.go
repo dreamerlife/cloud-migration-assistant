@@ -155,6 +155,40 @@ func TestSnapshotToHostRecords_SummaryRecordForEmptyRegion(t *testing.T) {
 	}
 }
 
+func TestSnapshotToHostRecords_EmptyResourceKindsSerializeAsArrays(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	snap := &Snapshot{
+		Provider: ProviderAliyun,
+		Region:   "cn-hangzhou",
+		Instances: []Instance{{ID: "i-1", Name: "web", Region: "cn-hangzhou",
+			PrivateIPs: []string{"10.0.0.5"}}},
+		Errors: map[ResourceKind]string{ResourceVPC: "denied"},
+	}
+	records, err := SnapshotToHostRecords(snap, now)
+	if err != nil {
+		t.Fatalf("SnapshotToHostRecords: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("expected 1 record, got %d", len(records))
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(records[0].PayloadJSON, &doc); err != nil {
+		t.Fatal(err)
+	}
+	resources, _ := doc["cloud_resources"].(map[string]any)
+	disks, ok := resources["disks"].([]any)
+	if !ok || len(disks) != 0 {
+		t.Fatalf("expected empty disk array, got %#v", resources["disks"])
+	}
+	if resources["vpcs"] != nil {
+		t.Fatalf("expected failed vpc collection to stay null, got %#v", resources["vpcs"])
+	}
+	cloudErrors, _ := doc["cloud_errors"].(map[string]any)
+	if cloudErrors["vpc"] != "denied" {
+		t.Fatalf("expected vpc error in payload, got %#v", doc["cloud_errors"])
+	}
+}
+
 func TestParseCloudTargetAndProviderErrors(t *testing.T) {
 	provider, region, err := ParseCloudTarget(" Aliyun:cn-hangzhou ")
 	if err != nil || provider != ProviderAliyun || region != "cn-hangzhou" {
