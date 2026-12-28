@@ -16,6 +16,8 @@ import com.cma.discovery.domain.CredentialMetadata;
 import com.cma.discovery.domain.CredentialRepository;
 import com.cma.discovery.domain.CredentialType;
 import com.cma.discovery.domain.NodeTaskChannel;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -63,12 +65,14 @@ class CollectTaskServiceTest {
     private NodeTaskChannel channel;
     @Mock
     private ActiveProjectGuard projectGuard;
+    @Mock
+    private AuditService audit;
 
     private CollectTaskService service;
 
     @BeforeEach
     void setUp() {
-        service = new CollectTaskService(repository, credentialRepository, channel, projectGuard,
+        service = new CollectTaskService(repository, credentialRepository, channel, projectGuard, audit,
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -357,6 +361,8 @@ class CollectTaskServiceTest {
         when(repository.delete(TENANT, PROJECT, failedId)).thenReturn(true);
         service.delete(TENANT, PROJECT, ACTOR, failedId);
         verify(repository).delete(TENANT, PROJECT, failedId);
+        verify(audit).record(eq(TENANT), eq(ACTOR), eq(PROJECT), eq(AuditActions.COLLECT_TASK_DELETE),
+                eq(failedId.toString()), any());
 
         UUID samplingId = UUID.randomUUID();
         when(repository.find(TENANT, PROJECT, samplingId))

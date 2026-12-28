@@ -338,10 +338,10 @@ func TestListBucketsAndStatError(t *testing.T) {
 	if len(buckets) != 2 {
 		t.Fatalf("buckets=%+v", buckets)
 	}
-	if buckets[0].Name != "bucket1" || buckets[0].ObjectCount != 10 || buckets[0].SizeBytes != 1000 || len(buckets[0].StorageClasses) != 2 || buckets[0].StorageClasses[0].Class != "Standard" {
+	if buckets[0].Name != "bucket1" || buckets[0].ObjectCount == nil || *buckets[0].ObjectCount != 10 || buckets[0].SizeBytes == nil || *buckets[0].SizeBytes != 1000 || len(buckets[0].StorageClasses) != 2 || buckets[0].StorageClasses[0].Class != "Standard" {
 		t.Fatalf("bucket bucket1 mismatch: %+v", buckets[0])
 	}
-	if len(buckets[1].Notes) == 0 || !strings.Contains(buckets[1].Notes[0], "AccessDenied") {
+	if len(buckets[1].Notes) == 0 || strings.Contains(buckets[1].Notes[0], "AccessDenied") || !strings.Contains(buckets[1].Notes[0], "需客户导入补齐") {
 		t.Fatalf("expected stat failure note on b2: %+v", buckets[1])
 	}
 	if statCalls != 1 {

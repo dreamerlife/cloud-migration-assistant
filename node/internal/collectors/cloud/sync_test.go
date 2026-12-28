@@ -56,7 +56,7 @@ func (p *syncFakeProvider) ListLoadBalancers(context.Context) ([]LoadBalancer, e
 }
 func (p *syncFakeProvider) ListEIPs(context.Context) ([]EIP, error) { return nil, nil }
 func (p *syncFakeProvider) ListBuckets(context.Context) ([]Bucket, error) {
-	return []Bucket{{Provider: p.name, Name: "my-bucket", Region: p.region, SizeBytes: 1024}}, nil
+	return []Bucket{{Provider: p.name, Name: "my-bucket", Region: p.region, SizeBytes: Int64Ptr(1024)}}, nil
 }
 func (p *syncFakeProvider) QueryMetrics(context.Context, MetricQuery) ([]MetricSeries, error) {
 	return []MetricSeries{{
@@ -260,5 +260,40 @@ func TestSnapshotToMetricPointsNoIPSkips(t *testing.T) {
 	}
 	if pts := SnapshotToMetricPoints(snap); len(pts) != 0 {
 		t.Fatalf("expected no points for instance without IP, got %+v", pts)
+	}
+}
+
+func TestBucketJSONDistinguishesUnknownStatsAndOmitsZeroCreatedAt(t *testing.T) {
+	unknown := Bucket{Provider: ProviderCtyun, Name: "unknown-bucket", Region: "200000002401"}
+	raw, err := json.Marshal(unknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc["object_count"]; ok {
+		t.Fatalf("expected object_count omitted when unknown, got %#v", doc["object_count"])
+	}
+	if _, ok := doc["size_bytes"]; ok {
+		t.Fatalf("expected size_bytes omitted when unknown, got %#v", doc["size_bytes"])
+	}
+	if _, ok := doc["created_at"]; ok {
+		t.Fatalf("expected created_at omitted when zero, got %#v", doc["created_at"])
+	}
+
+	zero := Bucket{Provider: ProviderAliyun, Name: "empty-bucket", Region: "cn-hangzhou",
+		ObjectCount: Int64Ptr(0), SizeBytes: Int64Ptr(0)}
+	raw, err = json.Marshal(zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc = map[string]any{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["object_count"] != float64(0) || doc["size_bytes"] != float64(0) {
+		t.Fatalf("expected real zero stats preserved, got %#v", doc)
 	}
 }

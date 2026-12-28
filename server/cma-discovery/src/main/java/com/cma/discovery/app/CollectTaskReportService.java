@@ -15,6 +15,8 @@ import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.IpAddresses;
 import com.cma.discovery.domain.PerfSamplingRepository;
 import com.cma.discovery.domain.TaskEventReport;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -60,6 +62,7 @@ public class CollectTaskReportService {
     private final ObjectMapper mapper;
     private AgentHostSupportRepository agentHostSupport;
     private CloudSyncService cloudSyncService;
+    private AuditService auditService;
     private PerfSamplingRepository samplingRepository;
     private SamplingService samplingService;
     private final Clock clock;
@@ -139,6 +142,11 @@ public class CollectTaskReportService {
     }
 
     @Autowired(required = false)
+    public void setAuditService(AuditService auditService) {
+        this.auditService = auditService;
+    }
+
+    @Autowired(required = false)
     public void setSamplingRepository(PerfSamplingRepository samplingRepository) {
         this.samplingRepository = samplingRepository;
     }
@@ -209,8 +217,10 @@ public class CollectTaskReportService {
             if (!scope.complete) {
                 continue;
             }
-            reconcileCloudHosts(tenantId, projectId, scope);
-            reconcileCloudResources(tenantId, projectId, scope);
+            CleanupResult cleanup = new CleanupResult();
+            reconcileCloudHosts(tenantId, projectId, scope, cleanup);
+            reconcileCloudResources(tenantId, projectId, scope, cleanup);
+            recordCleanupAudit(tenantId, projectId, nodeId, taskId, scope, cleanup);
         }
         for (PreparedReport item : prepared) {
             if (item.skipHost()) {
@@ -230,8 +240,8 @@ public class CollectTaskReportService {
         }
     }
 
-    /** 清理本次云同步范围内已不存在的云主机，并去除旧版本因 IP 变化产生的重复主机 */
-    private void reconcileCloudHosts(UUID tenantId, UUID projectId, CloudScope scope) {
+    /** 清理本次云同步范围内已不存在的云主机，并去除旧版本因 IP 变化产生的重复主机；存在用户保留数据的主机不清理 */
+    private void reconcileCloudHosts(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup) {
         if (scope.failedKinds.contains("instance")) {
             return;
         }
@@ -264,20 +274,48 @@ public class CollectTaskReportService {
                 keep = false;
             }
             if (!keep && isCloudApiOnly(record.sources())) {
+                if (hosts.hasRetainedHostData(tenantId, projectId, record.hostId())) {
+                    cleanup.retainedHosts++;
+                    continue;
+                }
                 hosts.deleteHost(tenantId, projectId, record.hostId());
+                cleanup.deletedHosts++;
             }
         }
     }
 
-    private void reconcileCloudResources(UUID tenantId, UUID projectId, CloudScope scope) {
+    private void reconcileCloudResources(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup) {
         if (cloudSyncService == null) {
             return;
         }
         scope.resourceIdsByKind.forEach((kind, ids) -> {
             if (!scope.failedKinds.contains(kind)) {
-                cloudSyncService.deleteStaleResources(tenantId, projectId, scope.provider, scope.region, kind, ids);
+                int deleted = cloudSyncService.deleteStaleResources(
+                        tenantId, projectId, scope.provider, scope.region, kind, ids);
+                if (deleted > 0) {
+                    cleanup.deletedResources.put(kind, deleted);
+                }
             }
         });
+    }
+
+    private void recordCleanupAudit(UUID tenantId, UUID projectId, UUID nodeId, String taskId,
+                                    CloudScope scope, CleanupResult cleanup) {
+        if (auditService == null || (cleanup.deletedHosts == 0 && cleanup.deletedResources.isEmpty())) {
+            return;
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("taskId", taskId == null ? "" : taskId);
+        detail.put("deletedHosts", cleanup.deletedHosts);
+        detail.put("retainedHosts", cleanup.retainedHosts);
+        detail.put("deletedResources", cleanup.deletedResources);
+        try {
+            auditService.record(tenantId, nodeId, projectId, AuditActions.CLOUD_SYNC_RECONCILE,
+                    scope.provider + ":" + scope.region, detail);
+        } catch (RuntimeException e) {
+            log.warn("cloud sync cleanup audit failed region={}:{}: {}",
+                    scope.provider, scope.region, e.getMessage());
+        }
     }
 
     private static boolean prefersIp(HostReportRepository.CloudHostRecord candidate,
@@ -305,6 +343,12 @@ public class CollectTaskReportService {
     }
 
     private record CloudScopeKey(String provider, String region) {
+    }
+
+    private static final class CleanupResult {
+        private int deletedHosts;
+        private int retainedHosts;
+        private final Map<String, Integer> deletedResources = new LinkedHashMap<>();
     }
 
     private static final class CloudScope {

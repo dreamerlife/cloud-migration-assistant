@@ -245,10 +245,10 @@ public class CloudSyncService {
         }
     }
 
-    /** 删除指定厂商/地域/资源类型下本次同步已不存在的陈旧资源 */
-    public void deleteStaleResources(UUID tenantId, UUID projectId, String provider, String region,
-                                     String resourceKind, Set<String> keepResourceIds) {
-        cloudResources.deleteStaleResources(tenantId, projectId, provider, region, resourceKind,
+    /** 删除指定厂商/地域/资源类型下本次同步已不存在的陈旧资源（保留客户导入补齐资源），返回删除行数 */
+    public int deleteStaleResources(UUID tenantId, UUID projectId, String provider, String region,
+                                    String resourceKind, Set<String> keepResourceIds) {
+        return cloudResources.deleteStaleResources(tenantId, projectId, provider, region, resourceKind,
                 keepResourceIds == null ? Set.of() : keepResourceIds);
     }
 

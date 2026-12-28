@@ -142,8 +142,11 @@ class CloudSyncServiceTest {
 
     @Test
     void deleteStaleResourcesDelegatesToRepository() {
-        service.deleteStaleResources(tenantId, projectId, "aliyun", "cn-hangzhou", "disk", Set.of("d-2"));
+        when(cloudRepo.deleteStaleResources(tenantId, projectId, "aliyun", "cn-hangzhou", "disk", Set.of("d-2")))
+                .thenReturn(1);
 
+        assertEquals(1, service.deleteStaleResources(tenantId, projectId, "aliyun", "cn-hangzhou", "disk",
+                Set.of("d-2")));
         verify(cloudRepo).deleteStaleResources(tenantId, projectId, "aliyun", "cn-hangzhou", "disk",
                 Set.of("d-2"));
     }

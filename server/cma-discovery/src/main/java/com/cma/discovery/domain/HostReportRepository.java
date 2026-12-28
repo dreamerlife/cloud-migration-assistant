@@ -22,8 +22,11 @@ public interface HostReportRepository {
     /** 查询指定厂商/地域下由 cloud_api 写入过的主机及其最近一次云实例标识，用于二次同步清理陈旧主机 */
     List<CloudHostRecord> findCloudHosts(UUID tenantId, UUID projectId, String provider, String region);
 
-    /** 删除主机及其依赖数据（仅用于云 API 二次同步清理来源仅为 cloud_api 的陈旧主机） */
+    /** 删除主机及其依赖数据（仅用于云 API 二次同步清理来源仅为 cloud_api 且无用户保留数据的陈旧主机） */
     void deleteHost(UUID tenantId, UUID projectId, UUID hostId);
+
+    /** 主机是否存在需要保留的用户数据（评估、人工调整、风险、采样记录）；存在时不自动清理 */
+    boolean hasRetainedHostData(UUID tenantId, UUID projectId, UUID hostId);
 
     /** 云 API 主机清理所需的最小信息：主机标识、IP、最近一次云实例标识与来源列表 */
     record CloudHostRecord(UUID hostId, String ip, String instanceId, List<HostSource> sources) {

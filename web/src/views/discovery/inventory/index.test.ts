@@ -98,10 +98,8 @@ function makeBucket(
     region: '200000002401',
     location: '长沙42',
     storage_class: 'STANDARD',
-    object_count: 0,
-    size_bytes: 0,
     created_at: '2026-12-20T01:00:00Z',
-    notes: ['对象数/容量接口未确认，需客户导入补齐']
+    notes: ['对象数与容量未采集，需客户导入补齐']
   }
   return {
     id: 'b1',
@@ -301,8 +299,59 @@ describe('资源清单页', () => {
     expect(wrapper.text()).toContain('云 API 同步')
     expect(wrapper.text()).toContain('1,200')
     expect(wrapper.text()).toContain('5.00 GB')
-    expect(wrapper.text()).toContain('共 2 个桶')
-    expect(wrapper.text()).toContain('对象数/容量接口未确认，需客户导入补齐')
+    const header = wrapper.findAll('.el-table__header')[1].text()
+    expect(header).toContain('桶名')
+    expect(header).toContain('对象数')
+    expect(header).not.toContain('存储类型')
+    expect(header).not.toContain('创建时间')
+    expect(header).not.toContain('说明')
+    expect(wrapper.text()).not.toContain('对象数与容量未采集，需客户导入补齐')
+
+    await wrapper.find('button[title="列设置"]').trigger('click')
+    await flushPromises()
+    const bucketGroup = wrapper.findAllComponents({ name: 'ElCheckboxGroup' }).at(-1)
+    expect(bucketGroup).toBeTruthy()
+    bucketGroup!.vm.$emit(
+      'update:modelValue',
+      ['name', 'provider', 'region', 'storageClass', 'objectCount', 'sizeBytes', 'source', 'createdAt', 'notes']
+    )
+    await flushPromises()
+    const expanded = wrapper.findAll('.el-table__header')[1].text()
+    expect(expanded).toContain('存储类型')
+    expect(expanded).toContain('创建时间')
+    expect(expanded).toContain('说明')
+    expect(wrapper.text()).toContain('对象数与容量未采集，需客户导入补齐')
+  })
+
+  it('对象存储区分真实 0 与未采集并忽略零值创建时间', async () => {
+    cloudSyncApi.listResources.mockResolvedValue([
+      makeBucket({
+        payload: {
+          provider: 'aliyun',
+          name: 'zero-bucket',
+          region: 'cn-hangzhou',
+          object_count: 0,
+          size_bytes: 0,
+          created_at: '0001-01-01T00:00:00Z'
+        }
+      })
+    ])
+    const { wrapper } = mountView()
+    await flushPromises()
+    await tab(wrapper, '对象存储').trigger('click')
+    await flushPromises()
+    await wrapper.find('button[title="列设置"]').trigger('click')
+    await flushPromises()
+    const group = wrapper.findAllComponents({ name: 'ElCheckboxGroup' }).at(-1)
+    group!.vm.$emit('update:modelValue', ['name', 'objectCount', 'sizeBytes', 'createdAt'])
+    await flushPromises()
+
+    const table = wrapper.findAll('.el-table')[1]
+    const cells = table.findAll('td').map((cell) => cell.text())
+    expect(cells).toContain('0')
+    expect(cells).toContain('0 B')
+    expect(cells).toContain('—')
+    expect(table.text()).not.toContain('0001-01-01')
   })
 
   it('对象存储支持按厂商和关键字筛选', async () => {
@@ -335,7 +384,6 @@ describe('资源清单页', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('ali-oss')
     expect(wrapper.text()).not.toContain('ctyun-bucket')
-    expect(wrapper.text()).toContain('共 1 个桶')
 
     providerSelect.vm.$emit('update:modelValue', '')
     await wrapper.find('input[placeholder="桶名 / 地域"]').setValue('长沙')
@@ -358,11 +406,17 @@ describe('资源清单页', () => {
     expect(wrapper.text()).toContain('暂无对象存储桶')
   })
 
-  it('客户角色不显示对象存储页签', async () => {
-    const { wrapper } = mountView('CUSTOMER')
+  it('客户角色未定版不显示对象存储页签，定版后可见', async () => {
+    const { wrapper, session } = mountView('CUSTOMER')
     await flushPromises()
     expect(wrapper.findAll('.el-tabs__item').map((item) => item.text()).join('|')).not.toContain('对象存储')
     expect(cloudSyncApi.listResources).not.toHaveBeenCalled()
+
+    session.hasFrozenVersion = true
+    await flushPromises()
+    await tab(wrapper, '对象存储').trigger('click')
+    await flushPromises()
+    expect(cloudSyncApi.listResources).toHaveBeenCalledWith('p1', { resourceKind: 'bucket' })
   })
 
   it('导入清单应用后刷新已加载的对象存储列表', async () => {

@@ -4,6 +4,11 @@
 
 ## [未发布]
 
+### 修复（分支审查问题）
+- **云同步清理保护用户数据与导入资源，主机合并处理 IP 冲突（T3-04、D-02）** 云 API 二次同步清理不再删除 `payload.source=customer_import` 的客户导入补齐资源；陈旧 `cloud_api` 主机存在评估、人工调整、风险或采样数据时不自动清理，其余主机仅清理采集派生数据（`deleteHost` 不再删除评估/调整/风险表）；自动清理写入审计动作 `CLOUD_SYNC_RECONCILE`（记录删除主机数、保留主机数与按类型删除资源数）。按 `instance_id` 命中已有主机后目标 IP 已被项目内其他主机占用时保留原 IP 并记录告警，避免 `(project_id, ip)` 唯一约束冲突导致整批 HostBatch 回滚。补充 `CollectTaskReportServiceTest`、`JdbcHostReportRepositoryTest`、`CloudSyncIT`（保留导入资源与含用户数据主机、清理审计）。
+- **删除采集任务接入审计（T2-07）** `DELETE /projects/{projectId}/collect-tasks/{taskId}` 写入审计动作 `COLLECT_TASK_DELETE`（记录任务名）；`AuditActions` 新增 `COLLECT_TASK_DELETE` 与 `CLOUD_SYNC_RECONCILE`；补充 `CollectTaskServiceTest` 审计断言。
+- **对象存储页签修正（T3-04~T3-07、D-02）** 节点桶信息 `object_count`/`size_bytes` 改为可空并在未采集时省略（与真实 0 区分），`created_at` 零值省略；桶说明改为产品级文案（移除内部接口名、FAQ 编号与“待实测”等过程性文字），对象数与容量获取失败时原始错误仅写节点日志；前端页签按 `session.can('VIEW')` 显示（客户定版后可见），对象数/容量按接口真实值显示（不再以说明文字猜测缺失），忽略旧数据中的零值创建时间；桶表次要列（存储类型、创建时间、说明）默认隐藏到列设置，移除额外计数文案。同步前端测试、Go 云采集测试、`docs/protocol/node-v1.md`、`docs/api/endpoints.md`。
+
 ### 修复（云 API 二次同步）
 - **云 API 二次同步主机匹配与陈旧数据清理（T3-04、D-02）** 主机匹配优先使用 payload `cloud.provider + cloud.region + cloud.instance_id`（经 `host_snapshot` 云身份索引 `V22`），云端修改 VPC/私有 IP/主机名/规格后再次同步命中同一主机并刷新 IP、主机名、OS、规格等现有字段，不再因 IP 变化新增重复主机；无实例身份时保留按 IP/主机名回退。携带 `cloud_resources` 的云同步批次按厂商+地域对账：删除 `cloud_resource` 中本次已不存在的资源；删除来源仅为 `cloud_api` 且云上已不存在的陈旧主机及其依赖数据（混合来源主机保留），并清理旧版本因 IP 变化产生的重复主机；`cloud_errors`/`cloud.errors` 标记失败的类型（含 `instance`）跳过清理。节点对成功采集但为空的资源集合输出空数组 `[]`，失败/未知保持 `null`。新增 Flyway `V22__cloud_sync_host_reconcile.sql`；补充 `CloudSyncServiceTest`、`CollectTaskReportServiceTest`、`JdbcHostReportRepositoryTest`、`CloudSyncIT`（二次同步更新与空集合清理）及 Go `TestSnapshotToHostRecords_EmptyResourceKindsSerializeAsArrays`；同步 `docs/database/schema.md`/`changelog.md`、`docs/protocol/node-v1.md`、`docs/api/endpoints.md`。
 

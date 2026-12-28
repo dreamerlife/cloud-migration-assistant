@@ -31,6 +31,23 @@
               </el-checkbox>
             </el-checkbox-group>
           </el-popover>
+          <el-popover v-if="activeTab === 'buckets'" placement="bottom-end" :width="200" trigger="click">
+            <template #reference>
+              <el-button circle title="列设置" aria-label="列设置">
+                <el-icon><IconSettings /></el-icon>
+              </el-button>
+            </template>
+            <el-checkbox-group v-model="bucketVisibleKeys" class="column-settings">
+              <el-checkbox
+                v-for="column in BUCKET_COLUMNS"
+                :key="column.key"
+                :value="column.key"
+                :disabled="column.key === 'name'"
+              >
+                {{ column.label }}
+              </el-checkbox>
+            </el-checkbox-group>
+          </el-popover>
         </div>
       </div>
 
@@ -150,43 +167,42 @@
               />
             </el-select>
             <el-button :loading="bucketLoading" @click="loadBuckets">刷新</el-button>
-            <span class="bucket-count">共 {{ filteredBuckets.length }} 个桶</span>
           </div>
 
           <el-table v-loading="bucketLoading" :data="filteredBuckets" row-key="id" max-height="480">
             <el-table-column label="桶名" min-width="160" show-overflow-tooltip>
               <template #default="{ row }">{{ row.name || '—' }}</template>
             </el-table-column>
-            <el-table-column label="厂商" width="80">
+            <el-table-column v-if="bucketVisibleKeys.includes('provider')" label="厂商" width="80">
               <template #default="{ row }">{{ providerLabel(row.provider) }}</template>
             </el-table-column>
-            <el-table-column label="地域" min-width="140" show-overflow-tooltip>
+            <el-table-column v-if="bucketVisibleKeys.includes('region')" label="地域" min-width="140" show-overflow-tooltip>
               <template #default="{ row }">{{ regionLabel(row) }}</template>
             </el-table-column>
-            <el-table-column label="存储类型" width="120" show-overflow-tooltip>
+            <el-table-column v-if="bucketVisibleKeys.includes('storageClass')" label="存储类型" width="120" show-overflow-tooltip>
               <template #default="{ row }">{{ row.storageClass || '—' }}</template>
             </el-table-column>
-            <el-table-column label="对象数" width="90" align="right">
+            <el-table-column v-if="bucketVisibleKeys.includes('objectCount')" label="对象数" width="90" align="right">
               <template #default="{ row }">
                 {{ row.objectCount == null ? '—' : formatCount(row.objectCount) }}
               </template>
             </el-table-column>
-            <el-table-column label="容量" width="100" align="right">
+            <el-table-column v-if="bucketVisibleKeys.includes('sizeBytes')" label="容量" width="100" align="right">
               <template #default="{ row }">
                 {{ row.sizeBytes == null ? '—' : formatBytes(row.sizeBytes) }}
               </template>
             </el-table-column>
-            <el-table-column label="来源" width="110">
+            <el-table-column v-if="bucketVisibleKeys.includes('source')" label="来源" width="110">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.source === 'customer_import' ? 'primary' : 'info'">
                   {{ row.source === 'customer_import' ? '客户导入' : '云 API 同步' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="创建时间" width="156">
+            <el-table-column v-if="bucketVisibleKeys.includes('createdAt')" label="创建时间" width="156">
               <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
             </el-table-column>
-            <el-table-column label="说明" min-width="160" show-overflow-tooltip>
+            <el-table-column v-if="bucketVisibleKeys.includes('notes')" label="说明" min-width="160" show-overflow-tooltip>
               <template #default="{ row }">{{ row.notes || '—' }}</template>
             </el-table-column>
             <template #empty>
@@ -251,12 +267,24 @@
     { key: 'updatedAt', label: '更新时间', width: 160 }
   ]
   const DEFAULT_VISIBLE = ['hostname', 'ip', 'os', 'spec', 'roles', 'sources', 'tags']
+  const BUCKET_COLUMNS: ColumnDef[] = [
+    { key: 'name', label: '桶名' },
+    { key: 'provider', label: '厂商' },
+    { key: 'region', label: '地域' },
+    { key: 'storageClass', label: '存储类型' },
+    { key: 'objectCount', label: '对象数' },
+    { key: 'sizeBytes', label: '容量' },
+    { key: 'source', label: '来源' },
+    { key: 'createdAt', label: '创建时间' },
+    { key: 'notes', label: '说明' }
+  ]
+  const DEFAULT_BUCKET_VISIBLE = ['name', 'provider', 'region', 'objectCount', 'sizeBytes', 'source']
 
   const router = useRouter()
   const route = useRoute()
   const session = useSession()
   const activeTab = ref<'host' | 'buckets'>('host')
-  const canViewCloudResources = computed(() => session.role !== 'CUSTOMER')
+  const canViewCloudResources = computed(() => session.can('VIEW'))
 
   const hosts = ref<HostSummary[]>([])
   const total = ref(0)
@@ -266,6 +294,7 @@
   const loadError = ref(false)
   const visibleColumnKeys = ref<string[]>([...DEFAULT_VISIBLE])
   const visibleColumns = computed(() => COLUMNS.filter((column) => visibleColumnKeys.value.includes(column.key)))
+  const bucketVisibleKeys = ref<string[]>([...DEFAULT_BUCKET_VISIBLE])
 
   const filters = reactive({ keyword: '', source: '', appId: '', tag: '' })
   const filterOptions = ref<HostFilterOptions>({ applications: [], sources: [], tags: [] })
@@ -402,8 +431,9 @@
         : []
       const rawCount = typeof payload.object_count === 'number' ? payload.object_count : null
       const rawSize = typeof payload.size_bytes === 'number' ? payload.size_bytes : null
-      // 有说明且统计值为 0/缺省时视为未采集到统计值（如天翼云 ZOS 仅同步到桶清单）
-      const statsMissing = notes.length > 0 && !rawCount && !rawSize
+      const rawCreatedAt = typeof payload.created_at === 'string' ? payload.created_at : ''
+      // 旧版本节点可能写入零值时间（0001-01-01T00:00:00Z），视为缺失
+      const createdAt = rawCreatedAt.startsWith('0001-01-01') ? '' : rawCreatedAt
       return {
         id: resource.id ?? resource.resourceId ?? '',
         provider: resource.provider || payload.provider || '',
@@ -411,9 +441,9 @@
         region: payload.region || resource.region || '',
         location: payload.location || '',
         storageClass: payload.storage_class || classes.join(' / '),
-        objectCount: statsMissing ? null : rawCount,
-        sizeBytes: statsMissing ? null : rawSize,
-        createdAt: payload.created_at || '',
+        objectCount: rawCount,
+        sizeBytes: rawSize,
+        createdAt,
         source: payload.source === 'customer_import' ? 'customer_import' : 'cloud_api',
         notes: notes.join('；')
       }
@@ -505,7 +535,7 @@
 
   function onImported() {
     void reload()
-    if (bucketLoaded.value) void loadBuckets()
+    if (bucketLoaded.value || bucketLoadError.value) void loadBuckets()
   }
 
   watch(
@@ -599,12 +629,6 @@
     flex-wrap: wrap;
     gap: 4px;
     align-items: center;
-  }
-
-  .bucket-count {
-    margin-left: auto;
-    font-size: 12px;
-    color: var(--art-gray-600);
   }
 
   .pagination {

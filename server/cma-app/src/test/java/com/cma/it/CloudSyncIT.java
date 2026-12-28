@@ -532,6 +532,47 @@ class CloudSyncIT extends IntegrationTestBase {
     }
 
     @Test
+    void cloudResyncRetainsImportedResourcesAndHostsWithUserData() throws Exception {
+        Account manager = account("cloud-retain");
+        String projectId = createProject(manager, "云同步保留项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "cloud-retain-engineer");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        UUID projectUuid = UUID.fromString(projectId);
+
+        String first = "{"
+                + "\"system\":{\"hostname\":\"ecs-keep\",\"os_name\":\"CentOS\"},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-keep\"},"
+                + "\"cloud_resources\":{\"disks\":[{\"id\":\"d-1\",\"name\":\"sys\"}],\"buckets\":[]}}";
+        sendHostBatch(node, 1, cloudRecord("10.0.3.5", "ecs-keep", first));
+        UUID hostId = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select id from host where project_id = ? and ip = '10.0.3.5'::inet", UUID.class, projectUuid));
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            jdbc.update("insert into assessment_override(id, tenant_id, host_id, field, old_value, new_value,"
+                            + " reason, created_by) values (?, ?, ?, 'strategy', 'rehost', 'replatform', 'manual', ?)",
+                    UUID.randomUUID(), manager.tenantId(), hostId, manager.userId());
+            jdbc.update("insert into cloud_resource(id, tenant_id, project_id, provider, region, resource_kind,"
+                            + " resource_id, name, payload, synced_at) values (?, ?, ?, 'aliyun', 'cn-hangzhou',"
+                            + " 'bucket', 'imported-bucket', 'imported-bucket',"
+                            + " '{\"source\":\"customer_import\",\"object_count\":5}'::jsonb, now())",
+                    UUID.randomUUID(), manager.tenantId(), projectUuid);
+            return null;
+        });
+
+        String empty = "{\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true},"
+                + "\"cloud_resources\":{\"disks\":[],\"buckets\":[]}}";
+        sendHostBatch(node, 2, cloudRecord("", "aliyun-cn-hangzhou-summary", empty));
+
+        assertEquals(1, countRows("host", "project_id = ?", projectUuid));
+        assertEquals(1, countRows("assessment_override", "tenant_id = ? and host_id = ?",
+                manager.tenantId(), hostId));
+        assertEquals(1, countRows("cloud_resource", "project_id = ? and resource_kind = 'bucket'", projectUuid));
+        assertEquals(0, countRows("cloud_resource", "project_id = ? and resource_kind = 'disk'", projectUuid));
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC_RECONCILE'", projectUuid));
+    }
+
+    @Test
     void huaweiSyncTriggerAndIngestReusesCloudFramework() throws Exception {
         Account manager = account("huawei-sync");
         String projectId = createProject(manager, "华为云同步项目");

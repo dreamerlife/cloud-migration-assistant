@@ -646,7 +646,7 @@ func (p *Provider) ListBuckets(ctx context.Context) ([]cloud.Bucket, error) {
 			Location:  b.Region,
 			CreatedAt: cloud.ParseCommonTime(b.CreationDate),
 			Notes: []string{
-				"COS 无直接获取桶对象数/容量/存储类型的 API（官方 FAQ 436/50743）；需客户导入或后续经云监控/ListObjects 补齐",
+				"对象数、容量与存储类型未采集，需客户导入补齐",
 			},
 		})
 	}

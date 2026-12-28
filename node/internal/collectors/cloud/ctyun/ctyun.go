@@ -648,7 +648,7 @@ func (p *Provider) ListBuckets(ctx context.Context) ([]cloud.Bucket, error) {
 				StorageClass: b.StorageType,
 				CreatedAt:    cloud.ParseCommonTime(b.CreationDate),
 				Notes: []string{
-					"ZOS OpenAPI 对象数/容量接口（putObjectNum/getBucketStatistics）路径未在公开文档确认，待实测补齐；需客户导入或后续补齐",
+					"对象数与容量未采集，需客户导入补齐",
 				},
 			})
 		}

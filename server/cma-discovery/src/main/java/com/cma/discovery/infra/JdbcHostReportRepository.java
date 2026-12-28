@@ -11,6 +11,8 @@ import com.cma.discovery.domain.IpAddresses;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -21,6 +23,8 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -33,6 +37,8 @@ import java.util.UUID;
  */
 @Repository
 public class JdbcHostReportRepository implements HostReportRepository {
+
+    private static final Logger log = LoggerFactory.getLogger(JdbcHostReportRepository.class);
 
     private static final int MAX_PROCESS_LENGTH = 128;
     private static final String HOST_SELECT = "select id, host(ip) as ip, hostname, os_name, os_version, vcpu,"
@@ -93,6 +99,13 @@ public class JdbcHostReportRepository implements HostReportRepository {
             }
             HostMerger.Merged merged = HostMerger.merge(existing, source,
                     new HostMerger.Candidate(normalizedIp, fields));
+            if (existing != null && merged.ip() != null && !merged.ip().equals(existing.ip())
+                    && ipOwnedByOtherHost(tenantId, projectId, merged.ip(), existing.id())) {
+                // 目标 IP 已被项目内其他主机占用：保留原 IP，避免命中唯一约束 (project_id, ip) 导致整批上报回滚
+                log.warn("host {} keeps ip {} because target ip belongs to another host",
+                        existing.id(), existing.ip());
+                merged = keepExistingIp(merged, existing);
+            }
             if (existing != null) {
                 jdbc.update(HOST_UPDATE, nullToEmpty(merged.ip()), merged.hostname(), merged.osName(),
                         merged.osVersion(), merged.vcpu(), merged.memGb(), sourceArray(merged.sources()),
@@ -108,6 +121,25 @@ public class JdbcHostReportRepository implements HostReportRepository {
             }
         }
         throw new IllegalStateException("failed to merge host after concurrent insert");
+    }
+
+    private boolean ipOwnedByOtherHost(UUID tenantId, UUID projectId, String ip, UUID excludeHostId) {
+        Integer count = jdbc.queryForObject(
+                "select count(*) from host where tenant_id = ? and project_id = ? and ip = ?::inet and id <> ?",
+                Integer.class, tenantId, projectId, ip, excludeHostId);
+        return count != null && count > 0;
+    }
+
+    private static HostMerger.Merged keepExistingIp(HostMerger.Merged merged, Host existing) {
+        Map<String, String> fieldSources = new LinkedHashMap<>(merged.fieldSources());
+        String previousSource = existing.fieldSources().get(HostMerger.FIELD_IP);
+        if (previousSource == null) {
+            fieldSources.remove(HostMerger.FIELD_IP);
+        } else {
+            fieldSources.put(HostMerger.FIELD_IP, previousSource);
+        }
+        return new HostMerger.Merged(existing.ip(), merged.hostname(), merged.osName(), merged.osVersion(),
+                merged.vcpu(), merged.memGb(), merged.sources(), Collections.unmodifiableMap(fieldSources));
     }
 
     private Host findExistingByCloudIdentity(UUID tenantId, UUID projectId, HostPayload.CloudIdentity identity,
@@ -247,7 +279,8 @@ public class JdbcHostReportRepository implements HostReportRepository {
 
     @Override
     public void deleteHost(UUID tenantId, UUID projectId, UUID hostId) {
-        // 按依赖表顺序清理，避免外键阻塞；仅清理无其他来源的 cloud_api 陈旧主机
+        // 仅清理无用户保留数据的 cloud_api 陈旧主机，按依赖表顺序删除采集派生数据；
+        // 用户评估/调整/风险/采样数据保留，由调用方先经 hasRetainedHostData 判断跳过删除。
         jdbc.update("delete from host_snapshot where tenant_id = ? and host_id = ?", tenantId, hostId);
         jdbc.update("delete from host_middleware where tenant_id = ? and project_id = ? and host_id = ?",
                 tenantId, projectId, hostId);
@@ -257,20 +290,28 @@ public class JdbcHostReportRepository implements HostReportRepository {
                 tenantId, projectId, hostId);
         jdbc.update("delete from perf_sampling_binding where tenant_id = ? and project_id = ? and host_id = ?",
                 tenantId, projectId, hostId);
-        jdbc.update("delete from perf_sampling where tenant_id = ? and project_id = ? and host_id = ?",
-                tenantId, projectId, hostId);
-        jdbc.update("update inventory_adjustment set host_id = null"
-                + " where tenant_id = ? and project_id = ? and host_id = ?", tenantId, projectId, hostId);
         jdbc.update("delete from connection where tenant_id = ? and project_id = ? and src_host = ?",
                 tenantId, projectId, hostId);
         jdbc.update("delete from metric_1m where tenant_id = ? and host_id = ?", tenantId, hostId);
         jdbc.update("delete from metric_stat where tenant_id = ? and host_id = ?", tenantId, hostId);
-        jdbc.update("delete from assessment_auto where tenant_id = ? and host_id = ?", tenantId, hostId);
-        jdbc.update("delete from assessment_override where tenant_id = ? and host_id = ?", tenantId, hostId);
-        jdbc.update("delete from risk where tenant_id = ? and project_id = ? and target_id = ?",
-                tenantId, projectId, hostId);
         jdbc.update("delete from host where tenant_id = ? and project_id = ? and id = ?",
                 tenantId, projectId, hostId);
+    }
+
+    @Override
+    public boolean hasRetainedHostData(UUID tenantId, UUID projectId, UUID hostId) {
+        Boolean retained = jdbc.queryForObject(
+                "select exists (select 1 from assessment_auto where tenant_id = ? and host_id = ?)"
+                        + " or exists (select 1 from assessment_override where tenant_id = ? and host_id = ?)"
+                        + " or exists (select 1 from inventory_adjustment"
+                        + " where tenant_id = ? and project_id = ? and host_id = ?)"
+                        + " or exists (select 1 from risk"
+                        + " where tenant_id = ? and project_id = ? and target_id = ?)"
+                        + " or exists (select 1 from perf_sampling"
+                        + " where tenant_id = ? and project_id = ? and host_id = ?)",
+                Boolean.class, tenantId, hostId, tenantId, hostId, tenantId, projectId, hostId,
+                tenantId, projectId, hostId, tenantId, projectId, hostId);
+        return Boolean.TRUE.equals(retained);
     }
 
     private static String normalizeProtocol(String protocol) {

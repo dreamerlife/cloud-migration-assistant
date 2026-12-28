@@ -18,6 +18,10 @@ import com.cma.discovery.domain.CredentialRepository;
 import com.cma.discovery.domain.CredentialType;
 import com.cma.discovery.domain.NodeTaskChannel;
 import com.cma.discovery.domain.TargetResolver;
+import com.cma.platform.audit.AuditActions;
+import com.cma.platform.audit.AuditService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -39,6 +43,8 @@ import java.util.regex.Pattern;
 @Service
 public class CollectTaskService {
 
+    private static final Logger log = LoggerFactory.getLogger(CollectTaskService.class);
+
     static final int MAX_JUMP_HOSTS = 8;
     static final int MAX_ITEMS = 32;
     static final int MAX_ITEM_LENGTH = 64;
@@ -51,14 +57,17 @@ public class CollectTaskService {
     private final CredentialRepository credentialRepository;
     private final NodeTaskChannel channel;
     private final ActiveProjectGuard projectGuard;
+    private final AuditService audit;
     private final Clock clock;
 
     public CollectTaskService(CollectTaskRepository repository, CredentialRepository credentialRepository,
-                              NodeTaskChannel channel, ActiveProjectGuard projectGuard, Clock clock) {
+                              NodeTaskChannel channel, ActiveProjectGuard projectGuard, AuditService audit,
+                              Clock clock) {
         this.repository = repository;
         this.credentialRepository = credentialRepository;
         this.channel = channel;
         this.projectGuard = projectGuard;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -153,6 +162,12 @@ public class CollectTaskService {
         }
         if (!repository.delete(tenantId, projectId, taskId)) {
             throw new BizException(ErrorCode.NOT_FOUND, "采集任务不存在");
+        }
+        try {
+            audit.record(tenantId, actor, projectId, AuditActions.COLLECT_TASK_DELETE, taskId.toString(),
+                    Map.of("name", task.name()));
+        } catch (RuntimeException e) {
+            log.warn("collect task delete audit failed task={}: {}", taskId, e.getMessage());
         }
     }
 

@@ -83,16 +83,18 @@ public class JdbcCloudResourceRepository implements CloudResourceRepository {
     }
 
     @Override
-    public void deleteStaleResources(UUID tenantId, UUID projectId, String provider, String region,
-                                     String resourceKind, Set<String> keepResourceIds) {
+    public int deleteStaleResources(UUID tenantId, UUID projectId, String provider, String region,
+                                    String resourceKind, Set<String> keepResourceIds) {
+        // 客户导入补齐的资源（payload.source=customer_import）不由云 API 同步结果接管清理
+        String notImported = " and coalesce(payload->>'source', '') <> 'customer_import'";
         if (keepResourceIds == null || keepResourceIds.isEmpty()) {
-            jdbc.update("delete from cloud_resource where tenant_id = ? and project_id = ? and provider = ?"
-                            + " and region = ? and resource_kind = ?",
+            return jdbc.update("delete from cloud_resource where tenant_id = ? and project_id = ? and provider = ?"
+                            + " and region = ? and resource_kind = ?" + notImported,
                     tenantId, projectId, provider, region, resourceKind);
-            return;
         }
-        jdbc.update("delete from cloud_resource where tenant_id = ? and project_id = ? and provider = ?"
-                        + " and region = ? and resource_kind = ? and not (resource_id = any(?::varchar[]))",
+        return jdbc.update("delete from cloud_resource where tenant_id = ? and project_id = ? and provider = ?"
+                        + " and region = ? and resource_kind = ? and not (resource_id = any(?::varchar[]))"
+                        + notImported,
                 tenantId, projectId, provider, region, resourceKind, arrayLiteral(keepResourceIds));
     }
 

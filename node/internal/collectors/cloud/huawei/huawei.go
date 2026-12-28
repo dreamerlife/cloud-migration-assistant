@@ -749,10 +749,11 @@ func (p *Provider) ListBuckets(ctx context.Context) ([]cloud.Bucket, error) {
 				return callErr
 			})
 			if statErr != nil {
-				bucket.Notes = append(bucket.Notes, "GetBucketStorageInfo 失败："+cloud.Redact(statErr.Error(), p.secrets...))
+				p.log.Logf("obs bucket storage failed: %s", cloud.Redact(statErr.Error(), p.secrets...))
+				bucket.Notes = append(bucket.Notes, "对象数与容量获取失败，需客户导入补齐")
 			} else if info != nil {
-				bucket.ObjectCount = info.ObjectNumber
-				bucket.SizeBytes = info.Size
+				bucket.ObjectCount = cloud.Int64Ptr(info.ObjectNumber)
+				bucket.SizeBytes = cloud.Int64Ptr(info.Size)
 				for _, sc := range []cloud.BucketStorageClass{
 					{Class: "Standard", ObjectCount: info.Standard.ObjectNumber, SizeBytes: info.Standard.Size},
 					{Class: "Warm", ObjectCount: info.Warm.ObjectNumber, SizeBytes: info.Warm.Size},
