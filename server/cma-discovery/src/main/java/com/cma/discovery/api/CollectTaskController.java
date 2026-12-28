@@ -11,6 +11,7 @@ import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskJumpHost;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,7 +23,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 采集任务接口（T2-07，D-01、D-08）：列表、创建、详情与失败明细、重试失败主机、取消。
+ * 采集任务接口（T2-07，D-01、D-08）：列表、创建、详情与失败明细、重试失败主机、取消与删除已结束任务。
  * 查看类权限 WORKBENCH，写操作权限 TASK（仅交付工程师）；归档项目写操作由归档守卫返回 40302。
  */
 @RestController
@@ -80,6 +81,15 @@ public class CollectTaskController {
             @PathVariable UUID taskId) {
         return ApiResponse.ok(CollectTaskDtos.TaskResponse.of(
                 tasks.cancel(principal.tenantId(), projectId, principal.userId(), taskId)));
+    }
+
+    @DeleteMapping("/{taskId}")
+    @RequirePerm(Permission.TASK)
+    public ApiResponse<Void> delete(
+            @AuthenticationPrincipal TenantAware principal, @PathVariable UUID projectId,
+            @PathVariable UUID taskId) {
+        tasks.delete(principal.tenantId(), projectId, principal.userId(), taskId);
+        return ApiResponse.ok(null);
     }
 
     private static List<CollectTaskJumpHost> toJumpHosts(List<CollectTaskDtos.JumpHostRequest> jumpHosts) {

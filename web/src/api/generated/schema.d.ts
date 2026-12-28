@@ -638,7 +638,7 @@ export interface paths {
         get: operations["detail_2"];
         put?: never;
         post?: never;
-        delete?: never;
+        delete: operations["delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -798,7 +798,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete: operations["delete"];
+        delete: operations["delete_1"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1077,9 +1077,9 @@ export interface components {
             failed?: number;
             /** Format: int32 */
             skipped?: number;
-            status?: string;
             /** Format: int32 */
             total?: number;
+            status?: string;
         };
         TaskResponse: {
             /** Format: uuid */
@@ -2727,6 +2727,29 @@ export interface operations {
             };
         };
     };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+        };
+    };
     jobs: {
         parameters: {
             query: {
@@ -2942,7 +2965,7 @@ export interface operations {
             };
         };
     };
-    delete: {
+    delete_1: {
         parameters: {
             query?: never;
             header?: never;

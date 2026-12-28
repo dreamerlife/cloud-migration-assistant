@@ -4,6 +4,9 @@
 
 ## [未发布]
 
+### 新增（采集任务删除）
+- **删除已结束的采集任务** 采集任务列表操作栏对终态任务（已完成 / 失败 / 已取消 / 已停止）显示「删除」，确认后调用新增 `DELETE /api/v1/projects/{projectId}/collect-tasks/{taskId}`（`TASK`，归档项目 `40302`）删除任务记录与失败明细；未结束任务返回 `40901`，性能采样仍在进行时需先停止采样（返回 `40901`）；已结束的 `perf_sampling` 作业随任务清理，重试任务保留并解除 `retryOf` 引用；主机、指标与审计记录不受影响。同步 `docs/api/endpoints.md`、`docs/api/openapi.json` 与前端生成类型。
+
 ### 修复（B-07 验收缺陷补齐）
 - **Windows Agent 卸载与重装（B-04、D-03）** 远程 `uninstall` 一并清理配置目录、工作目录与程序目录及 `cma-agent.exe`，清理 installer 的 `install-*` 回滚备份（严格名称匹配，含证书/私钥/令牌）；正在运行的 EXE 由退出后隐藏清理进程删除；目录仍有客户文件时保留 `.cma-agent` 归属标记，目录清空时才移除标记与目录，修复归属标记提前删除导致无法重装；卸载重复调用幂等，卸载后可直接重装；`install.ps1` 安装前清理遗留 `install-*` 备份。
 - **Agent 远程控制指令（B-04、D-03）** 控制台生成 `controlId` 与 120 秒有效期并落库 `agent_control_request`（V21，强制 RLS）；采集节点只对当前活跃（90 秒内有上报）的 Agent 安装实例绑定指令，实例变化（重新安装）、过期或被新指令覆盖即失效，旧指令不再误作用于新安装实例；Agent 上报 `instance_id` 并校验 `control_id`/`instance_id`/`expires_at` 后只执行一次，执行结果经 `AgentReport.control_result` 回传并由控制台记 `completed`/`failed`；`POST /agents/control` 返回 `status=issued`（仅下发待确认，不代表执行成功），新增 `GET /agents/control/{controlId}` 查询 `issued`/`completed`/`failed`/`expired`。

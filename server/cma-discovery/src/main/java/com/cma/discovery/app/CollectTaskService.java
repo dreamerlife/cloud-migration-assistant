@@ -141,6 +141,21 @@ public class CollectTaskService {
         return cancelled;
     }
 
+    /**
+     * 删除已结束的任务记录：仅终态任务可删，未结束返回 40901；性能采样仍在进行时由仓储拒绝（40901）。
+     * 删除任务记录与失败明细，重试任务保留但解除与原任务的引用；不删除主机、指标与审计记录。
+     */
+    public void delete(UUID tenantId, UUID projectId, UUID actor, UUID taskId) {
+        projectGuard.requireWritable(projectId);
+        CollectTask task = get(tenantId, projectId, taskId);
+        if (!task.terminal()) {
+            throw new BizException(ErrorCode.CONFLICT, "任务尚未结束，无法删除");
+        }
+        if (!repository.delete(tenantId, projectId, taskId)) {
+            throw new BizException(ErrorCode.NOT_FOUND, "采集任务不存在");
+        }
+    }
+
     private CollectTask persistAndDispatch(CollectTask task) {
         repository.insert(task);
         try {

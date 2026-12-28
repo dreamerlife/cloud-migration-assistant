@@ -104,6 +104,7 @@ A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要；A-03 �
 | GET | `/projects/{projectId}/collect-tasks/{taskId}/sampling` | 任务下逐主机采样作业分页与跳过原因 | WORKBENCH | 已实现（A-04） |
 | POST | `/projects/{projectId}/collect-tasks/{taskId}/retry` | 重试失败主机（仅失败目标创建新任务） | TASK | 已实现（T2-07、A-00） |
 | POST | `/projects/{projectId}/collect-tasks/{taskId}/cancel` | 取消（下发 `TaskControl`） | TASK | 已实现（T2-07、A-00） |
+| DELETE | `/projects/{projectId}/collect-tasks/{taskId}` | 删除已结束任务及其失败明细（未结束或采样仍在进行返回 `40901`） | TASK | 已实现 |
 | GET | `/stream/projects/{projectId}/collect-tasks` | 进度推送（SSE），含采样摘要 | WORKBENCH | 已实现（T2-07、A-00） |
 | POST | `/projects/{projectId}/collect-tasks/{taskId}/stop-sampling` | 仅停止该任务的采样，保留配置结果；重复停止幂等 | TASK | 已实现（A-04） |
 
@@ -122,10 +123,11 @@ A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要；A-03 �
 - 状态词表（`collect_task.status`）：`pending` / `running` / `completed` / `failed` / `cancelled` / `stopped`，终态为 `completed` / `failed` / `cancelled` / `stopped`。节点 `TaskEvent` 仅上报 `running` / `completed` / `failed` / `cancelled`（部分主机失败时状态仍为 `completed`，失败主机见 `failures`）；项目归档把未结束的 `pending` / `running` 置为 `stopped`。
 - 重试失败主机：仅允许终态且 `failures` 非空的任务（`pending` / `running` / `stopped` 或无失败主机返回 `40901`），按 `failures` 中不重复的 `target` 创建新任务（新 `id`、`retryOf` 为原任务、沿用原任务选项），再下发到原节点；成功主机不重复采集。原凭据被自动删除时需先重新录入凭据。
 - 取消：仅允许 `pending` / `running` 任务（已结束返回 `40901`），向节点下发 `TaskControl{ task_id, action: "cancel" }` 成功后任务置为 `cancelled`；节点离线返回 `50301`。
+- 删除：仅允许终态任务（`pending` / `running` 返回 `40901`），删除任务记录、失败明细与已结束的 `perf_sampling` 作业（`perf_sampling_binding` 级联清理）；该任务仍有活动采样作业（`pending` / `running` / `degraded` / `stopping`）时返回 `40901`，需先停止采样；重试任务保留并解除 `retryOf` 引用；主机、指标与审计记录不受影响。
 - 单次任务首次进入 `completed`（含部分失败）且事务提交后，仅按绑定版本异步清理 `autoDelete=true` 的主凭据。失败、取消、归档停止和重复上报不清理。独立跳板凭据不随主凭据删除。缺少版本绑定的历史任务不能按别名清理新凭据。持续采样结束只释放使用关系。
 - 节点上报：`TaskEvent` / `HostBatch` / `ConnectionBatch` / `AuditBatch` 由节点网关按 `(node_id, seq)` 幂等分发；`HostBatch` 写入 `host` 与 `host_snapshot` 并按 T2-08 规则做多来源合并（同项目按 IP、IP 为空按主机名；字段优先级 Agent > 无代理 > 云 API > 导入清单；`host.sources` / `host.field_sources` 记录来源；每个来源原始结果保存在 `host_snapshot`），`ConnectionBatch` 按项目与源 IP 解析源主机后按 `(project_id, src_host, dst_ip, dst_port)` 去重合并。已归档项目的上报一律拒绝（`40302`），不写入且回滚序号账本。
 - 进度推送为 `text/event-stream`：订阅时立即下发一次最近 200 个任务的 JSON 数组快照，之后每 2 秒比对、有变化才推送；无变化每 15 秒发 `: ping` 注释帧；单条连接最长 5 分钟，单个项目并发订阅上限默认 20（超出 `40901`）。客户端 `Accept` 须同时包含 `application/json`。
-- 归档项目上的写接口（创建、重试、取消）返回 `40302`；读接口与 SSE 仍可访问。非项目成员或权限不足返回 `40301`，任务不存在或跨项目访问返回 `40401`，未登录返回 `40101`。
+- 归档项目上的写接口（创建、重试、取消、删除）返回 `40302`；读接口与 SSE 仍可访问。非项目成员或权限不足返回 `40301`，任务不存在或跨项目访问返回 `40401`，未登录返回 `40101`。
 
 **合同样例（A-00）**
 

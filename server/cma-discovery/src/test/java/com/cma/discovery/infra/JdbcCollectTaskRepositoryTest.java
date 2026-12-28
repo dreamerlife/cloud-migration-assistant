@@ -1,6 +1,8 @@
 package com.cma.discovery.infra;
 
+import com.cma.common.BizException;
 import com.cma.common.CollectTaskStatus;
+import com.cma.common.ErrorCode;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskFailure;
 import com.cma.discovery.domain.CollectTaskJumpHost;
@@ -25,10 +27,13 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -136,6 +141,22 @@ class JdbcCollectTaskRepositoryTest {
                 eq("completed"), eq(100), org.mockito.ArgumentMatchers.contains("connect_timeout"),
                 eq(Timestamp.from(AT.plusSeconds(5))), eq(Timestamp.from(AT.plusSeconds(1))),
                 eq(Timestamp.from(AT.plusSeconds(5))), eq(TENANT), eq(PROJECT), eq(TASK));
+    }
+
+    @Test
+    void deleteRejectsActiveSamplingAndCleansDependents() {
+        when(jdbc.queryForObject(contains("from perf_sampling"), eq(Long.class), eq(TENANT), eq(PROJECT), eq(TASK)))
+                .thenReturn(1L, 0L);
+
+        BizException active = assertThrows(BizException.class, () -> repository.delete(TENANT, PROJECT, TASK));
+        assertEquals(ErrorCode.CONFLICT, active.errorCode());
+        verify(jdbc, never()).update(anyString(), eq(TENANT), eq(PROJECT), eq(TASK));
+
+        when(jdbc.update(anyString(), eq(TENANT), eq(PROJECT), eq(TASK))).thenReturn(1);
+        assertTrue(repository.delete(TENANT, PROJECT, TASK));
+        verify(jdbc).update(contains("delete from perf_sampling"), eq(TENANT), eq(PROJECT), eq(TASK));
+        verify(jdbc).update(contains("update collect_task set retry_of = null"), eq(TENANT), eq(PROJECT), eq(TASK));
+        verify(jdbc).update(contains("delete from collect_task"), eq(TENANT), eq(PROJECT), eq(TASK));
     }
 
     @Test

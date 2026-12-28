@@ -575,6 +575,91 @@ class CollectTaskIT extends IntegrationTestBase {
     }
 
     @Test
+    void deletesTerminalTasksWithDependentsAndRejectsActiveSampling() throws Exception {
+        Account manager = account("delete");
+        String projectId = createProject(manager, "采集任务删除项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "delete-engineer");
+        Account architect = member(manager, projectId, "ARCHITECT", "delete-architect");
+        String nodeId = registerNode(projectId, engineer, "collect");
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "prod-ssh", false);
+
+        // 进行中的任务不能删除
+        String taskId = createTask(projectId, engineer,
+                taskBody("失败任务", nodeId, "ssh", List.of("10.0.0.2", "10.0.0.3"), "prod-ssh"))
+                .getBody().path("data").path("id").asText();
+        assertEquals(40901, call(HttpMethod.DELETE, tasksPath(projectId) + "/" + taskId, engineer.token(), null)
+                .getBody().path("code").asInt());
+
+        // 失败任务可删；重试任务保留，仅解除 retry_of 引用
+        accept(node, taskEvent(taskId, "failed", 100, 1,
+                List.of(HostFailure.newBuilder().setTarget("10.0.0.2").setReason("connect_timeout")
+                        .setDetail("timeout").build())));
+        ResponseEntity<JsonNode> retried = call(HttpMethod.POST, tasksPath(projectId) + "/" + taskId + "/retry",
+                engineer.token(), null);
+        String retryId = retried.getBody().path("data").path("id").asText();
+        assertEquals(taskId, retried.getBody().path("data").path("retryOf").asText());
+
+        for (Account denied : List.of(manager, architect)) {
+            assertEquals(40301, call(HttpMethod.DELETE, tasksPath(projectId) + "/" + taskId, denied.token(), null)
+                    .getBody().path("code").asInt());
+        }
+        String otherProjectId = createProject(manager, "删除隔离项目");
+        Account otherEngineer = member(manager, otherProjectId, "ENGINEER", "delete-other-engineer");
+        assertEquals(40401, call(HttpMethod.DELETE, tasksPath(otherProjectId) + "/" + taskId,
+                otherEngineer.token(), null).getBody().path("code").asInt());
+
+        ResponseEntity<JsonNode> deleted = call(HttpMethod.DELETE, tasksPath(projectId) + "/" + taskId,
+                engineer.token(), null);
+        assertEquals(HttpStatus.OK, deleted.getStatusCode(), String.valueOf(deleted.getBody()));
+        assertEquals(0, deleted.getBody().path("code").asInt());
+        assertEquals(40401, call(HttpMethod.GET, tasksPath(projectId) + "/" + taskId, engineer.token(), null)
+                .getBody().path("code").asInt());
+        JsonNode kept = call(HttpMethod.GET, tasksPath(projectId) + "/" + retryId, engineer.token(), null)
+                .getBody().path("data");
+        assertEquals(retryId, kept.path("id").asText());
+        assertTrue(kept.path("retryOf").isNull(), "删除原任务后保留重试任务并解除 retry_of 引用");
+        assertEquals(40401, call(HttpMethod.DELETE, tasksPath(projectId) + "/" + UUID.randomUUID(),
+                engineer.token(), null).getBody().path("code").asInt());
+
+        // 活动中的采样作业阻止删除（40901）；已结束的采样作业随任务清理
+        String sampledId = createTask(projectId, engineer,
+                taskBody("采样任务", nodeId, "ssh", List.of("10.0.0.4"), "prod-ssh"))
+                .getBody().path("data").path("id").asText();
+        accept(node, taskEvent(sampledId, "completed", 100, 2, List.of()));
+        UUID projectUuid = UUID.fromString(projectId);
+        UUID taskUuid = UUID.fromString(sampledId);
+        UUID hostId = UUID.randomUUID();
+        TenantContext.callAs(manager.tenantId().toString(), nodeId, () -> {
+            jdbc.update("insert into host (id, tenant_id, project_id, ip, hostname)"
+                    + " values (?, ?, ?, '10.0.0.4'::inet, 'h')", hostId, manager.tenantId(), projectUuid);
+            jdbc.update("""
+                    insert into perf_sampling(id, tenant_id, project_id, task_id, node_id, host_id, target,
+                        method, status, desired_status, revision, started_at, expires_at, issued_at, authorized_until)
+                    values (?, ?, ?, ?, ?, ?, '10.0.0.4', 'ssh', 'running', 'running', 1,
+                        now(), now() + interval '14 days', now(), now() + interval '90 minutes')
+                    """, UUID.randomUUID(), manager.tenantId(), projectUuid, taskUuid, UUID.fromString(nodeId), hostId);
+            return null;
+        });
+        assertEquals(40901, call(HttpMethod.DELETE, tasksPath(projectId) + "/" + sampledId, engineer.token(), null)
+                .getBody().path("code").asInt());
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> countRows("perf_sampling", "task_id = ?", taskUuid)));
+        TenantContext.callAs(manager.tenantId().toString(), nodeId, () -> {
+            jdbc.update("update perf_sampling set status='stopped', desired_status='stopped', stop_reason='manual'"
+                    + " where task_id = ?", taskUuid);
+            return null;
+        });
+        assertEquals(0, call(HttpMethod.DELETE, tasksPath(projectId) + "/" + sampledId, engineer.token(), null)
+                .getBody().path("code").asInt());
+        assertEquals(0, TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> countRows("perf_sampling", "task_id = ?", taskUuid)));
+        assertEquals(0, TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> countRows("perf_sampling_binding", "task_id = ?", taskUuid)));
+    }
+
+    @Test
     void samplingRequiresRetainedCredentialsAndNegotiationBeforeDispatch() throws Exception {
         Account manager = account("sampling");
         String projectId = createProject(manager, "性能采样合同项目");
@@ -712,6 +797,8 @@ class CollectTaskIT extends IntegrationTestBase {
         assertEquals(40302, createTask(projectId, engineer,
                 taskBody("归档后新建", nodeId, "ssh", List.of("10.0.0.1"), "prod-ssh")).getBody().path("code").asInt());
         assertEquals(40302, call(HttpMethod.POST, tasksPath(projectId) + "/" + taskId + "/cancel",
+                engineer.token(), null).getBody().path("code").asInt());
+        assertEquals(40302, call(HttpMethod.DELETE, tasksPath(projectId) + "/" + taskId,
                 engineer.token(), null).getBody().path("code").asInt());
         assertEquals(HttpStatus.OK, call(HttpMethod.GET, tasksPath(projectId) + "/" + taskId, engineer.token(),
                 null).getStatusCode());

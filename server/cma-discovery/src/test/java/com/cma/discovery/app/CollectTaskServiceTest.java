@@ -335,6 +335,54 @@ class CollectTaskServiceTest {
     }
 
     @Test
+    void deleteRejectsRunningAndMissingTasks() {
+        UUID runningId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, runningId))
+                .thenReturn(Optional.of(task(runningId, CollectTaskStatus.RUNNING, List.of())));
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, runningId)).errorCode());
+        verify(repository, never()).delete(any(), any(), any());
+
+        UUID missingId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, missingId)).thenReturn(Optional.empty());
+        assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, missingId)).errorCode());
+    }
+
+    @Test
+    void deleteTerminalTaskAndPropagatesSamplingConflict() {
+        UUID failedId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, failedId))
+                .thenReturn(Optional.of(task(failedId, CollectTaskStatus.FAILED, List.of())));
+        when(repository.delete(TENANT, PROJECT, failedId)).thenReturn(true);
+        service.delete(TENANT, PROJECT, ACTOR, failedId);
+        verify(repository).delete(TENANT, PROJECT, failedId);
+
+        UUID samplingId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, samplingId))
+                .thenReturn(Optional.of(task(samplingId, CollectTaskStatus.COMPLETED, List.of())));
+        when(repository.delete(TENANT, PROJECT, samplingId))
+                .thenThrow(new BizException(ErrorCode.CONFLICT, "任务性能采样尚未结束，请先停止采样"));
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, samplingId)).errorCode());
+
+        UUID goneId = UUID.randomUUID();
+        when(repository.find(TENANT, PROJECT, goneId))
+                .thenReturn(Optional.of(task(goneId, CollectTaskStatus.CANCELLED, List.of())));
+        when(repository.delete(TENANT, PROJECT, goneId)).thenReturn(false);
+        assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, goneId)).errorCode());
+    }
+
+    @Test
+    void deleteRejectedWhenProjectArchived() {
+        doThrow(new BizException(ErrorCode.PROJECT_ARCHIVED, "项目已归档")).when(projectGuard).requireWritable(PROJECT);
+        assertEquals(ErrorCode.PROJECT_ARCHIVED, assertThrows(BizException.class,
+                () -> service.delete(TENANT, PROJECT, ACTOR, UUID.randomUUID())).errorCode());
+        verify(repository, never()).delete(any(), any(), any());
+    }
+
+    @Test
     void listAndGetDelegateToRepository() {
         CollectTask task = task(UUID.randomUUID(), CollectTaskStatus.PENDING, List.of());
         when(repository.findPage(TENANT, PROJECT, 0, 20)).thenReturn(List.of(task));
