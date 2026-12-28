@@ -52,7 +52,7 @@ func TestCommitMetricFlushPersistsBucketsMessageAndWatermarkAtomically(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer q2.Close()
+	defer func() { _ = q2.Close() }()
 	pending, err := q2.Pending(10)
 	if err != nil || len(pending) != 1 || pending[0].Seq != 1 {
 		t.Fatalf("pending after reopen = %+v err=%v", pending, err)
@@ -81,7 +81,7 @@ func TestCommitMetricFlushRejectsInvalidMessageWithoutStateChange(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer q.Close()
+	defer func() { _ = q.Close() }()
 	key := MetricBucketKey{HostIP: "10.0.0.2", Metric: "mem", BucketTS: 1000}
 	if err := q.SaveMetricBuckets([]MetricBucketState{{Key: key, Sum: 5, Max: 5, Count: 1}}, nil); err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestDeleteMetricBucketsBeforeOnlyRemovesSealed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer q.Close()
+	defer func() { _ = q.Close() }()
 	oldSealed := MetricBucketKey{HostIP: "h", Metric: "cpu", BucketTS: 100}
 	oldOpen := MetricBucketKey{HostIP: "h", Metric: "cpu", BucketTS: 200}
 	keep := MetricBucketKey{HostIP: "h", Metric: "cpu", BucketTS: 900}

@@ -144,7 +144,7 @@ func TestAggregatorPersistedRestartRecoveryAndIdempotentBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	q4 := openQueue()
-	defer q4.Close()
+	defer func() { _ = q4.Close() }()
 	agg4 := newAgg(q4)
 	if got := agg4.Stats().OpenBuckets; got != 0 {
 		t.Fatalf("OpenBuckets after final restart = %d, want 0", got)
