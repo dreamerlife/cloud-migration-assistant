@@ -13,6 +13,7 @@ import com.cma.node.v1.ConsoleMessage;
 import com.cma.node.v1.CredentialDeleteRequest;
 import com.cma.node.v1.CredentialResponse;
 import com.cma.node.v1.CredentialStoreRequest;
+import com.cma.node.v1.HostFailure;
 import com.cma.node.v1.NodeMessage;
 import com.cma.node.v1.TaskEvent;
 import com.cma.nodegateway.app.NodeRegistryService;
@@ -554,6 +555,26 @@ class AgentInstallIT extends IntegrationTestBase {
                 () -> nodeRegistry.accept(node.record(), progress)));
         assertEquals("running", call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/collect-tasks/"
                 + deployTaskId, engineer.token(), null).getBody().path("data").path("status").asText());
+
+        // 失败主机重试：为 method=agent 的重试任务重新签发安装令牌并下发
+        NodeMessage failed = NodeMessage.newBuilder().setSeq(3)
+                .setTaskEvent(TaskEvent.newBuilder().setTaskId(deployTaskId).setStatus("failed").setPercent(100)
+                        .addFailures(HostFailure.newBuilder().setTarget("10.0.1.9")
+                                .setReason("connect_timeout").setDetail("timeout")))
+                .build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), failed)));
+        ResponseEntity<JsonNode> retried = call(HttpMethod.POST, "/api/v1/projects/" + projectId
+                + "/collect-tasks/" + deployTaskId + "/retry", engineer.token(), null);
+        assertEquals(HttpStatus.OK, retried.getStatusCode(), String.valueOf(retried.getBody()));
+        JsonNode retryData = retried.getBody().path("data");
+        assertEquals("agent", retryData.path("method").asText());
+        assertEquals(deployTaskId, retryData.path("retryOf").asText());
+        assertEquals(List.of("10.0.1.9"), textList(retryData.path("targets")));
+        assertEquals(2, node.receivedTasks.size());
+        assertNotEquals(node.receivedTasks.get(0).getInstallToken(),
+                node.receivedTasks.get(1).getInstallToken());
+        assertEquals(43, node.receivedTasks.get(1).getInstallToken().length());
     }
 
     @Test

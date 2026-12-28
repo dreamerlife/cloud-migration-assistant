@@ -7,6 +7,9 @@ import com.cma.common.FieldViolation;
 import com.cma.common.Ids;
 import com.cma.common.PageQuery;
 import com.cma.common.PageResult;
+import com.cma.common.TokenDigests;
+import com.cma.discovery.domain.AgentInstallToken;
+import com.cma.discovery.domain.AgentInstallTokenRepository;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskDispatch;
 import com.cma.discovery.domain.CollectTaskFailure;
@@ -55,16 +58,18 @@ public class CollectTaskService {
 
     private final CollectTaskRepository repository;
     private final CredentialRepository credentialRepository;
+    private final AgentInstallTokenRepository agentTokens;
     private final NodeTaskChannel channel;
     private final ActiveProjectGuard projectGuard;
     private final AuditService audit;
     private final Clock clock;
 
     public CollectTaskService(CollectTaskRepository repository, CredentialRepository credentialRepository,
-                              NodeTaskChannel channel, ActiveProjectGuard projectGuard, AuditService audit,
-                              Clock clock) {
+                              AgentInstallTokenRepository agentTokens, NodeTaskChannel channel,
+                              ActiveProjectGuard projectGuard, AuditService audit, Clock clock) {
         this.repository = repository;
         this.credentialRepository = credentialRepository;
+        this.agentTokens = agentTokens;
         this.channel = channel;
         this.projectGuard = projectGuard;
         this.audit = audit;
@@ -129,10 +134,27 @@ public class CollectTaskService {
                 original.options().credentialAlias(), original.options().jumpHosts(), original.options().items(),
                 original.options().perfDays(), original.options().concurrency(), original.options().samplingEnabled());
         Instant now = clock.instant();
+        String installToken = null;
+        UUID tokenId = null;
+        if ("agent".equals(original.method())) {
+            // Agent 批量下发的重试需要新的一次性安装令牌，不能沿用到期/已用完的原令牌。
+            installToken = TokenDigests.randomToken();
+            tokenId = Ids.uuidv7();
+            AgentInstallToken token = new AgentInstallToken(tokenId, tenantId, projectId, original.nodeId(),
+                    Math.max(1, failedTargets.size()), 0, now.plus(AgentInstallService.TOKEN_TTL), actor, now);
+            agentTokens.insert(token, TokenDigests.sha256Hex(installToken));
+        }
         CollectTask retry = new CollectTask(Ids.uuidv7(), tenantId, projectId, original.nodeId(),
                 retryName(original.name()), original.method(), failedTargets, options, CollectTaskStatus.PENDING, 0,
                 List.of(), actor, original.id(), now, now, null, null);
-        return persistAndDispatch(retry);
+        try {
+            return persistAndDispatch(retry, installToken);
+        } catch (RuntimeException e) {
+            if (tokenId != null) {
+                agentTokens.delete(tenantId, projectId, tokenId);
+            }
+            throw e;
+        }
     }
 
     /** 取消未结束的任务：向节点下发 TaskControl{action: cancel}，成功后将任务置为 cancelled */
@@ -172,13 +194,17 @@ public class CollectTaskService {
     }
 
     private CollectTask persistAndDispatch(CollectTask task) {
+        return persistAndDispatch(task, null);
+    }
+
+    private CollectTask persistAndDispatch(CollectTask task, String installToken) {
         repository.insert(task);
         try {
             CollectTaskOptions options = task.options();
             channel.dispatch(task.tenantId(), task.projectId(), task.nodeId(), new CollectTaskDispatch(
                     task.id().toString(), task.projectId().toString(), task.method(), task.targets(),
                     options.credentialAlias(), options.jumpHosts(), options.items(), options.perfDays(),
-                    options.concurrency(), task.createdBy().toString(), null, options.samplingEnabled()));
+                    options.concurrency(), task.createdBy().toString(), installToken, options.samplingEnabled()));
         } catch (RuntimeException e) {
             // 下发失败不保留任务记录（例如节点离线 50301）
             repository.delete(task.tenantId(), task.projectId(), task.id());
