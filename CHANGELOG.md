@@ -4,6 +4,9 @@
 
 ## [未发布]
 
+### 修复（Agent 批量下发回退与凭据约束）
+- **Agent 批量下发回退任务失败隔离与保留凭据约束（T3-02、D-03）** Agent 批量下发的主凭据与 SSH 跳板凭据必须为保留型凭据，使用 `autoDelete=true` 凭据返回 `40001`（字段 `credentialAlias` / `jumpHosts[i].credentialAlias`），前端凭据下拉禁用并提示、录入弹窗强制保留、提交前校验；节点上报 `skipped_agentless` 时自动创建无代理回退任务改为 `REQUIRES_NEW` 独立事务执行，失败只回滚该事务并写 `AGENT_DEPLOY` 失败审计（`result=failed`）与告警，不再把节点上报所在事务标记为 rollback-only 或关闭 gRPC 流，避免一条失败上报阻塞节点上传队列；补充 `AgentInstallServiceTest`、`AgentInstallIT` 与前端表单测试。说明：节点重启/重连后控制台不自动重发 `pending/running` 任务（自动重发存在重复执行风险），被重启打断的任务需在控制台取消后重新下发。
+
 ### 修复（分支审查问题）
 - **云同步清理保护用户数据与导入资源，主机合并处理 IP 冲突（T3-04、D-02）** 云 API 二次同步清理不再删除 `payload.source=customer_import` 的客户导入补齐资源；陈旧 `cloud_api` 主机存在评估、人工调整、风险或采样数据时不自动清理，其余主机仅清理采集派生数据（`deleteHost` 不再删除评估/调整/风险表）；自动清理写入审计动作 `CLOUD_SYNC_RECONCILE`（记录删除主机数、保留主机数与按类型删除资源数）。按 `instance_id` 命中已有主机后目标 IP 已被项目内其他主机占用时保留原 IP 并记录告警，避免 `(project_id, ip)` 唯一约束冲突导致整批 HostBatch 回滚。补充 `CollectTaskReportServiceTest`、`JdbcHostReportRepositoryTest`、`CloudSyncIT`（保留导入资源与含用户数据主机、清理审计）。
 - **删除采集任务接入审计（T2-07）** `DELETE /projects/{projectId}/collect-tasks/{taskId}` 写入审计动作 `COLLECT_TASK_DELETE`（记录任务名）；`AuditActions` 新增 `COLLECT_TASK_DELETE` 与 `CLOUD_SYNC_RECONCILE`；补充 `CollectTaskServiceTest` 审计断言。

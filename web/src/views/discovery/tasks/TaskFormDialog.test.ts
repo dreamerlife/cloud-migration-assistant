@@ -433,6 +433,60 @@ describe('新建采集任务弹窗', () => {
     expect(wrapper.emitted('update:modelValue')).toBeFalsy()
   })
 
+  it('Agent 批量下发拒绝自动删除型凭据', async () => {
+    credentialApi.list.mockResolvedValue([
+      {
+        alias: 'ssh-auto',
+        type: 'ssh_password',
+        nodeId: 'n1',
+        autoDelete: true,
+        createdAt: '2026-12-17T00:00:00Z',
+        updatedAt: '2026-12-17T00:00:00Z'
+      },
+      {
+        alias: 'ssh-keep',
+        type: 'ssh_password',
+        nodeId: 'n1',
+        autoDelete: false,
+        createdAt: '2026-12-17T00:00:00Z',
+        updatedAt: '2026-12-17T00:00:00Z'
+      }
+    ])
+    agentApi.deploy.mockResolvedValue({
+      deployTaskId: 't-agent',
+      agentlessTaskId: null,
+      tokenId: 'tok-2',
+      tokenExpiresAt: '2026-12-28T00:00:00Z',
+      supportedTargets: ['10.0.0.1'],
+      unsupportedSkipped: [],
+      unsupportedSkippedCount: 0,
+      agentlessFallbackCount: 0,
+      ebpfFallbackCount: 0
+    })
+    const wrapper = mountDialog()
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElRadioGroup' })[0].vm.$emit('update:modelValue', 'agent')
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElRadioGroup' })[1].vm.$emit('update:modelValue', 'deploy')
+    await flushPromises()
+
+    await selectByIndex(wrapper, 0, 'n1')
+    await selectByIndex(wrapper, 1, 'ssh-auto')
+    await wrapper.find('textarea[placeholder="10.0.0.1, 10.0.0.0/24, web-01"]').setValue('10.0.0.1')
+    await button(wrapper, '开始下发').trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Agent 批量下发需使用保留凭据'))
+    expect(agentApi.deploy).not.toHaveBeenCalled()
+
+    await selectByIndex(wrapper, 1, 'ssh-keep')
+    await button(wrapper, '开始下发').trigger('click')
+    await flushPromises()
+    expect(agentApi.deploy).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ credentialAlias: 'ssh-keep' })
+    )
+  })
+
   it('云 API 同步选择云厂商、地域与只读 AK 凭据', async () => {
     credentialApi.list.mockResolvedValue([
       {

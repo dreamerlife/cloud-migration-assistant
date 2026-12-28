@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -80,7 +81,7 @@ class AgentInstallServiceTest {
         guard = mock(ActiveProjectGuard.class);
         audit = mock(AuditService.class);
         service = new AgentInstallService(tokenRepo, hostRepo, controlRepo, taskRepo, credRepo, channel, guard,
-                audit, Clock.fixed(NOW, ZoneOffset.UTC), "10.0.0.10:8443", "https://cma.example.com/", false);
+                audit, Clock.fixed(NOW, ZoneOffset.UTC), "10.0.0.10:8443", "https://cma.example.com/", false, null);
     }
 
     @Test
@@ -211,6 +212,30 @@ class AgentInstallServiceTest {
     }
 
     @Test
+    void applyInstallReportsSwallowsFallbackCreationFailure() {
+        UUID sourceTaskId = UUID.randomUUID();
+        CollectTaskOptions options = new CollectTaskOptions("ssh-main",
+                List.of(new CollectTaskJumpHost("jump.example.com:22", "jump-key")), List.of(), 14, 20);
+        CollectTask sourceTask = new CollectTask(sourceTaskId, tenantId, projectId, nodeId,
+                "Agent 批量下发", "agent", List.of("10.0.1.4", "10.0.1.5"), options,
+                CollectTaskStatus.RUNNING, 50, List.of(), actor, null, NOW, NOW, NOW, null);
+        when(taskRepo.find(tenantId, projectId, sourceTaskId)).thenReturn(Optional.of(sourceTask));
+        when(credRepo.find(tenantId, projectId, "ssh-main")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "ssh-main", CredentialType.SSH_PASSWORD,
+                        nodeId, true, NOW, NOW)));
+        doThrow(new BizException(ErrorCode.CONFLICT, "自动删除凭据无法用于本次采集"))
+                .when(taskRepo).insert(any(CollectTask.class));
+
+        assertDoesNotThrow(() -> service.applyInstallReports(tenantId, projectId, nodeId, List.of(
+                new AgentInstallService.InstallReport(sourceTaskId.toString(), "10.0.1.5", "skipped_agentless",
+                        "PRD 3.2.2 不支持 CentOS 6.10", "CentOS", "6.10", "x86_64", "", false, null, ""))));
+        verify(channel, never()).dispatch(any(), any(), any(), any());
+        verify(audit).record(eq(tenantId), eq(actor), eq(projectId), eq(AuditActions.AGENT_DEPLOY),
+                eq(sourceTaskId.toString()), org.mockito.ArgumentMatchers.argThat(
+                        detail -> "failed".equals(detail.get("result"))));
+    }
+
+    @Test
     void applyInstallReportsSkipsFallbackWhenSourceTaskMissing() {
         when(hostRepo.findHostIdByTarget(eq(tenantId), eq(projectId), any())).thenReturn(Optional.empty());
         service.applyInstallReports(tenantId, projectId, nodeId, List.of(
@@ -249,7 +274,7 @@ class AgentInstallServiceTest {
     @Test
     void createInstallTokenRejectsBlankAddressWhenDefaultsNotConfigured() {
         AgentInstallService unconfigured = new AgentInstallService(tokenRepo, hostRepo, controlRepo, taskRepo,
-                credRepo, channel, guard, audit, Clock.fixed(NOW, ZoneOffset.UTC), "", "", false);
+                credRepo, channel, guard, audit, Clock.fixed(NOW, ZoneOffset.UTC), "", "", false, null);
         assertTrue(unconfigured.installInfo().serverAddr().isEmpty());
         BizException noServer = assertThrows(BizException.class, () -> unconfigured.createInstallToken(
                 tenantId, projectId, actor, new AgentInstallService.CreateTokenCommand(nodeId, 1, null,
@@ -273,6 +298,36 @@ class AgentInstallServiceTest {
                         new AgentInstallService.CreateTokenCommand(nodeId, 1, null, "ftp://cma.example.com")));
         assertEquals(ErrorCode.BAD_REQUEST, badConsole.errorCode());
         verify(tokenRepo, times(0)).insert(any(), any());
+    }
+
+    @Test
+    void deployRejectsAutoDeleteCredentialsForMainAndJump() {
+        when(credRepo.find(tenantId, projectId, "temp")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "temp", CredentialType.SSH_PASSWORD,
+                        nodeId, true, NOW, NOW)));
+        BizException main = assertThrows(BizException.class, () ->
+                service.deploy(tenantId, projectId, actor,
+                        new AgentInstallService.DeployCommand(
+                                nodeId, "ssh", List.of("10.0.1.4"), "temp", List.of(), 20, true)));
+        assertEquals(ErrorCode.BAD_REQUEST, main.errorCode());
+        assertTrue(main.getMessage().contains("保留"));
+
+        when(credRepo.find(tenantId, projectId, "ssh-main")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "ssh-main", CredentialType.SSH_PASSWORD,
+                        nodeId, false, NOW, NOW)));
+        when(credRepo.find(tenantId, projectId, "jump-temp")).thenReturn(Optional.of(
+                new CredentialMetadata(tenantId, projectId, "jump-temp", CredentialType.SSH_KEY,
+                        nodeId, true, NOW, NOW)));
+        BizException jump = assertThrows(BizException.class, () ->
+                service.deploy(tenantId, projectId, actor,
+                        new AgentInstallService.DeployCommand(nodeId, "ssh", List.of("10.0.1.4"),
+                                "ssh-main", List.of(new CollectTaskJumpHost("jump.example.com:22", "jump-temp")),
+                                20, true)));
+        assertEquals(ErrorCode.BAD_REQUEST, jump.errorCode());
+        assertTrue(jump.getMessage().contains("保留"));
+
+        verify(channel, never()).dispatch(any(), any(), any(), any());
+        verify(tokenRepo, never()).insert(any(), any());
     }
 
     @Test
