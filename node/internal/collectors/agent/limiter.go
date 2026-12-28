@@ -18,11 +18,23 @@ func MemoryLimitBytes(limitMB int) int64 {
 	return int64(float64(total) * memoryHeadroomFactor)
 }
 
+// WindowsAgentMemoryLimitBytes 为 Go 运行时预留总预算的 20%，其余工作集留给代码、栈和子进程。
+func WindowsAgentMemoryLimitBytes(limitMB int) int64 {
+	if limitMB <= 0 {
+		return 0
+	}
+	total := int64(limitMB) * 1024 * 1024
+	return total / 5
+}
+
 // ApplyMemoryLimit 通过 runtime/debug.SetMemoryLimit 施加软内存限制。
 // 返回实际应用的字节数与之前的上限（调用方可在退出时恢复）。
 func ApplyMemoryLimit(limitMB int) (applied int64, previous int64) {
+	return applyMemoryLimitBytes(MemoryLimitBytes(limitMB))
+}
+
+func applyMemoryLimitBytes(applied int64) (appliedBytes int64, previous int64) {
 	previous = debug.SetMemoryLimit(-1)
-	applied = MemoryLimitBytes(limitMB)
 	if applied > 0 {
 		debug.SetMemoryLimit(applied)
 	}

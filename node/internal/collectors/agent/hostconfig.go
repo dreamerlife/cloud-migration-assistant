@@ -5,11 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
 	"cma/node/internal/collectors/linux"
+	"cma/node/internal/collectors/windows"
 	"cma/node/internal/executor"
 	"cma/node/internal/whitelist"
 )
@@ -44,63 +45,30 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 
 // LocalCommandRunner 在 Agent 所在主机本机执行白名单只读命令，
 // 与无代理采集复用同一白名单与 payload 解析器（PRD 3.2.1 全部配置项）。
+// Linux 按 linux 白名单经 argv 直接执行（不经 shell）；Windows 按 windows 白名单经 PowerShell 执行。
 type LocalCommandRunner struct {
 	Timeout time.Duration
+	// BatchTimeout 批量执行一轮配置命令的超时（Windows；零值使用默认预算）。
+	BatchTimeout time.Duration
 }
 
-// Run 先按 Linux 白名单精确校验命令，再在本机执行（不经过 shell）。
+// Run 先按当前平台白名单精确校验命令，再在本机执行。
 func (r LocalCommandRunner) Run(ctx context.Context, command string, sudo bool) (executor.CommandResult, error) {
-	if err := whitelist.Check("linux", command, sudo); err != nil {
+	if err := whitelist.Check(localWhitelistOS, command, sudo); err != nil {
 		return executor.CommandResult{}, err
 	}
-	argv, err := SplitCommand(command)
-	if err != nil {
-		return executor.CommandResult{}, err
-	}
-	if len(argv) == 0 {
+	if strings.TrimSpace(command) == "" {
 		return executor.CommandResult{}, errors.New("agent: empty command")
 	}
 	timeout := r.Timeout
 	if timeout <= 0 {
-		timeout = 15 * time.Second
+		timeout = localCommandTimeout
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
-	bin := argv[0]
-	args := argv[1:]
-	if sudo {
-		bin = "sudo"
-		args = append([]string{"-n", argv[0]}, argv[1:]...)
-	}
-	cmd := exec.CommandContext(runCtx, bin, args...)
 	stdout := &limitedBuffer{limit: maxCommandOutputBytes}
 	stderr := &limitedBuffer{limit: maxCommandOutputBytes}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	err = cmd.Run()
-	res := executor.CommandResult{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes()}
-	if stdout.overflow || stderr.overflow {
-		return executor.CommandResult{ExitCode: 1, Stderr: []byte("output exceeds limit")}, nil
-	}
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			res.ExitCode = exitErr.ExitCode()
-			return res, nil
-		}
-		// 命令不存在时按 shell 语义返回 127，交由采集器记为 gap 而不是中止整次采集。
-		var execErr *exec.Error
-		if errors.As(err, &execErr) {
-			res.ExitCode = 127
-			if len(res.Stderr) == 0 {
-				res.Stderr = []byte("not found")
-			}
-			return res, nil
-		}
-		return res, err
-	}
-	return res, nil
+	return runLocalCommand(runCtx, command, sudo, stdout, stderr)
 }
 
 // SplitCommand 按空白切分命令，支持单引号与双引号包裹的参数（不含转义与 shell 展开）。
@@ -142,11 +110,15 @@ func SplitCommand(command string) ([]string, error) {
 }
 
 // CollectHostPayload 采集本机 PRD 3.2.1 配置项，输出与无代理采集一致的 payload_json（source=agent）。
-func CollectHostPayload(ctx context.Context, host string, now time.Time, runner executor.CommandRunner) ([]byte, error) {
-	c := linux.New(linux.Options{
-		Source: "agent",
-		Now:    func() time.Time { return now },
-	})
+// Linux 复用 linux 采集器；Windows 复用 windows 采集器（与 WinRM 采集字段一致），仅执行白名单只读 PowerShell。
+func (collector *Collector) CollectHostPayload(ctx context.Context, host string, now time.Time, runner executor.CommandRunner) ([]byte, error) {
+	nowFn := func() time.Time { return now }
+	var c executor.Collector
+	if runtime.GOOS == "windows" {
+		c = windows.New(windows.Options{Source: "agent", Now: nowFn, UDPRemoteMissing: !collector.udpObserved.Swap(false)})
+	} else {
+		c = linux.New(linux.Options{Source: "agent", Now: nowFn})
+	}
 	res, err := c.Collect(ctx, executor.Request{Target: host}, nil, runner)
 	if err != nil {
 		return nil, err

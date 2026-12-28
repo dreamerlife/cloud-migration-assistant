@@ -17,7 +17,7 @@ const (
 	CmdTCP              = `Get-NetTCPConnection | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,State,OwningProcess | ConvertTo-Json -Compress`
 	CmdUDP              = `Get-NetUDPEndpoint | Select-Object LocalAddress,LocalPort,OwningProcess | ConvertTo-Json -Compress`
 	CmdNetAdapter       = `Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "IPEnabled=True" | Select-Object Description,MACAddress,IPAddress,DefaultIPGateway,DNSServerSearchOrder | ConvertTo-Json -Compress -Depth 4`
-	CmdProcess          = `Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress`
+	CmdProcess          = `$owners=@{}; try { Get-Process -IncludeUserName -ErrorAction SilentlyContinue | ForEach-Object { $owners[$_.Id]=$_.UserName } } catch { $owners=@{} }; Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine,@{Name='User';Expression={$owners[[int]$_.ProcessId]}} | ConvertTo-Json -Compress`
 	CmdService          = `Get-CimInstance Win32_Service | Select-Object Name,DisplayName,State,StartMode,PathName | ConvertTo-Json -Compress`
 	CmdScheduledTask    = `Get-ScheduledTask | Select-Object TaskName,TaskPath,State | ConvertTo-Json -Compress`
 	CmdUninstall64      = `Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Select-Object DisplayName,DisplayVersion,Publisher,InstallDate | Where-Object { $_.DisplayName } | ConvertTo-Json -Compress`
@@ -32,3 +32,14 @@ const (
 	// 输出单行 JSON，供 60 秒无代理采样解析九项指标（不写目标机磁盘、不修改配置）。
 	CmdPerfSample = `[pscustomobject]@{ cpu = @(Get-CimInstance Win32_PerfRawData_PerfOS_Processor -ErrorAction SilentlyContinue | Select-Object Name,PercentIdleTime,Timestamp_Sys100NS); mem = @(Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue | Select-Object TotalVisibleMemorySize,FreePhysicalMemory); disk = @(Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk -ErrorAction SilentlyContinue | Select-Object Name,DiskReadsPerSec,DiskWritesPerSec,DiskReadBytesPerSec,DiskWriteBytesPerSec); net = @(Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface -ErrorAction SilentlyContinue | Select-Object Name,BytesReceivedPerSec,BytesSentPerSec); volumes = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" -ErrorAction SilentlyContinue | Select-Object DeviceID,Size,FreeSpace) } | ConvertTo-Json -Compress -Depth 4`
 )
+
+// ConfigCommands 返回一轮 Windows 配置采集（PRD 3.2.1）使用的全部白名单只读命令（按执行顺序去重）。
+// 供支持 BatchCommandRunner 的执行器一次性批量运行，避免为每条命令重复启动 PowerShell。
+func ConfigCommands() []string {
+	return []string{
+		CmdOS, CmdComputerSystem, CmdProcessor, CmdTimeZone, CmdTimeZoneFallback, CmdNTP,
+		CmdDiskDrive, CmdLogicalDisk, CmdVolume, CmdProcess, CmdService, CmdScheduledTask,
+		CmdUninstall64, CmdUninstall32, CmdIPAddress, CmdNetAdapter, CmdRoute, CmdTCP, CmdUDP,
+		CmdSmbMapping, CmdCerts, CmdIISSslBindings, CmdIISSites,
+	}
+}

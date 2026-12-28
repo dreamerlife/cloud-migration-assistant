@@ -110,6 +110,33 @@ jobs:
       - run: go vet ./...
       - run: go test -race -count=1 ./...
 
+  test-windows-agent:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: '${{ env.GO_VERSION }}', cache-dependency-path: node/go.mod }
+      - name: 检查 Windows PowerShell 安装脚本语法
+        shell: powershell
+        run: |
+          $script = Get-Content -Raw -Encoding UTF8 server/cma-discovery/src/main/resources/com/cma/discovery/api/agent-install.ps1
+          $errors = $null
+          $null = [Management.Automation.Language.Parser]::ParseInput($script, [ref]$null, [ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - name: 生成协议并运行 Windows 原生单测
+        shell: bash
+        run: |
+          curl -fsSL -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-win64.zip"
+          mkdir -p "$RUNNER_TEMP/protoc"
+          powershell -NoProfile -Command "Expand-Archive -Force -Path 'protoc.zip' -DestinationPath (Join-Path \$env:RUNNER_TEMP 'protoc')"
+          export PATH="$(cygpath -u "$(go env GOPATH)")/bin:$PATH"
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@${{ env.PROTOC_GEN_GO_VERSION }}
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@${{ env.PROTOC_GEN_GO_GRPC_VERSION }}
+          "$RUNNER_TEMP/protoc/bin/protoc.exe" -I proto --go_out=node --go_opt=module=cma/node --go-grpc_out=node --go-grpc_opt=module=cma/node proto/cma/node/v1/node.proto
+          cd node
+          CGO_ENABLED=0 go test -count=1 ./cmd/cma-agent ./internal/collectors/agent ./internal/collectors/agentinstall ./internal/collectors/windows
+
   test-web:
     needs: [lint-web]
     runs-on: ubuntu-latest
@@ -159,6 +186,7 @@ jobs:
             server/node-dist/cma-node-linux-arm64
             server/node-dist/cma-agent-linux-amd64
             server/node-dist/cma-agent-linux-arm64
+            server/node-dist/cma-agent-windows-amd64.exe
           if-no-files-found: error
 
   # ---------- scan ----------
@@ -188,7 +216,7 @@ jobs:
 
   # ---------- build ----------
   images:
-    needs: [test-java, test-go, test-web, build-db-sync, build-node-dist, lint-scripts, scan]
+    needs: [test-java, test-go, test-windows-agent, test-web, build-db-sync, build-node-dist, lint-scripts, scan]
     runs-on: ubuntu-latest
     permissions: { contents: read, packages: write }
     strategy:
@@ -249,7 +277,7 @@ jobs:
   # 分支保护只需把这一项设为必需检查
   ci-ok:
     if: always()
-    needs: [lint-web, lint-java, lint-go, lint-scripts, test-java, test-go, test-web, build-db-sync, build-node-dist, scan, images]
+    needs: [lint-web, lint-java, lint-go, lint-scripts, test-java, test-go, test-windows-agent, test-web, build-db-sync, build-node-dist, scan, images]
     runs-on: ubuntu-latest
     steps:
       - name: 汇总结果

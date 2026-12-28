@@ -89,7 +89,7 @@ chmod 600 "$CA_DIR/ca.key"
 | `ssh_insecure_ignore_host_key` | `false` | 显式跳过 SSH 主机密钥校验，**仅用于测试/临时环境**；启用时节点日志输出告警，生产环境不得开启 |
 | `agent_server_addr` | 由 `console` 推导 | Agent 批量安装时写入目标主机 `--server` 的采集节点地址 `host:8443`；留空时取 `console` 主机 + `:8443`（T3-02） |
 | `agent_install_console` | 由 `console` 主机推导 | 目标主机可达的控制台地址（Agent 安装脚本与二进制下载）；留空时取 `https://<console 主机>`（不沿用 gRPC 端口 9090，T3-02） |
-| `agent_install_insecure` | `false` | 目标主机下载 Agent 时跳过控制台证书校验，**仅限自签证书的私有化部署**（T3-02） |
+| `agent_install_insecure` | `false` | 仅 Linux 目标下载 Agent 时跳过控制台证书校验，**仅限自签证书的私有化部署**（T3-02） |
 | `agent_tls_cert` / `agent_tls_key` / `agent_tls_ca` | 沿用 `cert` / `key` / `ca` | AgentService（8443）服务端证书、私钥与校验 Agent 客户端证书的 CA；`agent_listen` 设为 `off` 可关闭监听（T3-03） |
 
 节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。节点 gRPC keepalive 固定为 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`（ADR-09 第 5 节），用于发现半开连接；控制台侧对应放行配置见下文「节点网关 keepalive」。
@@ -119,6 +119,7 @@ Windows WinRM 采集器（T2-05）：使用节点 vault 中的 `winrm_password` 
 - 排查可用 `sqlite3 /var/lib/cma/upload.db 'select count(*), min(seq), max(seq) from upload_queue'`。
 - 任务检查点（T2-06）：同一 `upload.db` 中的 `task_checkpoint` 表保存未完成任务已成功主机列表（`task_id`、`completed` 主机、`updated_at`），用于任务中断后从中断处续跑并跳过已成功主机；任务取消时保留，任务完成/失败后删除；排查可用 `sqlite3 /var/lib/cma/upload.db 'select task_id, updated_at from task_checkpoint'`。
 - 无代理采样作业（A-03）：同一 `upload.db` 中的 `perf_sampler_job` 表按 `sampling_id` 保存逐主机采样作业（目标、方法、主凭据与跳板别名及版本、周期与授权截止、版本、状态、下次执行时间、最近成功时间、失败次数与待补发回执标记，**不含任何凭据明文**）；节点重启后自动恢复未到期作业，终态记录保留 7 天后清理。调度默认并发 20、周期 60 秒按 `sampling_id` 错峰、单轮硬超时 30 秒、可恢复失败退避 60 秒/5 分钟/15 分钟、活动作业上限 500（超限返回 `failed/capacity_exceeded`）。参数当前为节点内置默认值，无需配置；排查可用 `sqlite3 /var/lib/cma/upload.db 'select sampling_id, updated_at from perf_sampler_job'`。
+- 指标聚合持久化（B-07 补齐）：同一 `upload.db` 中的 `metric_open_bucket` 表保存未封口/已封口的 1 分钟指标桶（主机、指标、分钟起点、`sampling_id`、`source`、`sum/max/count`、是否已封口及已吸收观测指纹），`queue_meta.aggregator_watermark` 保存已封口水位；未封口桶随样本增量写入，封口入队（`MetricBatch` 分配 `seq`）、桶状态更新与水位推进在同一事务提交。节点异常退出重启后恢复未封口桶并封口上报，已入队消息按原序号续传；已封口桶保留 `MaxLateDrop + 10 分钟` 用于迟到补采按指纹合并。排查可用 `sqlite3 /var/lib/cma/upload.db 'select count(*), sum(sealed) from metric_open_bucket'`。
 - 控制台采样调度（A-04）：`SamplingScheduler` 每 `cma.discovery.sampling-tick-ms`（默认 30000 毫秒）逐租户推进到期/授权耗尽、在线复核续期（签发满 30 分钟、凭据版本与保留型校验）并补发未确认的 `start_sampling` / `stop_sampling`；采样相关新增配置仅此内部调度间隔，未新增部署环境变量。
 - 离线授权耗尽后暂停采样。重连时，控制台仅对原周期内的活动作业复核项目可写、节点在线、主机归属及全部凭据版本与保留策略。复核通过且新版授权持久化成功后才可恢复，截止时间不超过原采样周期。握手本身不会延长离线授权。
 
@@ -152,7 +153,7 @@ f=$(mktemp) && curl -fsSL 'https://<控制台>/api/v1/public/nodes/install.sh' -
 rm -f "$f"
 ```
 
-- 分发包只放在控制台镜像的 `node-dist` 目录（`cma.node-gateway.node-dist-dir`，默认相对工作目录 `node-dist`，镜像内为 `/app/node-dist`），SaaS 与私有化都从控制台获取，不依赖外网；`make node-dist` 同时构建 `cma-node-linux-{amd64,arm64}` 与 `cma-agent-linux-{amd64,arm64}`（T3-02）。
+- 分发包只放在控制台镜像的 `node-dist` 目录（`cma.node-gateway.node-dist-dir`，默认相对工作目录 `node-dist`，镜像内为 `/app/node-dist`），SaaS 与私有化都从控制台获取，不依赖外网；`make node-dist` 同时构建 `cma-node-linux-{amd64,arm64}` 与 `cma-agent-linux-{amd64,arm64}`、`cma-agent-windows-amd64.exe`（T3-02、B-05）。
 - 控制器节点需为 Linux amd64 / arm64，且具备 `curl`、`sha256sum`（或 `shasum`）与 `sudo`（或 root）。
 - 控制台使用自签证书时勾选「跳过校验」：命令中的 `curl` 增加 `-k`，安装脚本向 `cma-node register` 传入 `--insecure`，并跳过安装包下载的证书校验。
 - 注册成功后脚本写入 `/etc/systemd/system/cma-node.service`（`ExecStart=/usr/local/bin/cma-node --mode <collect|migrate> --config <config>`，`Restart=always`），执行 `daemon-reload`、`enable` 并重启服务；无 systemd 时打印手动启动命令。`--mode` 由页面按所选节点模式传入，服务日志用 `journalctl -u cma-node -f` 查看。
@@ -258,7 +259,7 @@ grpc:
 限流、失败重试（3 次指数退避）与 API 版本锁定已内置，无需额外配置；实测冒烟测试通过 `CMA_CLOUD_REAL_TEST=1` 启用，另可用 `CMA_CLOUD_REAL_PROVIDER=aliyun|huawei|tencent|ctyun` 只测单家云。
 ## Agent 配置（`cma-agent` 启动参数，T0-07 / T3-01，ADR-10）
 
-Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443：首次使用安装令牌调用 `AgentService.Enroll` 换取客户端证书（私钥不离开 Agent 主机），随后以 mTLS 调用 `AgentService.Report`（T3-01 上报、T3-03 采集节点 8443 mTLS 接入与令牌换证）。当前实现面向 Linux（procfs / sock_diag / eBPF，x86_64 与 ARM64）；Windows 主机由无代理 WinRM 采集覆盖。
+Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端口，主动连接采集节点 TCP 8443：首次使用安装令牌调用 `AgentService.Enroll` 换取客户端证书（私钥不离开 Agent 主机），随后以 mTLS 调用 `AgentService.Report`（T3-01 上报、T3-03 采集节点 8443 mTLS 接入与令牌换证）。Linux 实现面向 procfs / sock_diag / eBPF（x86_64 与 ARM64）；Windows 实现已补齐性能采样、连接/进程采集、本机配置采集、Windows Service 托管、构建分发与批量安装（B-01～B-06：Win32 计数器 + `GetExtendedTcpTable` + PowerShell 白名单 + `install.ps1`）；真实 Windows 矩阵验收见 B-07。
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
@@ -271,14 +272,16 @@ Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端�
 | `--config-dir` | （空） | Agent 配置目录（CA、证书、私钥、安装令牌，安装脚本默认 `/etc/cma-agent`）；远程 `uninstall` 时清理 |
 | `--token-file` | （空） | 安装令牌文件路径（T3-02 安装脚本写入 `/etc/cma-agent/token`，权限 600）；仅读入内存，不写日志，T3-03 用于换取 Agent 证书 |
 | `--service-unit` | （空） | systemd 服务单元文件路径；远程 `uninstall` 时删除并执行 `systemctl daemon-reload` |
+| `--install-service` | `false` | Windows：注册/更新自动启动服务 `CmaAgent`（需管理员），其余参数写入服务启动命令并剔除该标志；非 Windows 返回错误 |
+| `--uninstall-service` | `false` | Windows：停止并删除服务 `CmaAgent`（需管理员）；非 Windows 返回错误 |
 | `--config-interval` | `5m` | 本机 PRD 3.2.1 配置项采集上报间隔；`0` 关闭 |
-| `--disk-path` | `/` | 磁盘使用率（`disk_used`）采样挂载点 |
+| `--disk-path` | （空） | 磁盘使用率（`disk_used`）采样位置；为空时 Linux/darwin 使用 `/`，Windows 使用 `C:\` |
 | `--interval` | `10s` | 性能采样间隔（CPU / 内存 / 磁盘 IOPS 与吞吐 / 磁盘使用率 / 网络收发 9 类指标） |
-| `--poll-interval` | `1s` | `/proc/net/tcp{,6}`、`/proc/net/udp{,6}` + netlink `sock_diag` 连接轮询间隔；CPU 自限触发时自动放大（最大 4 倍） |
+| `--poll-interval` | `1s` | 连接轮询间隔（Linux/darwin：`/proc/net/tcp{,6}`、`/proc/net/udp{,6}` + netlink `sock_diag`；Windows：`GetExtendedTcpTable` / `GetExtendedUdpTable`）；CPU 自限触发时自动放大（最大 4 倍） |
 | `--enable-ebpf` | `true` | 内核 ≥ 4.18 且具备 BTF/权限时启用 eBPF（`raw_tracepoint/inet_sock_set_state`）补充捕获短连接；加载或运行失败自动回退轮询并在能力结构上报原因 |
 | `--disable-sock-diag` | `false` | 禁用 netlink `sock_diag`，仅使用 `/proc/net` |
 | `--cpu-limit` | `2` | CPU 自限百分比（100 = 1 核）；基于进程 CPU 时间自适应放大轮询间隔 |
-| `--memory-limit-mb` | `100` | 进程内存上限 MB；通过 `runtime/debug.SetMemoryLimit` 按 85% 设置 GOMEMLIMIT 软限制并保留二进制与运行时余量 |
+| `--memory-limit-mb` | `100` | Agent 与 PowerShell 子进程合计内存上限 MB（PRD 内存上限，不随修复提高）：Linux/darwin 为进程 GOMEMLIMIT（85% 软限制）；Windows 为进程树共享预算，Go 软限取总预算的 20%，每进程工作集按总预算的 96% 分四份（默认每进程 24 MiB）。实际合计以进程树采样为准 |
 | `--short-conn-threshold` | `5s` | 短连接判定阈值（观测时长 ≤ 该值计为短连接） |
 | `--dedupe-window` | `5s` | 轮询与 eBPF 事件去重窗口 |
 | `--retention` | `60s` | 已关闭连接记录在内存中的保留时长（限制长期运行内存增长） |
@@ -286,6 +289,8 @@ Agent 为单文件无运行时依赖程序（`CGO_ENABLED=0`），不监听端�
 | `--duration` / `--events-out` / `--summary-out` / `--proc-net-dir` / `--cpuprofile` | — | 验证与自测参数：最长运行时长、事件 JSONL、汇总 JSON、`/proc/net` 目录、CPU profile |
 
 Agent 运行条件（能力上报字段）：内核 ≥ 4.18 且内核提供 BTF（`/sys/kernel/btf/vmlinux`）并具备 `CAP_BPF`/`CAP_SYS_ADMIN`（或 root）时 `ebpf.active=true`、`mode="ebpf+poll"`；否则 `mode="poll"`、`fallback=true` 并给出 `fallback_reason`。eBPF 挂载点为 `raw_tracepoint/inet_sock_set_state`，加载器自动兼容 3 参数（sk, oldstate, newstate）与 4 参数（sk, other, oldstate, newstate）两种 tracepoint 签名。最小内核（4.18 但无 BTF）与 < 4.18 内核（如 CentOS 7 3.10）自动仅用轮询，短连接捕获率会低于 eBPF 模式（见 ADR-10）。
+
+Windows 版（B-01～B-04）：性能指标按实际枚举的物理磁盘和网卡 LUID 分别差分后汇总（设备集合变化或部分读取失败时跳过对应组并重新预热，不补零。首轮 `mem`/`disk_used`，次轮起 `cpu` 与磁盘/网络速率，计数器回退时重建基线）；连接通过 `GetExtendedTcpTable` 采集（`mode="poll"`、`fallback=true`、`fallback_reason="windows_no_ebpf"`）；`GetExtendedUdpTable` 仅返回本地端点与 `OwningPid`（无远端地址），本地端点本身不入库。Agent 只读订阅启动后 Windows 安全日志已有的 5156 UDP 事件，首次主动读取，再由通知驱动，每轮最多 64 条，读取后继续分批枚举至无新数据，仅上报 10 秒内且方向、地址、端口和 PID 可核对的远端。不会开启审计或改动策略，也不留存原始日志。没有匹配记录时配置上报 `udp_remote` 缺失，主机仍标记「依赖不完整」。本机配置项由 `windows` 采集器生成 `source=agent` payload（与 WinRM 字段一致，默认每 5 分钟）：`LocalCommandRunner.RunBatch`（`executor.BatchCommandRunner`）逐条按 Windows 白名单精确校验后，系统版本、主机名、可见物理内存和逻辑处理器数量优先使用系统 API 及只读注册表，读取失败时回到 CIM。其余只读命令合并进少量 `powershell.exe -EncodedCommand` 进程批量执行（每条命令输出与退出码独立成帧，批量失败自动回退逐条执行），单轮采集不重入且首轮错峰；进程名/启动参数按 PID + 创建时间缓存（60 秒），每条连接转换内按 PID 去重。CPU 自限使用 `GetProcessTimes` 调节轮询；Windows 按单核百分比配置 CPU，Go 并行度限制为 1。处理器数量不超过单组位宽时，作业内的 Agent 及其子进程共用进程获准使用的一个逻辑核。Job Object 按目标的 50% 设置调度速率，预留调度突发空间。5 秒滚动预算使用作业累计 CPU，保留乱序采样前的有效历史，子进程运行时只保留一个预算采样源。工作集按 Agent、PowerShell 和各自的控制台宿主分配，默认每进程 24 MiB。Job 限额不等于实测达标，需同时核对进程树和滚动窗口。不采用会计算地址空间保留量的提交内存硬限额，避免真实 RSS 未超限时误报 OOM。限额无法应用时不启动采集。Windows 本机配置命令单条超时 90 秒、批量超时 4 分钟，进程所属用户不可读时记录 `process_owner` 缺失；服务名 `CmaAgent`（SCM Stop/Shutdown 取消运行上下文并优雅退出），远程 `stop` 禁用服务启动并停止服务，远程 `uninstall` 先验证 `work`/`config`/`bin` 三个目录的 `.cma-agent` 归属标记，禁用并标记删除服务，清理已知文件（证书/私钥/令牌/CA）、`install-*` 回滚备份、空目录，程序目录中正在运行的 EXE 由退出后的隐藏清理进程删除并在目录为空时移除归属标记与目录；目录仍有客户文件时保留目录与归属标记以便直接重装且不误删。控制指令按 Agent 安装实例隔离、默认有效期 120 秒，执行结果经 `AgentReport.control_result` 回传。Windows 服务首次收到成功的 mTLS 上报确认后将当前 PID 写入工作目录的 `online`，供安装器确认本次启动成功。
 
 上报与远程控制（T3-01）：
 
@@ -312,7 +317,11 @@ WantedBy=multi-user.target
 
 Agent 安装与分发（T3-02）：
 
-- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认空）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认空）用于生成一键安装命令的默认值，`cma.agent.default-insecure`（`CMA_AGENT_DEFAULT_INSECURE`，默认 `false`）控制是否默认附带 `curl -k` 与 `--insecure`，compose 与 Helm 已同步；页面生成命令时始终以当前 `window.location.origin` 作为控制台地址并可在表单确认/修改「Agent 接入地址」，控制台未配置任一地址时不会回退到 `127.0.0.1` 而是要求填写（`40001`）。`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`，镜像内为 `/app/node-dist`）为 Agent 二进制目录。AWS 部署示例：`CMA_AGENT_DEFAULT_SERVER_ADDR=<采集节点可达地址>:8443`、`CMA_AGENT_DEFAULT_CONSOLE_URL=https://<控制台公网域名>`、自签控制台设置 `CMA_AGENT_DEFAULT_INSECURE=true`。
+- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认空）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认空）用于生成一键安装命令的默认值，`cma.agent.default-insecure`（`CMA_AGENT_DEFAULT_INSECURE`，默认 `false`）仅控制 Linux 是否默认附带 `curl -k` 与 `--insecure`，compose 与 Helm 已同步；页面生成命令时始终以当前 `window.location.origin` 作为控制台地址并可在表单确认/修改「Agent 接入地址」，控制台未配置任一地址时不会回退到 `127.0.0.1` 而是要求填写（`40001`）。`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`，镜像内为 `/app/node-dist`）为 Agent 二进制目录。AWS 部署示例：`CMA_AGENT_DEFAULT_SERVER_ADDR=<采集节点可达地址>:8443`、`CMA_AGENT_DEFAULT_CONSOLE_URL=https://<控制台公网域名>`、自签控制台设置 `CMA_AGENT_DEFAULT_INSECURE=true`。
 - 一键安装脚本 `GET /api/v1/public/agents/install.sh` 参数：`--token <安装令牌>`（必填，7 天有效）、`--server <采集节点 host:8443>`（必填）、`--console <控制台地址>`（必填）、`--host-ip <主机 IP>`（可选，缺省自动探测 `hostname -I` / `ip -4 addr` 首个全局 IP，探测失败要求显式指定）、`--work-dir`（默认 `/var/lib/cma-agent`）、`--config-dir`（默认 `/etc/cma-agent`）、`--proxy`、`--insecure`。脚本下载 `cma-agent-linux-<arch>` 并校验 SHA-256，安装到 `/usr/local/bin/cma-agent`，写入 `/etc/cma-agent/token`（0600）、`/etc/cma-agent/ca.crt`（控制台 CA，0644）与 `cma-agent.service`（`--collector`、`--tls --tls-ca /etc/cma-agent/ca.crt --tls-cert /etc/cma-agent/agent.crt --tls-key /etc/cma-agent/agent.key`、`--host-ip`、`--token-file`、`--work-dir`、`--config-dir`、`--service-unit`，`Restart=on-failure`）。
+- Windows 一键命令直接粘贴到管理员 x64 Windows PowerShell。要求目标信任控制台 HTTPS 证书，私有 CA 需预先纳入系统信任。HTTP 控制台只返回 Linux 命令。Windows 拒绝 `-Insecure`，不会绕过校验。脚本与 CA 依赖原样保留的 `X-Content-SHA256`，反向代理不得改写正文或过滤该响应头。EXE 仍按 `.sha256` 校验。所有下载禁止重定向。
+- `GET /api/v1/public/agents/install.ps1` 参数为 `-Token`、`-Server`、`-Console`，可选 `-HostIP`、`-Proxy`、`-ConfigDir`、`-WorkDir`。默认程序目录 `%ProgramFiles%\CmaAgent`，配置目录 `%ProgramData%\CmaAgent`，工作目录位于配置目录下的 `work`。仅允许本机专属绝对路径，拒绝根、重解析点、未标记的已有目录及不匹配的服务。目录 DACL 限定为 SYSTEM、Administrators，验证后才写入令牌、CA 和私钥。自定义 Linux 工作和配置目录也须由安装器创建并持有归属标记。
+- 安装或覆盖升级前以临时 EXE 执行能力预检。旧服务停止后才替换程序，等待 45 秒以内本次启动进程的首个成功上报。超时或失败恢复前一版本文件和服务配置。若回滚本身失败，保留受限的 `install-*` 备份供管理员恢复，可能包含密钥，禁止外发。WinRM 安装任务默认单机 3 分钟上限，普通无代理采集仍为 30 秒。
+- Windows Server 2012 R2 是产品兼容目标。Go 1.26 的[官方 Windows Server 支持下限](https://go.dev/wiki/MinimumRequirements#windows)为 2016。交叉编译与 2022 原生单测不能代替 2012 R2 实机验证。旧系统预检失败时不替换现有服务，不将失败报告为安装成功。
 - Agent 启动时若 `--tls` 且证书缺失或 7 天内过期，自动用 `--token-file` 中的安装令牌生成密钥与 CSR（CN=`agent:<host_ip>`），经采集节点 8443 `AgentService.Enroll` 转发控制台校验令牌并由**控制台内置 CA** 签发客户端证书（有效期 1 年；节点不持有 CA 私钥），校验证书链与密钥配对后写入 `--tls-cert`/`--tls-key`；失败按 5s→30s 退避重试。节点 `agent_listen`（默认 `:8443`）使用 `cert`/`key`/`ca`（或 `agent_tls_*` 覆盖）提供 TLS，`VerifyClientCertIfGiven`：Enroll 允许无客户端证书，Report 强制校验 `agent:<host_ip>` 客户端证书并拒绝无证/伪造/过期证书；Report 的主机配置与能力写入 `HostBatch(source=agent)`（回退时控制台写 `agent_mode/agent_fallback` 并追加「依赖不完整」标记），连接转 `ConnectionBatch`，指标交节点侧聚合器（T3-11，1 分钟桶 avg/max、≤5000 点/批）并经本地队列转发 `MetricBatch`（历史补采走 `Backfill`）。
-- 批量下发 `POST /projects/{projectId}/agents/deploy` 创建 `method=agent` 任务，节点按 vault 凭据类型经 SSH/WinRM 探测目标系统后执行同一安装脚本与 `cma-agent --capabilities`，结果经 `AgentInstallBatch` 回传：回退轮询的主机写 `host.agent_mode/agent_fallback` 并在 `flags` 追加「依赖不完整」；3.2.2 不支持或 Windows 原生 Agent 未实现的主机自动跳过并创建无代理回退任务（T3-02）。
+- 批量下发 `POST /projects/{projectId}/agents/deploy` 创建 `method=agent` 任务，节点按 vault 凭据类型经 SSH/WinRM 探测目标系统后执行同一安装脚本与 `cma-agent --capabilities`，结果经 `AgentInstallBatch` 回传：回退轮询的主机写 `host.agent_mode/agent_fallback` 并在 `flags` 追加「依赖不完整」；3.2.2 不支持的主机（CentOS/RHEL 6 及更早、Windows Server 2008 R2 及更早、32 位）自动跳过并创建无代理回退任务；受支持 Windows 经 WinRM 执行 `install.ps1`，确认首次上报且 `cma-agent.exe --capabilities` 通过后上报 `installed`（B-06）。

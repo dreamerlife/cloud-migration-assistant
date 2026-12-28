@@ -21,6 +21,9 @@ public interface NodeTaskReportSink {
     /** 逐主机采样状态上报（SamplingReport，A-04） */
     void samplingReport(NodeRecord node, SamplingReportReport report);
 
+    /** Agent 控制指令执行结果（AgentControlResult，B-04）：由 Agent 经采集节点回传控制台落库 */
+    void agentControlResult(NodeRecord node, AgentControlResultReport report);
+
     /** 任务状态与进度（TaskEvent） */
     record TaskEventReport(String taskId, String status, int percent, List<HostFailureReport> failures) {
 
@@ -52,4 +55,8 @@ public interface NodeTaskReportSink {
     /** 逐主机采样状态（SamplingReport，A-04） */
     record SamplingReportReport(String samplingId, long revision, String status, Instant lastSampledAt,
                                 int failureCount, String failureReason) {}
+
+    /** Agent 控制指令执行结果（AgentControlResult，B-04） */
+    record AgentControlResultReport(String controlId, String instanceId, String action, boolean ok,
+                                    String error, Instant executedAt, String hostIp) {}
 }

@@ -149,6 +149,7 @@ func runSession(args []string) {
 	if *mode == "collect" {
 		metricAgg = aggregator.New(aggregator.Options{
 			Enqueuer: queue,
+			Store:    queueAggregatorStore{queue: queue},
 			Logf:     log.Printf,
 		})
 		aggDone = make(chan struct{})
@@ -197,8 +198,13 @@ func runSession(args []string) {
 				}
 			}
 			if control := msg.GetAgentControlRequest(); control != nil && agentSrv != nil {
-				agentSrv.QueueControl(control.GetHostIp(), control.GetAction())
-				log.Printf("agent server: queued control %q for %s", control.GetAction(), control.GetHostIp())
+				if agentSrv.QueueControl(control.GetHostIp(), control.GetAction(), control.GetControlId(),
+					control.GetIssuedAt(), control.GetExpiresAt()) {
+					log.Printf("agent server: queued control %q (id=%s) for %s", control.GetAction(), control.GetControlId(), control.GetHostIp())
+				} else {
+					log.Printf("agent server: control %q (id=%s) for %s rejected: no active agent instance or expired",
+						control.GetAction(), control.GetControlId(), control.GetHostIp())
+				}
 			}
 			if body, ok := msg.GetBody().(*nodev1.ConsoleMessage_CollectTask); ok {
 				task := executor.FromProto(body.CollectTask)

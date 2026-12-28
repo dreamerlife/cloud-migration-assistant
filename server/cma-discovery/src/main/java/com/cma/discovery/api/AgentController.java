@@ -82,4 +82,15 @@ public class AgentController {
                 agentInstallService.controlAgent(principal.tenantId(), projectId, principal.userId(),
                         request.hostId(), request.action())));
     }
+
+    /** 查询远程控制指令状态与 Agent 回传的执行结果（issued / completed / failed / expired） */
+    @GetMapping("/control/{controlId}")
+    @RequirePerm(Permission.WORKBENCH)
+    public ApiResponse<AgentDtos.ControlStatusResponse> controlStatus(
+            @AuthenticationPrincipal TenantAware principal,
+            @PathVariable UUID projectId,
+            @PathVariable UUID controlId) {
+        return ApiResponse.ok(AgentDtos.ControlStatusResponse.of(
+                agentInstallService.controlStatus(principal.tenantId(), projectId, controlId)));
+    }
 }

@@ -331,7 +331,8 @@ describe('新建采集任务弹窗', () => {
       expiresAt: '2026-12-28T00:00:00Z',
       maxUses: 100,
       serverAddr: '127.0.0.1:8443',
-      installCommand: 'curl -fsSL http://console/api/v1/public/agents/install.sh | sudo bash -s -- --token plain-token'
+      installCommand: 'curl -fsSL http://console/api/v1/public/agents/install.sh | sudo bash -s -- --token plain-token',
+      installCommandWindows: "& { Invoke-WebRequest 'https://console/api/v1/public/agents/install.ps1'; run -Token 'plain-token' }"
     })
     const wrapper = mountDialog()
     await flushPromises()
@@ -350,10 +351,39 @@ describe('新建采集任务弹窗', () => {
       insecure: false
     })
     expect(message.success).toHaveBeenCalledWith('安装命令已生成')
-    const commandArea = wrapper.find<HTMLTextAreaElement>('textarea[readonly]')
-    expect(commandArea.element.value).toContain('--token plain-token')
+    const commandAreas = wrapper.findAll<HTMLTextAreaElement>('textarea[readonly]')
+    expect(commandAreas).toHaveLength(2)
+    expect(commandAreas[0].element.value).toContain('--token plain-token')
+    expect(commandAreas[1].element.value).toContain('/api/v1/public/agents/install.ps1')
+    expect(commandAreas[1].element.value).toContain("-Token 'plain-token'")
+    expect(wrapper.findAll('.el-form-item__label').map((label) => label.text())).toEqual(
+      expect.arrayContaining(['Linux', 'Windows'])
+    )
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    try {
+      await button(wrapper, '复制 Linux').trigger('click')
+      await button(wrapper, '复制 Windows').trigger('click')
+      await flushPromises()
+      expect(writeText.mock.calls).toEqual(commandAreas.map((area) => [area.element.value]))
+    } finally {
+      vi.unstubAllGlobals()
+    }
     expect(wrapper.text()).toContain('2026-12-28')
     expect(button(wrapper, '完成')).toBeTruthy()
+  })
+
+  it('Windows 安装命令不可用时禁用复制并保留 Linux 命令', async () => {
+    agentApi.createInstallToken.mockResolvedValue({ installCommand: 'linux', installCommandWindows: '' })
+    const wrapper = mountDialog()
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElRadioGroup' })[0].vm.$emit('update:modelValue', 'agent')
+    await flushPromises()
+    await button(wrapper, '生成命令').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('textarea[readonly]')).toHaveLength(1)
+    expect(button(wrapper, '复制 Windows').attributes('disabled')).toBeDefined()
+    expect(button(wrapper, '复制 Linux').attributes('disabled')).toBeUndefined()
   })
 
   it('Agent 批量下发展示不支持系统跳过与能力回退统计', async () => {

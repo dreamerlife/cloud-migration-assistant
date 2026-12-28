@@ -18,12 +18,18 @@ import (
 type collectState struct {
 	ctx          context.Context
 	exec         executor.CommandRunner
+	batch        map[string]executor.CommandResult
 	payload      *Payload
 	now          time.Time
 	processNames map[int]string
 }
 
 func (s *collectState) run(command string) (executor.CommandResult, error) {
+	if s.batch != nil {
+		if res, ok := s.batch[command]; ok {
+			return res, nil
+		}
+	}
 	return s.exec.Run(s.ctx, command, false)
 }
 
@@ -71,9 +77,23 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 		return executor.CollectResult{}, errors.New("windows: command runner required")
 	}
 	now := c.opts.Now().UTC()
-	payload := &Payload{SchemaVersion: SchemaVersion, CollectedAt: now.Format(time.RFC3339), Source: "winrm"}
-	state := &collectState{ctx: ctx, exec: exec, payload: payload, now: now, processNames: map[int]string{}}
+	source := c.opts.Source
+	payload := &Payload{SchemaVersion: SchemaVersion, CollectedAt: now.Format(time.RFC3339), Source: source}
+	// 执行器支持批量时，一轮配置采集合并为少量 PowerShell 调用（本机 Agent），
+	// 避免为空闲的兜底查询（时区回退、Get-Volume）额外启动进程；批量失败时回退逐条执行。
+	var batch map[string]executor.CommandResult
+	if runner, ok := exec.(executor.BatchCommandRunner); ok {
+		if results, err := runner.RunBatch(ctx, ConfigCommands()); err == nil {
+			batch = results
+		} else {
+			c.opts.Logf("windows: batch config commands failed, falling back to individual commands: %v", err)
+		}
+	}
+	state := &collectState{ctx: ctx, exec: exec, batch: batch, payload: payload, now: now, processNames: map[int]string{}}
 
+	if c.opts.UDPRemoteMissing {
+		state.gap("udp_remote", "当前采集周期没有可核对的 UDP 远端记录")
+	}
 	for _, step := range []func(*collectState) error{
 		collectSystem, collectResources, collectSoftware, collectNetwork, collectStorage, collectWeb,
 	} {
@@ -87,7 +107,7 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 		return executor.CollectResult{}, fmt.Errorf("windows: encode payload: %w", err)
 	}
 	host := executor.HostRecord{
-		IP: req.Target, Hostname: payload.System.Hostname, Source: "winrm", PayloadJSON: data, CollectedAt: now,
+		IP: req.Target, Hostname: payload.System.Hostname, Source: source, PayloadJSON: data, CollectedAt: now,
 	}
 	connections := make([]executor.Connection, 0, len(payload.Network.Connections))
 	for _, conn := range payload.Network.Connections {
@@ -337,18 +357,28 @@ func collectSoftware(s *collectState) error {
 			ProcessId   int
 			Name        string
 			CommandLine *string
+			User        string
 		}](procRes.Stdout)
 		if parseErr == nil {
+			missingOwner := false
 			for _, process := range processes {
+				if process.User == "" {
+					missingOwner = true
+				}
 				args := ""
 				if process.CommandLine != nil {
 					args = *process.CommandLine
 				}
 				s.payload.Software.Processes = append(s.payload.Software.Processes, Process{
-					PID: process.ProcessId, Comm: process.Name, Args: args,
+					PID: process.ProcessId, User: process.User, Comm: process.Name, Args: args,
 				})
 				s.processNames[process.ProcessId] = process.Name
 			}
+			if missingOwner {
+				s.gap("process_owner", "部分进程的所属用户不可用")
+			}
+		} else {
+			s.gap("processes", "进程信息解析失败")
 		}
 	} else {
 		s.gap("processes", "Win32_Process query failed")

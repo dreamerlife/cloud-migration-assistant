@@ -40,6 +40,13 @@ type CommandRunner interface {
 	Run(ctx context.Context, command string, sudo bool) (CommandResult, error)
 }
 
+// BatchCommandRunner 是 CommandRunner 的可选扩展：一次执行多条已逐条校验的只读命令。
+// 本机 Windows Agent 的 PowerShell 实现用它把一轮配置采集合并为少量进程调用，
+// 降低冷启动 CPU 峰值与工作集占用；结果按命令文本索引，语义与逐条 Run 一致。
+type BatchCommandRunner interface {
+	RunBatch(ctx context.Context, commands []string) (map[string]CommandResult, error)
+}
+
 // Session 是采集器建立的目标主机连接；Exec 为原始命令执行，只允许 executor 在
 // 通过白名单校验后调用。
 type Session interface {

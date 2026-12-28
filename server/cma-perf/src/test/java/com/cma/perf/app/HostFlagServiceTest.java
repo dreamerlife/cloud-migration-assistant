@@ -29,7 +29,9 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -118,6 +120,71 @@ class HostFlagServiceTest {
         ArgumentCaptor<Object[]> arrayCaptor = ArgumentCaptor.forClass(Object[].class);
         verify(connection).createArrayOf(eq("text"), arrayCaptor.capture());
         assertArrayEquals(new Object[]{"闲置", "系统停止维护", "未归属应用", "依赖不完整"}, arrayCaptor.getValue());
+    }
+
+    @Test
+    void refreshProjectFlagsUsesDefault14DayWindowOnly() throws Exception {
+        // metric_stat 同时存在 30 天与 14 天窗口：标签必须取 14 天 P95，不能被 30 天高值误判。
+        when(metricStats.findByProject(TENANT, PROJECT)).thenReturn(Map.of(HOST, List.of(
+                new MetricStat(TENANT, HOST, MetricNames.CPU, 30, 50.0, 96.0, 96.0),
+                new MetricStat(TENANT, HOST, MetricNames.CPU, 14, 4.0, 4.0, 4.0),
+                new MetricStat(TENANT, HOST, MetricNames.MEM, 30, 60.0, 90.0, 90.0),
+                new MetricStat(TENANT, HOST, MetricNames.MEM, 14, 10.0, 10.0, 10.0),
+                new MetricStat(TENANT, HOST, MetricNames.DISK_USED, 30, 90.0, 90.0, 90.0),
+                new MetricStat(TENANT, HOST, MetricNames.DISK_USED, 14, 30.0, 30.0, 30.0))));
+
+        doAnswer(invocation -> {
+            RowMapper<?> mapper = invocation.getArgument(1);
+            ResultSet rs = mock(ResultSet.class);
+            Array flagsArray = mock(Array.class);
+            when(rs.getObject(1, UUID.class)).thenReturn(HOST);
+            when(rs.getString(2)).thenReturn("Ubuntu");
+            when(rs.getString(3)).thenReturn("24.04");
+            when(rs.getObject(4, UUID.class)).thenReturn(null);
+            when(rs.getArray(5)).thenReturn(flagsArray);
+            when(flagsArray.getArray()).thenReturn(new String[0]);
+            return List.of(mapper.mapRow(rs, 0));
+        }).when(jdbc).query(contains("select id, os_name, os_version, app_id, flags from host"),
+                any(RowMapper.class), eq(TENANT), eq(PROJECT));
+        doAnswer(invocation -> {
+            RowCallbackHandler handler = invocation.getArgument(1);
+            ResultSet rs = mock(ResultSet.class);
+            when(rs.getObject(1, UUID.class)).thenReturn(HOST);
+            when(rs.getTimestamp(2)).thenReturn(Timestamp.from(NOW.minus(Duration.ofDays(8))));
+            when(rs.getTimestamp(3)).thenReturn(Timestamp.from(NOW));
+            handler.processRow(rs);
+            return null;
+        }).when(jdbc).query(contains("select m.host_id, min(m.ts), max(m.ts)"),
+                any(RowCallbackHandler.class), eq(TENANT), eq(PROJECT));
+        doAnswer(invocation -> {
+            RowCallbackHandler handler = invocation.getArgument(1);
+            ResultSet rs = mock(ResultSet.class);
+            when(rs.getObject(1, UUID.class)).thenReturn(HOST);
+            when(rs.getBoolean(2)).thenReturn(false);
+            handler.processRow(rs);
+            return null;
+        }).when(jdbc).query(contains("with host_targets"), any(RowCallbackHandler.class),
+                eq(TENANT), eq(PROJECT));
+        when(jdbc.update(any(PreparedStatementCreator.class))).thenReturn(1);
+
+        HostFlagService service = new HostFlagService(metricStats, jdbc, CLOCK);
+        service.refreshProjectFlags(TENANT, PROJECT);
+
+        ArgumentCaptor<PreparedStatementCreator> creatorCaptor = ArgumentCaptor.forClass(PreparedStatementCreator.class);
+        verify(jdbc).update(creatorCaptor.capture());
+        Connection connection = mock(Connection.class);
+        PreparedStatement ps = mock(PreparedStatement.class);
+        Array createdArray = mock(Array.class);
+        when(connection.prepareStatement(contains("update host set flags"))).thenReturn(ps);
+        when(connection.createArrayOf(eq("text"), any(Object[].class))).thenReturn(createdArray);
+        creatorCaptor.getValue().createPreparedStatement(connection);
+        ArgumentCaptor<Object[]> arrayCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(connection).createArrayOf(eq("text"), arrayCaptor.capture());
+        java.util.List<Object> flags = java.util.List.of(arrayCaptor.getValue());
+        // 14 天窗口下为闲置而非高负载，也没有 30 天窗口导致的磁盘瓶颈。
+        assertTrue(flags.contains("闲置"));
+        assertFalse(flags.contains("高负载"));
+        assertFalse(flags.contains("磁盘瓶颈"));
     }
 
     @Test

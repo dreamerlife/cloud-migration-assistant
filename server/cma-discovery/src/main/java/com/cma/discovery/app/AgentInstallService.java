@@ -6,6 +6,8 @@ import com.cma.common.ErrorCode;
 import com.cma.common.FieldViolation;
 import com.cma.common.Ids;
 import com.cma.common.TokenDigests;
+import com.cma.discovery.domain.AgentControlRecord;
+import com.cma.discovery.domain.AgentControlRepository;
 import com.cma.discovery.domain.AgentDeployResult;
 import com.cma.discovery.domain.AgentHostSupportRepository;
 import com.cma.discovery.domain.AgentHostSupportRepository.KnownHost;
@@ -49,6 +51,8 @@ public class AgentInstallService {
 
     /** Agent 安装令牌有效期 7 天（PRD D-03）。 */
     public static final Duration TOKEN_TTL = Duration.ofDays(7);
+    /** Agent 远程控制指令有效期：过期后采集节点不再下发、Agent 不再执行。 */
+    public static final Duration CONTROL_TTL = Duration.ofSeconds(120);
     public static final int DEFAULT_MAX_USES = 100;
     public static final int MAX_USES_LIMIT = 1000;
     private static final Set<String> DEPLOY_METHODS = Set.of("ssh", "winrm");
@@ -59,6 +63,7 @@ public class AgentInstallService {
 
     private final AgentInstallTokenRepository tokenRepository;
     private final AgentHostSupportRepository hostSupportRepository;
+    private final AgentControlRepository controlRepository;
     private final CollectTaskRepository taskRepository;
     private final CredentialRepository credentialRepository;
     private final NodeTaskChannel nodeTaskChannel;
@@ -72,6 +77,7 @@ public class AgentInstallService {
     public AgentInstallService(
             AgentInstallTokenRepository tokenRepository,
             AgentHostSupportRepository hostSupportRepository,
+            AgentControlRepository controlRepository,
             CollectTaskRepository taskRepository,
             CredentialRepository credentialRepository,
             NodeTaskChannel nodeTaskChannel,
@@ -83,6 +89,7 @@ public class AgentInstallService {
             @Value("${cma.agent.default-insecure:false}") boolean defaultInsecure) {
         this.tokenRepository = tokenRepository;
         this.hostSupportRepository = hostSupportRepository;
+        this.controlRepository = controlRepository;
         this.taskRepository = taskRepository;
         this.credentialRepository = credentialRepository;
         this.nodeTaskChannel = nodeTaskChannel;
@@ -112,7 +119,7 @@ public class AgentInstallService {
     }
 
     public record CreatedInstallToken(UUID id, String token, Instant expiresAt, int maxUses,
-                                      String serverAddr, String installCommand) {
+                                      String serverAddr, String installCommand, String installCommandWindows) {
     }
 
     public record DeployCommand(UUID nodeId, String method, List<String> targets, String credentialAlias,
@@ -120,10 +127,17 @@ public class AgentInstallService {
                                 Boolean fallbackToAgentless) {
     }
 
-    public record AgentControlResult(UUID hostId, String hostIp, String action) {
+    /** 远程控制指令结果：POST 响应 status=issued 表示已下发待确认，并不代表 Agent 已执行成功。 */
+    public record AgentControlResult(UUID hostId, String hostIp, String action, String controlId,
+                                     String status, String error, Instant issuedAt, Instant expiresAt,
+                                     Instant completedAt) {
     }
 
-    /** 远程控制 Agent（stop | uninstall）：按主机 IP 经项目在线采集节点下发，写审计 */
+    /**
+     * 远程控制 Agent（stop | uninstall）：按主机 IP 经项目在线采集节点下发，写审计。
+     * 下发前生成 controlId 与有效期并落库；返回 status=issued（已下发待 Agent 确认），
+     * 执行结果由 Agent 经采集节点回传后更新，通过 {@link #controlStatus} 查询。
+     */
     public AgentControlResult controlAgent(UUID tenantId, UUID projectId, UUID actor, UUID hostId, String action) {
         projectGuard.requireWritable(projectId);
         if (hostId == null) {
@@ -136,10 +150,50 @@ public class AgentInstallService {
         String hostIp = hostSupportRepository.findHostIp(tenantId, projectId, hostId)
                 .filter(value -> value != null && !value.isBlank())
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "主机不存在或缺少 IP"));
-        nodeTaskChannel.broadcastAgentControl(tenantId, projectId, hostIp, normalizedAction);
+        Instant now = clock.instant();
+        UUID controlId = Ids.uuidv7();
+        Instant expiresAt = now.plus(CONTROL_TTL);
+        nodeTaskChannel.broadcastAgentControl(tenantId, projectId, hostIp, normalizedAction, controlId, now, expiresAt);
+        controlRepository.insert(new AgentControlRecord(controlId, tenantId, projectId, hostId, hostIp,
+                normalizedAction, AgentControlRecord.STATUS_ISSUED, null, actor, now, expiresAt, null));
         auditService.record(tenantId, actor, projectId, AuditActions.AGENT_CONTROL, hostId.toString(),
-                Map.of("hostId", hostId.toString(), "hostIp", hostIp, "action", normalizedAction));
-        return new AgentControlResult(hostId, hostIp, normalizedAction);
+                Map.of("hostId", hostId.toString(), "hostIp", hostIp, "action", normalizedAction,
+                        "controlId", controlId.toString(), "expiresAt", expiresAt.toString()));
+        return new AgentControlResult(hostId, hostIp, normalizedAction, controlId.toString(),
+                AgentControlRecord.STATUS_ISSUED, null, now, expiresAt, null);
+    }
+
+    /** 查询远程控制指令状态：未确认且已超过有效期返回 expired（不视为执行成功）。 */
+    public AgentControlResult controlStatus(UUID tenantId, UUID projectId, UUID controlId) {
+        if (controlId == null) {
+            throw invalid("controlId", "不能为空");
+        }
+        AgentControlRecord record = controlRepository.find(tenantId, projectId, controlId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "控制指令不存在"));
+        String status = record.status();
+        if (AgentControlRecord.STATUS_ISSUED.equals(status) && clock.instant().isAfter(record.expiresAt())) {
+            status = AgentControlRecord.STATUS_EXPIRED;
+        }
+        return new AgentControlResult(record.hostId(), record.hostIp(), record.action(), record.id().toString(),
+                status, record.error(), record.issuedAt(), record.expiresAt(), record.completedAt());
+    }
+
+    /**
+     * 记录 Agent 经采集节点回传的控制指令执行结果（幂等：仅 issued 状态的首个结果生效）。
+     * 结果仅接受与指令主机 IP、租户、项目匹配的记录。
+     */
+    public boolean applyControlResult(UUID tenantId, UUID projectId, String controlId, String hostIp,
+                                      boolean ok, String error) {
+        if (controlId == null || controlId.isBlank() || hostIp == null || hostIp.isBlank()) {
+            return false;
+        }
+        UUID id;
+        try {
+            id = UUID.fromString(controlId.trim());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        return controlRepository.complete(tenantId, projectId, id, hostIp.trim(), ok, error, clock.instant()) > 0;
     }
 
     public CreatedInstallToken createInstallToken(UUID tenantId, UUID projectId, UUID actor,
@@ -179,13 +233,31 @@ public class AgentInstallService {
                 + " | sudo bash -s -- --token " + plainToken
                 + " --server " + serverAddr + " --console " + consoleUrl
                 + (insecure ? " --insecure" : "");
+        // 直接在管理员 PowerShell 中运行，避免嵌套 -Command 展开变量，令牌始终按字符串传入。
+        // 校验使用临时文件 + Get-FileHash -LiteralPath（PowerShell 4.0 / Windows Server 2012 R2 可用），
+        // 不使用 PowerShell 5.0 才提供的 Get-FileHash -InputStream；脚本字节仅含公开安装脚本。
+        String installCommandWindows = consoleUrl.startsWith("https://")
+                ? "& { $ErrorActionPreference='Stop';"
+                + "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;"
+                + "$r=Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 30 -Uri '"
+                + consoleUrl + "/api/v1/public/agents/install.ps1';"
+                + "$h=$r.Headers['X-Content-SHA256'];if($h -is [array]){$h=$h[0]};"
+                + "$b=$r.RawContentStream.ToArray();$f=[IO.Path]::GetTempFileName();"
+                + "try{[IO.File]::WriteAllBytes($f,$b);"
+                + "if((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash -ne $h)"
+                + "{throw 'Invalid installer digest'};"
+                + "& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b)))"
+                + " -Token '" + plainToken + "' -Server '" + serverAddr + "' -Console '" + consoleUrl + "' }"
+                + "finally{Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue} }"
+                : "";
 
         auditService.record(tenantId, actor, projectId, AuditActions.AGENT_INSTALL_TOKEN,
                 record.id().toString(), Map.of(
                         "nodeId", nodeId == null ? "" : nodeId.toString(),
                         "maxUses", maxUses,
                         "expiresAt", expiresAt.toString()));
-        return new CreatedInstallToken(record.id(), plainToken, expiresAt, maxUses, serverAddr, installCommand);
+        return new CreatedInstallToken(record.id(), plainToken, expiresAt, maxUses, serverAddr,
+                installCommand, installCommandWindows);
     }
 
     public AgentDeployResult deploy(UUID tenantId, UUID projectId, UUID actor, DeployCommand command) {

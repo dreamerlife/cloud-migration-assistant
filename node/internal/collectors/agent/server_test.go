@@ -195,7 +195,7 @@ func TestAgentServer_MTLSRejectsInvalidCertsAndForwardsReports(t *testing.T) {
 	defer gs.Stop()
 	go func() { _ = gs.Serve(lis) }()
 
-	sendOnce := func(clientTLS *tls.Config) (*nodev1.AgentAck, error) {
+	sendOnce := func(clientTLS *tls.Config, mutate ...func(*nodev1.AgentReport)) (*nodev1.AgentAck, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)))
@@ -209,7 +209,8 @@ func TestAgentServer_MTLSRejectsInvalidCertsAndForwardsReports(t *testing.T) {
 			return nil, err
 		}
 		req := &nodev1.AgentReport{
-			HostIp: "10.0.1.9",
+			HostIp:     "10.0.1.9",
+			InstanceId: "inst-valid",
 			Capabilities: &nodev1.AgentCapabilities{
 				Os:             "linux",
 				Arch:           "amd64",
@@ -222,6 +223,9 @@ func TestAgentServer_MTLSRejectsInvalidCertsAndForwardsReports(t *testing.T) {
 			Connections:     []*nodev1.Connection{{SrcIp: "10.0.1.9", DstIp: "10.0.1.2", DstPort: 3306, Protocol: "tcp", Count: 1}},
 			Metrics:         []*nodev1.MetricPoint{{HostIp: "10.0.1.9", Metric: "cpu", Ts: time.Now().Unix(), Avg: 12.5, Max: 12.5}},
 			CollectedAt:     time.Now().Unix(),
+		}
+		for _, m := range mutate {
+			m(req)
 		}
 		if err := stream.Send(req); err != nil {
 			return nil, err
@@ -249,25 +253,27 @@ func TestAgentServer_MTLSRejectsInvalidCertsAndForwardsReports(t *testing.T) {
 		t.Fatalf("expected expired client cert to be rejected")
 	}
 
-	// 4) 合法 mTLS 证书应成功接收，写入队列且标记「依赖不完整」，并返回控制指令
-	svc.QueueControl("10.0.1.9", "stop")
 	validCert := makeSignedCert(t, ca, caKey, "agent:10.0.1.9", time.Now().Add(-time.Hour), time.Now().Add(time.Hour), false)
 	validTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{validCert}, RootCAs: pool, ServerName: "127.0.0.1"}
+	// 4.1) 尚无活跃实例时拒绝控制指令（不将指令遗留到后续任意实例）
+	if svc.QueueControl("10.0.1.9", "stop", "ctl-0", 0, 0) {
+		t.Fatalf("control must be rejected before any agent instance reported")
+	}
 	ack, err := sendOnce(validTLS)
 	if err != nil {
 		t.Fatalf("expected valid mTLS report to succeed, got %v", err)
 	}
-	if !ack.GetOk() || ack.GetControlAction() != "stop" {
-		t.Fatalf("unexpected ack: %+v", ack)
+	if !ack.GetOk() || ack.GetControlAction() != "" {
+		t.Fatalf("unexpected ack before control: %+v", ack)
 	}
 
 	rep.mu.Lock()
-	defer rep.mu.Unlock()
 	if len(rep.msgs) != 3 {
 		t.Fatalf("expected 3 queued messages (host/conn/metric), got %d", len(rep.msgs))
 	}
 	var doc map[string]any
 	hostPayload := rep.msgs[0].GetHostBatch().GetHosts()[0].GetPayloadJson()
+	rep.mu.Unlock()
 	if err := json.Unmarshal(hostPayload, &doc); err != nil {
 		t.Fatalf("unmarshal enriched host payload: %v", err)
 	}
@@ -283,6 +289,116 @@ func TestAgentServer_MTLSRejectsInvalidCertsAndForwardsReports(t *testing.T) {
 	}
 	if sink.count != 1 {
 		t.Fatalf("expected metricSink count=1, got %d", sink.count)
+	}
+
+	// 4.2) 活跃实例存在后入队控制指令；下一次上报 Ack 携带指令标识、目标实例与有效期
+	if !svc.QueueControl("10.0.1.9", "stop", "ctl-1", time.Now().Unix(), time.Now().Add(DefaultAgentControlTTL).Unix()) {
+		t.Fatalf("control should bind to active agent instance")
+	}
+	ack, err = sendOnce(validTLS)
+	if err != nil {
+		t.Fatalf("second valid mTLS report: %v", err)
+	}
+	if ack.GetControlAction() != "stop" || ack.GetControlId() != "ctl-1" || ack.GetInstanceId() != "inst-valid" ||
+		ack.GetExpiresAt() <= time.Now().Unix() {
+		t.Fatalf("unexpected control ack: %+v", ack)
+	}
+	// 指令在收到执行结果前保持待执行（断流重试可重发），同一 control_id 由 Agent 去重。
+	if action, id, inst, ok := svc.PendingControl("10.0.1.9"); !ok || action != "stop" || id != "ctl-1" || inst != "inst-valid" {
+		t.Fatalf("pending control = %s/%s/%s ok=%v, want stop/ctl-1/inst-valid", action, id, inst, ok)
+	}
+
+	// 4.3) Agent 回传执行结果：转发控制台并清除待执行指令
+	ack, err = sendOnce(validTLS, func(r *nodev1.AgentReport) {
+		r.Metrics = nil
+		r.Connections = nil
+		r.HostPayloadJson = nil
+		r.Capabilities = nil
+		r.ControlResult = &nodev1.AgentControlResult{
+			ControlId: "ctl-1", InstanceId: "inst-valid", Action: "stop", Ok: true, ExecutedAt: time.Now().Unix(),
+		}
+	})
+	if err != nil {
+		t.Fatalf("report with control result: %v", err)
+	}
+	if ack.GetControlAction() != "" {
+		t.Fatalf("completed control must not be delivered again: %+v", ack)
+	}
+	if _, _, _, ok := svc.PendingControl("10.0.1.9"); ok {
+		t.Fatal("pending control not cleared after agent result")
+	}
+	rep.mu.Lock()
+	last := rep.msgs[len(rep.msgs)-1]
+	rep.mu.Unlock()
+	if cr := last.GetAgentControlResult(); cr == nil || cr.GetControlId() != "ctl-1" || cr.GetHostIp() != "10.0.1.9" || !cr.GetOk() {
+		t.Fatalf("control result not forwarded to console queue: %+v", last)
+	}
+}
+
+// 控制指令绑定到具体 Agent 安装实例、有效期失效、新指令覆盖旧指令，且旧指令不会作用于重新安装实例。
+func TestAgentControlLifecycle(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	svc := NewAgentServer(AgentServerOptions{Now: func() time.Time { return now }})
+	host := "10.0.0.5"
+
+	if svc.QueueControl(host, "uninstall", "ctl-1", now.Unix(), now.Add(time.Minute).Unix()) {
+		t.Fatal("control accepted without active agent instance")
+	}
+	svc.mu.Lock()
+	svc.observeInstanceLocked(host, "inst-A", now)
+	svc.mu.Unlock()
+	if !svc.QueueControl(host, "uninstall", "ctl-1", now.Unix(), now.Add(time.Minute).Unix()) {
+		t.Fatal("control not bound to active instance")
+	}
+	if c := svc.controlForLocked(host, "inst-other", now.Unix()); c != nil {
+		t.Fatalf("control leaked to another instance: %+v", c)
+	}
+	if c := svc.controlForLocked(host, "inst-A", now.Unix()); c == nil || c.ID != "ctl-1" || c.Action != "uninstall" || c.InstanceID != "inst-A" {
+		t.Fatalf("control for instance A missing: %+v", c)
+	}
+
+	// 同一主机重新安装（实例 B 上报）：绑定旧实例的指令必须失效并清除。
+	svc.mu.Lock()
+	svc.observeInstanceLocked(host, "inst-B", now.Add(5*time.Second))
+	svc.mu.Unlock()
+	if _, _, _, ok := svc.PendingControl(host); ok {
+		t.Fatal("stale control retained after agent instance changed")
+	}
+
+	// 新指令只作用于当前实例 B；随后同主机新指令覆盖旧指令。
+	now = now.Add(10 * time.Second)
+	if !svc.QueueControl(host, "stop", "ctl-2", now.Unix(), now.Add(time.Minute).Unix()) {
+		t.Fatal("control for new instance rejected")
+	}
+	if c := svc.controlForLocked(host, "inst-A", now.Unix()); c != nil {
+		t.Fatalf("stale instance A received new control: %+v", c)
+	}
+	if c := svc.controlForLocked(host, "inst-B", now.Unix()); c == nil || c.ID != "ctl-2" {
+		t.Fatalf("instance B did not receive control: %+v", c)
+	}
+	if !svc.QueueControl(host, "uninstall", "ctl-3", now.Unix(), now.Add(time.Minute).Unix()) {
+		t.Fatal("superseding control rejected")
+	}
+	if action, id, _, ok := svc.PendingControl(host); !ok || action != "uninstall" || id != "ctl-3" {
+		t.Fatalf("latest control did not supersede older: %s/%s/%v", action, id, ok)
+	}
+
+	// 有效期届满：不再下发、待执行清理、过期指令拒绝入队。
+	now = now.Add(2 * time.Minute)
+	if c := svc.controlForLocked(host, "inst-B", now.Unix()); c != nil {
+		t.Fatalf("expired control delivered: %+v", c)
+	}
+	if _, _, _, ok := svc.PendingControl(host); ok {
+		t.Fatal("expired control retained")
+	}
+	if svc.QueueControl(host, "stop", "ctl-4", now.Unix(), now.Unix()) {
+		t.Fatal("already-expired control accepted")
+	}
+
+	// 实例长时间未上报（超过活跃窗口）后不再接收控制指令。
+	now = now.Add(agentInstanceActiveWindow + time.Second)
+	if svc.QueueControl(host, "stop", "ctl-5", now.Unix(), now.Add(time.Minute).Unix()) {
+		t.Fatal("control accepted for inactive instance")
 	}
 }
 

@@ -55,15 +55,17 @@
 
 ## Agent 安装动作（T3-02）
 
-Agent 批量安装（`CollectTask.method = agent`）除上述只读探测命令（`uname -a`、`cat /etc/os-release`、`cat /etc/redhat-release`，Windows 为 `Win32_OperatingSystem` 查询）外，还需在目标主机执行两类受控动作：
+Agent 批量安装（`CollectTask.method = agent`）除上述只读探测命令（`uname -a`、`cat /etc/os-release`、`cat /etc/redhat-release`，Windows 为 `Win32_OperatingSystem` 查询）外，还需在目标主机执行受控动作（Linux 经 SSH；Windows 经 WinRM PowerShell，B-06）：
 
 | 动作 | 命令模板 | 说明 |
 |---|---|---|
-| 安装 Agent | `curl -fsSL '<console>/api/v1/public/agents/install.sh' \| bash -s -- --token '<token>' --server '<host:8443>' --console '<console>' [--host-ip '<ip>'] [--insecure]` | 仅由节点安装器按固定模板构造；`console` 必须为 `http(s)://` 地址，`server` 仅允许 `[A-Za-z0-9.:_-]`，`token` 仅允许 `[A-Za-z0-9._-]{16,128}`（防命令注入），目标为 IP 时追加 `--host-ip`；安装令牌来自 `CollectTask.install_token`（仅内存），不落节点磁盘/日志 |
-| 能力探测 | `/usr/local/bin/cma-agent --capabilities` | 解析内核/BTF/权限与回退原因，结果经 `AgentInstallBatch` 上报 |
+| 安装 Agent（Linux） | `curl -fsSL '<console>/api/v1/public/agents/install.sh' \| bash -s -- --token '<token>' --server '<host:8443>' --console '<console>' [--host-ip '<ip>'] [--insecure]` | 仅由节点安装器按固定模板构造；`console` 必须为 `http(s)://` 地址，`server` 仅允许 `[A-Za-z0-9.:_-]`，`token` 仅允许 `[A-Za-z0-9._-]{16,128}`（防命令注入），目标为 IP 时追加 `--host-ip`；安装令牌来自 `CollectTask.install_token`（仅内存），不落节点磁盘/日志 |
+| 能力探测（Linux） | `/usr/local/bin/cma-agent --capabilities` | 解析内核/BTF/权限与回退原因，结果经 `AgentInstallBatch` 上报 |
+| 安装 Agent（Windows） | 以 TLS 1.2 从 `https://<console>/api/v1/public/agents/install.ps1` 下载，禁止重定向。核对响应头 `X-Content-SHA256` 后，按 `-Token ([Console]::ReadLine()) -Server '<host:8443>' -Console '<console>' [-HostIP '<ip>']` 调用 | 固定模板，主机、令牌与地址受限。令牌经 WinRM 标准输入传递，不进入进程命令行。拒绝 HTTP 和证书校验绕过。 |
+| 能力探测（Windows） | `& 'C:\Program Files\CmaAgent\cma-agent.exe' --capabilities` | 解析能力与回退原因（Windows 固定 `mode=poll`、`fallback_reason=windows_no_ebpf`），结果经 `AgentInstallBatch` 上报 |
 
-- 这两类动作由节点安装器按固定模板构造（服务端参数正则校验，不接受用户输入的任意命令或 shell 参数拼接），属于统一只读白名单之外的受控安装动作例外，不经 `whitelist.Check` 匹配；每条命令执行后生成一条 `AuditEntry`（命令中令牌以 `***` 脱敏，`result = ok|error`）随 `AuditBatch` 上报。
-- 安装脚本在目标主机内完成二进制下载、SHA-256 校验、systemd 服务单元写入与启动；脚本内容由控制台随镜像发布，目标主机不执行其他写操作。
+- 上述动作由节点安装器按固定模板构造（服务端参数正则校验，不接受用户输入的任意命令或 shell 参数拼接），属于统一只读白名单之外的受控安装动作例外，不经 `whitelist.Check` 匹配；每条命令执行后生成一条 `AuditEntry`（命令中令牌以 `***` 脱敏，`result = ok|error`）随 `AuditBatch` 上报。
+- 安装脚本在目标主机内完成二进制下载、SHA-256 校验；Linux 写入 systemd 服务单元并启动，Windows 先设置并验证专属目录 ACL，校验 CA，执行能力预检，再停止旧服务、更新文件与注册服务。首次上报确认失败时回滚。只读采集阶段不修改客户审计策略，读取已有安全事件 5156 仅使用 Windows Event Log API。
 
 ## Linux sudo（PRD 3.2.3，仅此四条）
 
@@ -77,6 +79,8 @@ Agent 批量安装（`CollectTask.method = agent`）除上述只读探测命令�
 控制台受权下载接口：`GET /api/v1/projects/{projectId}/hosts/sudoers`（权限 `VIEW`，返回 `cma-readonly.sudoers`，仅含上述 4 条命令，不含 shell 与写操作）。
 
 ## Windows（PowerShell，只读，精确整条匹配）
+
+本机 Agent 批量采集在执行前逐条检查同一白名单。系统版本、产品名、主机名、可见物理内存和逻辑处理器数优先用只读 Win32 接口与 CurrentVersion 的 ProductName 读取，不可用时执行表中原有 CIM 命令。WinRM 路径不变。
 
 Windows 命令按整条只读 PowerShell 精确匹配（允许管道与 `$` 变量语法，但任何未列入清单的脚本、写操作或前缀/后缀扩展一律拒绝）。采集器实际执行的命令（T2-05）与保留的只读命令：
 
@@ -97,7 +101,7 @@ Windows 命令按整条只读 PowerShell 精确匹配（允许管道与 `$` 变�
 | `Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "IPEnabled=True" \| Select-Object Description,MACAddress,IPAddress,DefaultIPGateway,DNSServerSearchOrder \| ConvertTo-Json -Compress -Depth 4` | 网卡 MAC、DNS、网关 |
 | `Get-NetTCPConnection \| Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,State,OwningProcess \| ConvertTo-Json -Compress` | 监听端口与连接 |
 | `Get-NetUDPEndpoint \| Select-Object LocalAddress,LocalPort,OwningProcess \| ConvertTo-Json -Compress` | UDP 监听端口 |
-| `Get-CimInstance Win32_Process \| Select-Object ProcessId,Name,CommandLine \| ConvertTo-Json -Compress` | 进程与命令行 |
+| `$owners=@{}; try { Get-Process -IncludeUserName -ErrorAction SilentlyContinue \| ForEach-Object { $owners[$_.Id]=$_.UserName } } catch { $owners=@{} }; Get-CimInstance Win32_Process \| Select-Object ProcessId,Name,CommandLine,@{Name='User';Expression={$owners[[int]$_.ProcessId]}} \| ConvertTo-Json -Compress` | 进程、所属用户与命令行（无权限标记缺失） |
 | `Get-CimInstance Win32_Service \| Select-Object Name,DisplayName,State,StartMode,PathName \| ConvertTo-Json -Compress` | 系统服务与开机自启 |
 | `Get-ScheduledTask \| Select-Object TaskName,TaskPath,State \| ConvertTo-Json -Compress` | 计划任务 |
 | `Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' \| Select-Object DisplayName,DisplayVersion,Publisher,InstallDate \| Where-Object { $_.DisplayName } \| ConvertTo-Json -Compress` | 已安装软件（64 位注册表） |

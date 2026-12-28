@@ -86,7 +86,7 @@ func DecodeSockDiagMessages(buf []byte, expectedSeq uint32) ([]Conn, bool, error
 				return conns, true, nil
 			}
 			errno := syscall.Errno(-code)
-			return conns, false, fmt.Errorf("sock_diag netlink error: %d (%s)", code, errno.Error())
+			return conns, false, fmt.Errorf("sock_diag netlink error: %d (%s)", code, netlinkErrnoText(errno))
 		case sockDiagByFamily:
 			conn, err := decodeInetDiagMsg(payload)
 			if err != nil {
@@ -110,6 +110,19 @@ func DecodeSockDiagMessages(buf []byte, expectedSeq uint32) ([]Conn, bool, error
 func nlmsgAlign(n int) int {
 	const align = 4
 	return (n + align - 1) &^ (align - 1)
+}
+
+// netlinkErrnoText 为 netlink 负错误码（Linux errno）提供跨平台一致的文本：
+// Windows 上 syscall.Errno(13).Error() 会按 Win32 错误码翻译成无关文本，且该解码器单测在 Windows 运行。
+func netlinkErrnoText(errno syscall.Errno) string {
+	switch int(errno) {
+	case 1:
+		return "operation not permitted"
+	case 13:
+		return "permission denied"
+	default:
+		return errno.Error()
+	}
 }
 
 // decodeInetDiagMsg 解码单条 struct inet_diag_msg（含其后 rtattr，忽略扩展属性）。

@@ -194,7 +194,7 @@ public class JdbcHostReportRepository implements HostReportRepository {
     private static String normalizeProtocol(String protocol) {
         String value = protocol == null ? "" : protocol.trim().toLowerCase(java.util.Locale.ROOT);
         return switch (value) {
-            case "udp" -> "udp";
+            case "udp", "udp6" -> "udp";
             case "tcp" -> "tcp";
             default -> "tcp";
         };

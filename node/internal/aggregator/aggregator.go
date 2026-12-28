@@ -4,6 +4,8 @@ package aggregator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"sort"
@@ -109,6 +111,10 @@ type Options struct {
 	MaxPendingRetryPoints int
 	// FlushInterval Run 循环检查过期桶的周期。
 	FlushInterval time.Duration
+	// Store 可选持久化端口（upload.db）：未封口分钟桶、已封口分钟桶与水位持久化，
+	// 异常退出后重启恢复；封口入队与桶状态更新在同一事务提交，避免丢失、重复与统计失真。
+	// 为空时沿用纯内存行为（测试与离线聚合）。
+	Store StateStore
 	// Now 当前时间源，零值取 time.Now。
 	Now func() time.Time
 	// Logf 日志输出函数，零值不记录。
@@ -145,16 +151,54 @@ func (o Options) normalized() Options {
 
 // Stats 聚合器运行统计。
 type Stats struct {
-	Accepted       uint64
-	InvalidDropped uint64
-	LateDropped    uint64
-	EvictedBuckets uint64
-	RetryDropped   uint64
-	FlushedPoints  uint64
-	FlushedBatches uint64
-	PendingRetry   int
-	OpenBuckets    int
-	WatermarkTS    int64
+	Accepted         uint64
+	InvalidDropped   uint64
+	LateDropped      uint64
+	EvictedBuckets   uint64
+	RetryDropped     uint64
+	FlushedPoints    uint64
+	FlushedBatches   uint64
+	PendingRetry     int
+	OpenBuckets      int
+	WatermarkTS      int64
+	PersistErrors    uint64
+	DuplicateDropped uint64
+}
+
+// BucketKey 分钟桶持久化键（与内存 bucketKey 对应）。
+type BucketKey struct {
+	HostIP     string
+	Metric     string
+	BucketTS   int64
+	SamplingID string
+	Source     string
+}
+
+// BucketState 分钟桶累计值快照。Sealed=true 表示该分钟已封口入队，保留用于迟到补采合并。
+type BucketState struct {
+	Key    BucketKey
+	Sum    float64
+	Max    float64
+	Count  int64
+	Sealed bool
+	// Seen 该桶已吸收观测的指纹集合（幂等去重，随桶状态持久化）。
+	Seen []string
+}
+
+// StateStore 聚合器持久化端口，由本地 SQLite 队列（buffer.Queue）经适配器实现。
+type StateStore interface {
+	// LoadMetricState 读取全部分钟桶快照与水位（重启恢复）。
+	LoadMetricState() (buckets []BucketState, watermark int64, hasWatermark bool, err error)
+	// LoadMetricBucketsByHost 返回指定主机的分钟桶快照（含已封口桶，用于补采合并）。
+	LoadMetricBucketsByHost(hostIP string) ([]BucketState, error)
+	// SaveMetricBuckets 在事务内写入/更新未封口桶快照并删除指定桶。
+	SaveMetricBuckets(upserts []BucketState, deletes []BucketKey) error
+	// CommitMetricFlush 在单个事务内完成：写入已封口桶状态、删除指定桶、将 messages 入队（分配 seq）、
+	// 可选推进水位。任一步失败整体回滚，调用方保留内存桶等待重试。
+	CommitMetricFlush(sealed []BucketState, deleteKeys []BucketKey, messages []*nodev1.NodeMessage,
+		watermark int64, advanceWatermark bool) ([]uint64, error)
+	// DeleteMetricBucketsBefore 清理超出补采合并保留期的已封口桶。
+	DeleteMetricBucketsBefore(bucketTS int64) error
 }
 
 type bucketKey struct {
@@ -169,6 +213,8 @@ type accum struct {
 	sum   float64
 	max   float64
 	count int64
+	// seen 该分钟桶已吸收观测的指纹集合（幂等去重）；nil 表示不跟踪指纹（内部测试构造）。
+	seen map[string]struct{}
 }
 
 func (a *accum) add(avgVal, maxVal float64) {
@@ -186,6 +232,42 @@ func (a *accum) add(avgVal, maxVal float64) {
 		a.max = maxVal
 	}
 	a.count++
+}
+
+// addIfNew 按指纹幂等累计：相同观测（同一原始时间与值）重复到达时跳过并返回 false。
+func (a *accum) addIfNew(avgVal, maxVal float64, fingerprint string) bool {
+	if fingerprint != "" {
+		if a.seen == nil {
+			a.seen = make(map[string]struct{})
+		}
+		if _, exists := a.seen[fingerprint]; exists {
+			return false
+		}
+		a.seen[fingerprint] = struct{}{}
+	}
+	a.add(avgVal, maxVal)
+	return true
+}
+
+// seenFingerprints 返回有序指纹列表（持久化用）。
+func (a *accum) seenFingerprints() []string {
+	if len(a.seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(a.seen))
+	for fp := range a.seen {
+		out = append(out, fp)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// observationFingerprint 生成单条原始观测的稳定指纹（主机、指标、原始时间戳、来源与数值）。
+// 用于 Agent 重发、断线补采重放与重启恢复后的幂等去重：相同观测只计入一次，避免统计失真。
+func observationFingerprint(host, metric string, ts int64, avgVal, maxVal float64, samplingID, source string) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s|%s|%d|%s|%s|%.9g|%.9g", host, metric, ts, samplingID, source, avgVal, maxVal)
+	return hex.EncodeToString(h.Sum(nil)[:12])
 }
 
 func (a accum) toPoint(key bucketKey) *nodev1.MetricPoint {
@@ -238,21 +320,50 @@ type Aggregator struct {
 	stats        Stats
 }
 
-// New 创建一个指标预聚合器。
+// New 创建一个指标预聚合器；配置了 Store 时立即恢复上次未封口分钟桶与水位。
 func New(opts Options) *Aggregator {
-	return &Aggregator{
+	a := &Aggregator{
 		opts:    opts.normalized(),
 		buckets: make(map[bucketKey]*accum),
 	}
+	if a.opts.Store != nil {
+		a.restore()
+	}
+	return a
+}
+
+func (a *Aggregator) restore() {
+	states, watermark, hasWatermark, err := a.opts.Store.LoadMetricState()
+	if err != nil {
+		a.stats.PersistErrors++
+		a.logf("aggregator: restore persisted state: %v", err)
+		return
+	}
+	for _, st := range states {
+		if st.Sealed || st.Count <= 0 {
+			continue
+		}
+		key := bucketKey{hostIP: st.Key.HostIP, metric: st.Key.Metric, bucketTS: st.Key.BucketTS,
+			samplingID: st.Key.SamplingID, source: st.Key.Source}
+		acc := &accum{sum: st.Sum, max: st.Max, count: st.Count}
+		if len(st.Seen) > 0 {
+			acc.seen = make(map[string]struct{}, len(st.Seen))
+			for _, fp := range st.Seen {
+				acc.seen[fp] = struct{}{}
+			}
+		}
+		a.buckets[key] = acc
+	}
+	a.watermarkTS = watermark
+	a.hasWatermark = hasWatermark
 }
 
 // Consume 实现 agent.MetricSink 接口：接收 Agent 上报的原始 MetricPoint 并合入分钟桶。
 func (a *Aggregator) Consume(hostIP string, points []*nodev1.MetricPoint) {
 	host := strings.TrimSpace(hostIP)
-	var evicted []*nodev1.MetricPoint
-
 	a.mu.Lock()
 	nowTS := a.opts.Now().UTC().Unix()
+	touched := make(map[bucketKey]struct{})
 	for _, p := range points {
 		if p == nil {
 			a.stats.InvalidDropped++
@@ -273,24 +384,25 @@ func (a *Aggregator) Consume(hostIP string, points []*nodev1.MetricPoint) {
 			// AgentReport 原始样本未显式携带来源：默认归属 Agent，供控制台来源优先级与接管判定使用。
 			source = "agent"
 		}
-		evicted = append(evicted, a.addLocked(h, p.GetMetric(), p.GetTs(), avgVal, maxVal, nowTS,
-			p.GetSamplingId(), source)...)
-	}
-	a.mu.Unlock()
-
-	if len(evicted) > 0 {
-		_, _, err := a.enqueuePoints(evicted)
-		if err != nil {
-			a.logf("aggregator: flush evicted buckets failed: %v", err)
+		for _, key := range a.addLocked(h, p.GetMetric(), p.GetTs(), avgVal, maxVal, nowTS,
+			p.GetSamplingId(), source) {
+			touched[key] = struct{}{}
 		}
 	}
+	a.saveOpenLocked(touched)
+	a.mu.Unlock()
 }
 
 // Backfill 接纳断网重连后补报的历史样本（T3-14，P-03）：
 // 在 MaxLateDrop（默认 90 分钟）窗口内绕过已封口水位，按主机与 UTC 分钟桶聚合。
 // 已封口分钟桶直接以 ≤ MaxBatchPoints 分批写入本地持久队列（原始时间戳不变，控制台幂等 upsert）；
 // 仍处于开放窗口的分钟桶合并进活跃桶，避免与后续正常刷新产生同分钟重复点。
+// 持久化模式下，迟到补采若命中保留窗口内的已封口桶，则与既有累计值合并后重报该分钟，
+// 避免仅用补采样本覆盖该分钟已入库数据造成统计失真。
 func (a *Aggregator) Backfill(hostIP string, points []*nodev1.MetricPoint) (int, int, error) {
+	if a.opts.Store != nil {
+		return a.backfillPersisted(hostIP, points)
+	}
 	host := strings.TrimSpace(hostIP)
 	nowTS := a.opts.Now().UTC().Unix()
 	minAllowed := int64(0)
@@ -364,8 +476,6 @@ func (a *Aggregator) Backfill(hostIP string, points []*nodev1.MetricPoint) (int,
 	sortPoints(out)
 	return a.enqueuePoints(out)
 }
-
-// Add 添加单条原始样本（Agent 10s 或无代理 60s 采样）。
 func (a *Aggregator) Add(sample Sample) {
 	host := strings.TrimSpace(sample.HostIP)
 	if !isValidObservation(host, sample.Metric, sample.TS, sample.Value, sample.Value) {
@@ -377,43 +487,34 @@ func (a *Aggregator) Add(sample Sample) {
 
 	a.mu.Lock()
 	nowTS := a.opts.Now().UTC().Unix()
-	evicted := a.addLocked(host, sample.Metric, sample.TS, sample.Value, sample.Value, nowTS,
-		sample.SamplingID, sample.Source)
-	a.mu.Unlock()
-
-	if len(evicted) > 0 {
-		_, _, err := a.enqueuePoints(evicted)
-		if err != nil {
-			a.logf("aggregator: flush evicted buckets failed: %v", err)
-		}
+	touched := make(map[bucketKey]struct{})
+	for _, key := range a.addLocked(host, sample.Metric, sample.TS, sample.Value, sample.Value, nowTS,
+		sample.SamplingID, sample.Source) {
+		touched[key] = struct{}{}
 	}
+	a.saveOpenLocked(touched)
+	a.mu.Unlock()
 }
 
 // AddBatch 批量添加原始样本。
 func (a *Aggregator) AddBatch(samples []Sample) {
-	var evicted []*nodev1.MetricPoint
-
 	a.mu.Lock()
 	nowTS := a.opts.Now().UTC().Unix()
+	touched := make(map[bucketKey]struct{})
 	for _, s := range samples {
 		host := strings.TrimSpace(s.HostIP)
 		if !isValidObservation(host, s.Metric, s.TS, s.Value, s.Value) {
 			a.stats.InvalidDropped++
 			continue
 		}
-		evicted = append(evicted, a.addLocked(host, s.Metric, s.TS, s.Value, s.Value, nowTS,
-			s.SamplingID, s.Source)...)
-	}
-	a.mu.Unlock()
-
-	if len(evicted) > 0 {
-		_, _, err := a.enqueuePoints(evicted)
-		if err != nil {
-			a.logf("aggregator: flush evicted buckets failed: %v", err)
+		for _, key := range a.addLocked(host, s.Metric, s.TS, s.Value, s.Value, nowTS,
+			s.SamplingID, s.Source) {
+			touched[key] = struct{}{}
 		}
 	}
+	a.saveOpenLocked(touched)
+	a.mu.Unlock()
 }
-
 func sourceOrDefault(source string) string {
 	if source == "" {
 		return "agent"
@@ -431,8 +532,10 @@ func isValidObservation(host, metric string, ts int64, avgVal, maxVal float64) b
 	return true
 }
 
+// addLocked 将样本合入内存分钟桶，返回新增/变更的打开桶键（供持久化增量保存）。
+// 拒绝已封口或过旧分钟桶；活跃桶数达到上限时先封口最旧桶（持久化模式下要求封口事务成功）。
 func (a *Aggregator) addLocked(host, metric string, ts int64, avgVal, maxVal float64, nowTS int64,
-	samplingID, source string) []*nodev1.MetricPoint {
+	samplingID, source string) []bucketKey {
 	bucketTS := AlignMinuteUTC(ts)
 
 	// 拒绝已封口窗口的迟到样本，防止重复上报或内存被历史窗口重新撑开。
@@ -449,28 +552,44 @@ func (a *Aggregator) addLocked(host, metric string, ts int64, avgVal, maxVal flo
 		}
 	}
 
+	src := sourceOrDefault(source)
 	key := bucketKey{hostIP: host, metric: metric, bucketTS: bucketTS, samplingID: samplingID,
-		source: sourceOrDefault(source)}
+		source: src}
+	fingerprint := observationFingerprint(host, metric, ts, avgVal, maxVal, samplingID, src)
 	if acc, ok := a.buckets[key]; ok {
-		acc.add(avgVal, maxVal)
+		if !acc.addIfNew(avgVal, maxVal, fingerprint) {
+			a.stats.DuplicateDropped++
+			return nil
+		}
 		a.stats.Accepted++
-		return nil
+		return []bucketKey{key}
 	}
 
-	var evicted []*nodev1.MetricPoint
 	if len(a.buckets) >= a.opts.MaxOpenBuckets {
-		evicted = a.evictOldestBucketLocked()
+		if a.opts.Store != nil {
+			// 持久化模式：先事务性封口最旧桶，成功后再接纳新样本，失败则拒绝新样本避免超限或丢失。
+			if err := a.evictOldestPersistedLocked(); err != nil {
+				a.stats.PersistErrors++
+				a.stats.LateDropped++
+				a.logf("aggregator: evict oldest bucket: %v", err)
+				return nil
+			}
+		} else {
+			evicted := a.evictOldestBucketLocked()
+			if len(evicted) > 0 {
+				if _, _, err := a.enqueuePointsLocked(evicted); err != nil {
+					a.logf("aggregator: flush evicted buckets failed: %v", err)
+				}
+			}
+		}
 	}
 
 	acc := &accum{}
-	acc.add(avgVal, maxVal)
+	acc.addIfNew(avgVal, maxVal, fingerprint)
 	a.buckets[key] = acc
 	a.stats.Accepted++
-	return evicted
+	return []bucketKey{key}
 }
-
-// evictOldestBucketLocked 强制封口并取出最早分钟桶的所有条目，确保活跃桶数严格有界。
-// 淘汰不推进时间水位：内存压力下被淘汰的可能是当前分钟桶，推进水位会误丢同一分钟的后续样本。
 func (a *Aggregator) evictOldestBucketLocked() []*nodev1.MetricPoint {
 	if len(a.buckets) == 0 {
 		return nil
@@ -497,6 +616,9 @@ func (a *Aggregator) evictOldestBucketLocked() []*nodev1.MetricPoint {
 
 // FlushExpired 封口并上报所有超过宽限期（now >= bucketTS + 60s + AllowedLateness）的分钟桶。
 func (a *Aggregator) FlushExpired(now time.Time) (int, int, error) {
+	if a.opts.Store != nil {
+		return a.flushExpiredPersisted(now)
+	}
 	cutoff := now.UTC().Unix() - int64(WindowDuration/time.Second) - int64(a.opts.AllowedLateness/time.Second)
 
 	a.mu.Lock()
@@ -523,6 +645,9 @@ func (a *Aggregator) FlushExpired(now time.Time) (int, int, error) {
 
 // FlushAll 立即封口并上报当前所有活跃分钟桶（节点优雅关闭时调用）。
 func (a *Aggregator) FlushAll() (int, int, error) {
+	if a.opts.Store != nil {
+		return a.flushAllPersisted()
+	}
 	a.mu.Lock()
 	var points []*nodev1.MetricPoint
 	if len(a.buckets) > 0 {
@@ -547,11 +672,14 @@ func (a *Aggregator) FlushAll() (int, int, error) {
 
 	return a.enqueuePoints(points)
 }
-
-// enqueuePoints 将待重试点与本次封口点合并后按 ≤ MaxBatchPoints 分批写入 Enqueuer。
-// 若某批入队失败，剩余未入队点保留在 pendingRetry，下次 Flush 自动补发。
 func (a *Aggregator) enqueuePoints(newPoints []*nodev1.MetricPoint) (int, int, error) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.enqueuePointsLocked(newPoints)
+}
+
+// enqueuePointsLocked 与 enqueuePoints 相同，但要求调用方已持有 a.mu（例如在 addLocked 淘汰路径中）。
+func (a *Aggregator) enqueuePointsLocked(newPoints []*nodev1.MetricPoint) (int, int, error) {
 	var combined []*nodev1.MetricPoint
 	if len(a.pendingRetry) > 0 || len(newPoints) > 0 {
 		combined = make([]*nodev1.MetricPoint, 0, len(a.pendingRetry)+len(newPoints))
@@ -559,16 +687,12 @@ func (a *Aggregator) enqueuePoints(newPoints []*nodev1.MetricPoint) (int, int, e
 		combined = append(combined, newPoints...)
 		a.pendingRetry = nil
 	}
-	a.mu.Unlock()
-
 	if len(combined) == 0 {
 		return 0, 0, nil
 	}
 	if a.opts.Enqueuer == nil {
-		a.mu.Lock()
 		a.stats.FlushedPoints += uint64(len(combined))
 		a.stats.FlushedBatches += uint64((len(combined) + a.opts.MaxBatchPoints - 1) / a.opts.MaxBatchPoints)
-		a.mu.Unlock()
 		return len(combined), (len(combined) + a.opts.MaxBatchPoints - 1) / a.opts.MaxBatchPoints, nil
 	}
 
@@ -587,7 +711,6 @@ func (a *Aggregator) enqueuePoints(newPoints []*nodev1.MetricPoint) (int, int, e
 			for _, rem := range batches[i:] {
 				remaining = append(remaining, rem...)
 			}
-			a.mu.Lock()
 			merged := append(remaining, a.pendingRetry...)
 			if max := a.opts.MaxPendingRetryPoints; max > 0 && len(merged) > max {
 				dropped := len(merged) - max
@@ -597,17 +720,13 @@ func (a *Aggregator) enqueuePoints(newPoints []*nodev1.MetricPoint) (int, int, e
 			a.pendingRetry = merged
 			a.stats.FlushedPoints += uint64(flushedPts)
 			a.stats.FlushedBatches += uint64(flushedBatches)
-			a.mu.Unlock()
 			return flushedPts, flushedBatches, fmt.Errorf("aggregator: enqueue metric batch: %w", err)
 		}
 		flushedPts += len(batch)
 		flushedBatches++
 	}
-
-	a.mu.Lock()
 	a.stats.FlushedPoints += uint64(flushedPts)
 	a.stats.FlushedBatches += uint64(flushedBatches)
-	a.mu.Unlock()
 	return flushedPts, flushedBatches, nil
 }
 

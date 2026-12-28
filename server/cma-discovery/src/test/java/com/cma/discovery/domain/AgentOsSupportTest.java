@@ -15,6 +15,8 @@ class AgentOsSupportTest {
         assertFalse(AgentOsSupport.check("RHEL", "6.5", "x86_64").supported());
         assertFalse(AgentOsSupport.check("Windows Server 2008 R2", "6.1", "x86_64").supported());
         assertFalse(AgentOsSupport.check("Windows Server", "2008", "x86_64").supported());
+        assertFalse(AgentOsSupport.check("Windows Server 2012", "6.2.9200", "x86_64").supported());
+        assertFalse(AgentOsSupport.check("Windows Server 2019", "10.0", "32 位").supported());
         assertFalse(AgentOsSupport.check("Ubuntu", "22.04", "i686").supported());
         assertFalse(AgentOsSupport.check("Debian", "11", "x86").supported());
     }

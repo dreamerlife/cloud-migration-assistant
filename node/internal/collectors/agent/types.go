@@ -311,6 +311,7 @@ type Stats struct {
 	LastPollDurationMS      float64 `json:"last_poll_duration_ms"`
 	LastPollAt              string  `json:"last_poll_at,omitempty"`
 	PollErrorLast           string  `json:"poll_error_last,omitempty"`
+	PollErrorFirst          string  `json:"poll_error_first,omitempty"`
 	EffectivePollIntervalMS float64 `json:"effective_poll_interval_ms"`
 	ThrottledCycles         uint64  `json:"throttled_cycles"`
 	EBPFEvents              uint64  `json:"ebpf_events"`

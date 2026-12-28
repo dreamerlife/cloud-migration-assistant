@@ -32,10 +32,11 @@ public final class AgentDtos {
     }
 
     public record InstallTokenResponse(UUID id, String token, Instant expiresAt, int maxUses,
-                                       String serverAddr, String installCommand) {
+                                       String serverAddr, String installCommand, String installCommandWindows) {
         public static InstallTokenResponse of(CreatedInstallToken created) {
             return new InstallTokenResponse(created.id(), created.token(), created.expiresAt(),
-                    created.maxUses(), created.serverAddr(), created.installCommand());
+                    created.maxUses(), created.serverAddr(), created.installCommand(),
+                    created.installCommandWindows());
         }
     }
 
@@ -44,9 +45,23 @@ public final class AgentDtos {
             @NotBlank @Pattern(regexp = "stop|uninstall", message = "取值为 stop 或 uninstall") String action) {
     }
 
-    public record ControlResponse(UUID hostId, String hostIp, String action) {
+    /** 控制指令下发响应：status=issued 仅表示指令已下发待 Agent 确认，不代表执行成功。 */
+    public record ControlResponse(UUID hostId, String hostIp, String action, String controlId,
+                                  String status, Instant issuedAt, Instant expiresAt) {
         public static ControlResponse of(AgentInstallService.AgentControlResult result) {
-            return new ControlResponse(result.hostId(), result.hostIp(), result.action());
+            return new ControlResponse(result.hostId(), result.hostIp(), result.action(), result.controlId(),
+                    result.status(), result.issuedAt(), result.expiresAt());
+        }
+    }
+
+    /** 控制指令状态查询：issued / completed / failed / expired，含 Agent 回传的执行失败原因。 */
+    public record ControlStatusResponse(UUID hostId, String hostIp, String action, String controlId,
+                                        String status, String error, Instant issuedAt, Instant expiresAt,
+                                        Instant completedAt) {
+        public static ControlStatusResponse of(AgentInstallService.AgentControlResult result) {
+            return new ControlStatusResponse(result.hostId(), result.hostIp(), result.action(),
+                    result.controlId(), result.status(), result.error(), result.issuedAt(), result.expiresAt(),
+                    result.completedAt());
         }
     }
 

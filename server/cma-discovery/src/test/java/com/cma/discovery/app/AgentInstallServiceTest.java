@@ -4,6 +4,8 @@ import com.cma.common.BizException;
 import com.cma.common.CollectTaskStatus;
 import com.cma.common.ErrorCode;
 import com.cma.common.TokenDigests;
+import com.cma.discovery.domain.AgentControlRecord;
+import com.cma.discovery.domain.AgentControlRepository;
 import com.cma.discovery.domain.AgentDeployResult;
 import com.cma.discovery.domain.AgentHostSupportRepository;
 import com.cma.discovery.domain.AgentHostSupportRepository.KnownHost;
@@ -42,7 +44,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -57,6 +61,7 @@ class AgentInstallServiceTest {
 
     private AgentInstallTokenRepository tokenRepo;
     private AgentHostSupportRepository hostRepo;
+    private AgentControlRepository controlRepo;
     private CollectTaskRepository taskRepo;
     private CredentialRepository credRepo;
     private NodeTaskChannel channel;
@@ -68,13 +73,14 @@ class AgentInstallServiceTest {
     void setUp() {
         tokenRepo = mock(AgentInstallTokenRepository.class);
         hostRepo = mock(AgentHostSupportRepository.class);
+        controlRepo = mock(AgentControlRepository.class);
         taskRepo = mock(CollectTaskRepository.class);
         credRepo = mock(CredentialRepository.class);
         channel = mock(NodeTaskChannel.class);
         guard = mock(ActiveProjectGuard.class);
         audit = mock(AuditService.class);
-        service = new AgentInstallService(tokenRepo, hostRepo, taskRepo, credRepo, channel, guard, audit,
-                Clock.fixed(NOW, ZoneOffset.UTC), "10.0.0.10:8443", "https://cma.example.com/", false);
+        service = new AgentInstallService(tokenRepo, hostRepo, controlRepo, taskRepo, credRepo, channel, guard,
+                audit, Clock.fixed(NOW, ZoneOffset.UTC), "10.0.0.10:8443", "https://cma.example.com/", false);
     }
 
     @Test
@@ -98,6 +104,14 @@ class AgentInstallServiceTest {
         assertTrue(created.installCommand().contains(
                 "https://cma.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
         assertTrue(created.installCommand().contains("--console https://cma.example.com"));
+        assertTrue(created.installCommandWindows().startsWith(
+                "& { "));
+        assertTrue(created.installCommandWindows().contains(
+                "https://cma.example.com/api/v1/public/agents/install.ps1"));
+        assertTrue(created.installCommandWindows().contains("-Token '" + created.token() + "'"));
+        assertTrue(created.installCommandWindows().contains("-Server '10.0.0.10:8443'"));
+        assertTrue(created.installCommandWindows().contains("-Console 'https://cma.example.com'"));
+        assertFalse(created.installCommandWindows().contains("ServerCertificateValidationCallback"));
     }
 
     @Test
@@ -217,12 +231,25 @@ class AgentInstallServiceTest {
         assertTrue(created.installCommand().startsWith(
                 "curl -fsSL -k https://cma.example.com/api/v1/public/agents/install.sh | sudo bash -s --"));
         assertTrue(created.installCommand().endsWith("--console https://cma.example.com --insecure"));
+        assertFalse(created.installCommandWindows().contains("ServerCertificateValidationCallback"));
+        assertFalse(created.installCommandWindows().contains("-Insecure"));
+        assertTrue(created.installCommandWindows().contains("X-Content-SHA256"));
+        assertTrue(created.installCommandWindows().indexOf("Get-FileHash")
+                < created.installCommandWindows().indexOf("scriptblock"));
+    }
+
+    @Test
+    void plainHttpOffersLinuxOnly() {
+        var created = service.createInstallToken(tenantId, projectId, actor,
+                new AgentInstallService.CreateTokenCommand(nodeId, 1, null, "http://console"));
+        assertTrue(created.installCommandWindows().isEmpty());
+        assertTrue(created.installCommand().contains("install.sh"));
     }
 
     @Test
     void createInstallTokenRejectsBlankAddressWhenDefaultsNotConfigured() {
-        AgentInstallService unconfigured = new AgentInstallService(tokenRepo, hostRepo, taskRepo, credRepo,
-                channel, guard, audit, Clock.fixed(NOW, ZoneOffset.UTC), "", "", false);
+        AgentInstallService unconfigured = new AgentInstallService(tokenRepo, hostRepo, controlRepo, taskRepo,
+                credRepo, channel, guard, audit, Clock.fixed(NOW, ZoneOffset.UTC), "", "", false);
         assertTrue(unconfigured.installInfo().serverAddr().isEmpty());
         BizException noServer = assertThrows(BizException.class, () -> unconfigured.createInstallToken(
                 tenantId, projectId, actor, new AgentInstallService.CreateTokenCommand(nodeId, 1, null,
@@ -266,9 +293,23 @@ class AgentInstallServiceTest {
         when(hostRepo.findHostIp(tenantId, projectId, hostId)).thenReturn(Optional.of("10.0.1.4"));
         AgentInstallService.AgentControlResult result = service.controlAgent(
                 tenantId, projectId, actor, hostId, "uninstall");
-        assertEquals(new AgentInstallService.AgentControlResult(hostId, "10.0.1.4", "uninstall"), result);
+        // 下发成功仅返回 issued（待 Agent 确认），不把下发等同于执行成功。
+        assertEquals(hostId, result.hostId());
+        assertEquals("10.0.1.4", result.hostIp());
+        assertEquals("uninstall", result.action());
+        assertEquals(AgentControlRecord.STATUS_ISSUED, result.status());
+        assertNotNull(result.controlId());
+        assertEquals(NOW, result.issuedAt());
+        assertEquals(NOW.plus(AgentInstallService.CONTROL_TTL), result.expiresAt());
+        assertNull(result.error());
+        assertNull(result.completedAt());
         verify(guard).requireWritable(projectId);
-        verify(channel).broadcastAgentControl(tenantId, projectId, "10.0.1.4", "uninstall");
+        verify(channel).broadcastAgentControl(tenantId, projectId, "10.0.1.4", "uninstall",
+                UUID.fromString(result.controlId()), NOW, NOW.plus(AgentInstallService.CONTROL_TTL));
+        ArgumentCaptor<AgentControlRecord> recordCap = ArgumentCaptor.forClass(AgentControlRecord.class);
+        verify(controlRepo).insert(recordCap.capture());
+        assertEquals(AgentControlRecord.STATUS_ISSUED, recordCap.getValue().status());
+        assertEquals(UUID.fromString(result.controlId()), recordCap.getValue().id());
         verify(audit).record(eq(tenantId), eq(actor), eq(projectId), eq(AuditActions.AGENT_CONTROL),
                 eq(hostId.toString()), any());
 
@@ -279,5 +320,46 @@ class AgentInstallServiceTest {
         BizException missing = assertThrows(BizException.class, () ->
                 service.controlAgent(tenantId, projectId, actor, hostId, "stop"));
         assertEquals(ErrorCode.NOT_FOUND, missing.errorCode());
+    }
+
+    @Test
+    void controlStatusReportsExpiredWhenUnconfirmedPastDeadline() {
+        UUID hostId = UUID.randomUUID();
+        UUID controlId = UUID.randomUUID();
+        when(controlRepo.find(tenantId, projectId, controlId)).thenReturn(Optional.of(new AgentControlRecord(
+                controlId, tenantId, projectId, hostId, "10.0.1.4", "stop",
+                AgentControlRecord.STATUS_ISSUED, null, actor, NOW.minusSeconds(200),
+                NOW.minusSeconds(80), null)));
+        AgentInstallService.AgentControlResult expired = service.controlStatus(tenantId, projectId, controlId);
+        assertEquals(AgentControlRecord.STATUS_EXPIRED, expired.status());
+        assertNull(expired.completedAt());
+
+        when(controlRepo.find(tenantId, projectId, controlId)).thenReturn(Optional.of(new AgentControlRecord(
+                controlId, tenantId, projectId, hostId, "10.0.1.4", "stop",
+                AgentControlRecord.STATUS_COMPLETED, null, actor, NOW.minusSeconds(30),
+                NOW.plusSeconds(90), NOW.minusSeconds(20))));
+        AgentInstallService.AgentControlResult completed = service.controlStatus(tenantId, projectId, controlId);
+        assertEquals(AgentControlRecord.STATUS_COMPLETED, completed.status());
+        assertEquals(NOW.minusSeconds(20), completed.completedAt());
+
+        when(controlRepo.find(tenantId, projectId, controlId)).thenReturn(Optional.empty());
+        assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
+                () -> service.controlStatus(tenantId, projectId, controlId)).errorCode());
+    }
+
+    @Test
+    void applyControlResultCompletesMatchingInstructionOnly() {
+        UUID controlId = UUID.randomUUID();
+        when(controlRepo.complete(tenantId, projectId, controlId, "10.0.1.4", false,
+                "Agent 目录归属校验未通过", NOW)).thenReturn(1);
+        assertTrue(service.applyControlResult(tenantId, projectId, controlId.toString(), "10.0.1.4",
+                false, "Agent 目录归属校验未通过"));
+        // 重复/乱序回执、非法标识与主机不匹配不生效
+        when(controlRepo.complete(tenantId, projectId, controlId, "10.0.1.4", true, null, NOW)).thenReturn(0);
+        assertFalse(service.applyControlResult(tenantId, projectId, controlId.toString(), "10.0.1.4", true, null));
+        assertFalse(service.applyControlResult(tenantId, projectId, "not-a-uuid", "10.0.1.4", true, null));
+        assertFalse(service.applyControlResult(tenantId, projectId, controlId.toString(), "", true, null));
+        verify(controlRepo, never()).complete(eq(tenantId), eq(projectId), eq(controlId), eq("10.0.1.5"), anyBoolean(),
+                any(), any());
     }
 }

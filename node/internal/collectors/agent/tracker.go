@@ -76,6 +76,9 @@ func mergeConnFields(dst *Conn, src Conn) {
 	if src.Inode != 0 {
 		dst.Inode = src.Inode
 	}
+	if src.PID != 0 && dst.PID == 0 {
+		dst.PID = src.PID
+	}
 	if dst.LocalAddr == "" {
 		dst.LocalAddr = src.LocalAddr
 	}

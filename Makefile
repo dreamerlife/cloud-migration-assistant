@@ -17,7 +17,7 @@ help:
 	@echo "make web            安装依赖并打包前端"
 	@echo "make server         打包控制台服务"
 	@echo "make node           编译节点与 Agent"
-	@echo "make node-dist      交叉编译随控制台分发的节点安装包（linux amd64/arm64）"
+	@echo "make node-dist      交叉编译随控制台分发的节点安装包（linux amd64/arm64、Windows amd64 Agent）"
 	@echo "make db-sync        打包 db-sync"
 
 dev-check:
@@ -74,6 +74,7 @@ node-dist: proto
 	cd node && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../server/node-dist/cma-node-linux-arm64 ./cmd/cma-node
 	cd node && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../server/node-dist/cma-agent-linux-amd64 ./cmd/cma-agent
 	cd node && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../server/node-dist/cma-agent-linux-arm64 ./cmd/cma-agent
+	cd node && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o ../server/node-dist/cma-agent-windows-amd64.exe ./cmd/cma-agent
 
 db-sync:
 	cd db-sync && mvn -B package

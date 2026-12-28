@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package agent
 
 import (
@@ -435,6 +437,10 @@ func TestCollectorPollOnceMergeAndErrors(t *testing.T) {
 	st := c2.Stats()
 	if st.PollCycles != 1 || st.PollErrors == 0 || st.PollErrorLast == "" || st.PollConnections != 0 {
 		t.Fatalf("all-fail poll stats: %+v", st)
+	}
+	// 首次错误文本保留，后续成功轮询清空 PollErrorLast 后仍可诊断首个周期的瞬时错误。
+	if st.PollErrorFirst == "" || st.PollErrorFirst != st.PollErrorLast {
+		t.Fatalf("first poll error not retained: %+v", st)
 	}
 
 	// /proc 解析错误在能力探测中体现。

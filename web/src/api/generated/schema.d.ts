@@ -468,6 +468,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/agents/install.ps1": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["installScriptPs1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/agents/ca.crt": {
         parameters: {
             query?: never;
@@ -716,6 +732,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["installInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/agents/control/{controlId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["controlStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1045,9 +1077,9 @@ export interface components {
             failed?: number;
             /** Format: int32 */
             skipped?: number;
+            status?: string;
             /** Format: int32 */
             total?: number;
-            status?: string;
         };
         TaskResponse: {
             /** Format: uuid */
@@ -1112,6 +1144,7 @@ export interface components {
             maxUses?: number;
             serverAddr?: string;
             installCommand?: string;
+            installCommandWindows?: string;
         };
         DeployRequest: {
             /** Format: uuid */
@@ -1170,6 +1203,12 @@ export interface components {
             hostId?: string;
             hostIp?: string;
             action?: string;
+            controlId?: string;
+            status?: string;
+            /** Format: date-time */
+            issuedAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
         };
         NodeRegistrationRequest: {
             token: string;
@@ -1562,6 +1601,27 @@ export interface components {
             serverAddr?: string;
             consoleUrl?: string;
             insecure?: boolean;
+        };
+        ApiResponseControlStatusResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ControlStatusResponse"];
+        };
+        ControlStatusResponse: {
+            /** Format: uuid */
+            hostId?: string;
+            hostIp?: string;
+            action?: string;
+            controlId?: string;
+            status?: string;
+            error?: string;
+            /** Format: date-time */
+            issuedAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
         };
         ApiResponseUserResponse: {
             /** Format: int32 */
@@ -2413,6 +2473,28 @@ export interface operations {
             };
         };
     };
+    installScriptPs1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description 响应体的 SHA-256 十六进制摘要 */
+                    "X-Content-SHA256": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+        };
+    };
     caCertificate: {
         parameters: {
             query?: never;
@@ -2425,6 +2507,8 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    /** @description 响应体的 SHA-256 十六进制摘要 */
+                    "X-Content-SHA256": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2788,6 +2872,29 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseInstallInfoResponse"];
+                };
+            };
+        };
+    };
+    controlStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                controlId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseControlStatusResponse"];
                 };
             };
         };

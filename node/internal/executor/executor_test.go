@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	nodev1 "cma/node/internal/pb/nodev1"
 )
@@ -457,3 +459,66 @@ func TestEffectiveConcurrencyBoundsAndFromProto(t *testing.T) {
 type customClassifier struct{}
 
 func (customClassifier) Classify(err error) FailureReason { return ReasonPermissionDenied }
+
+func TestFailureUTF8Boundary(t *testing.T) {
+	e := New(nil, nil, Options{})
+	for _, detail := range []string{"a" + strings.Repeat("测", 110), "错误\xff"} {
+		f := e.failure("host", errors.New(detail))
+		if !utf8.ValidString(f.Detail) || len(f.Detail) > 300 {
+			t.Fatal("invalid failure detail")
+		}
+	}
+}
+
+type terminalFailureReporter struct {
+	fakeReporter
+	failures int
+}
+
+func (r *terminalFailureReporter) Enqueue(body *nodev1.NodeMessage) (uint64, error) {
+	if ev := body.GetTaskEvent(); ev != nil && ev.Status == StatusCompleted && r.failures > 0 {
+		r.failures--
+		return 0, errors.New("queue unavailable")
+	}
+	return r.fakeReporter.Enqueue(body)
+}
+func TestTerminalQueueFailureKeepsCheckpointUntilPersisted(t *testing.T) {
+	store := &memoryCheckpointStore{}
+	task := taskWith("host")
+	if err := store.SaveCheckpoint(Checkpoint{TaskID: task.TaskID, Completed: task.Targets}); err != nil {
+		t.Fatal(err)
+	}
+	r := &terminalFailureReporter{failures: 10}
+	e := New(&fakeCollector{}, r, Options{Checkpoints: store})
+	e.Run(context.Background(), task)
+	if _, found, _ := store.LoadCheckpoint(task.TaskID); !found {
+		t.Fatal("checkpoint lost before terminal event persisted")
+	}
+	r.failures = 1
+	e.Run(context.Background(), task)
+	if _, found, _ := store.LoadCheckpoint(task.TaskID); found {
+		t.Fatal("terminal event not retried")
+	}
+	if last := r.msgs[len(r.msgs)-1].GetTaskEvent(); last.GetStatus() != StatusCompleted {
+		t.Fatal("missing terminal event")
+	}
+}
+
+func TestInstallationTimeoutDoesNotExtendAgentlessOrExplicitLimits(t *testing.T) {
+	for _, tc := range []struct {
+		method           string
+		configured, want time.Duration
+	}{
+		{"agent", 0, 3 * time.Minute}, {"winrm", 0, DefaultHostTimeout}, {"agent", 30 * time.Second, 30 * time.Second},
+	} {
+		collector := &fakeCollector{openFn: func(ctx context.Context, req Request) (Session, error) {
+			d, ok := ctx.Deadline()
+			if !ok || time.Until(d) > tc.want || time.Until(d) < tc.want-time.Second {
+				t.Errorf("%s unexpected deadline: %v", req.Method, time.Until(d))
+			}
+			return nil, errors.New("stop after deadline check")
+		}}
+		e := New(collector, &fakeReporter{}, Options{HostTimeout: tc.configured})
+		e.runHost(context.Background(), Task{Method: tc.method}, "host")
+	}
+}

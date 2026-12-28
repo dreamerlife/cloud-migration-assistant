@@ -65,6 +65,12 @@ public class NodeTaskReportSinkConfig {
                         new SamplingService.Report(report.samplingId(), report.revision(), report.status(),
                                 report.lastSampledAt(), report.failureCount(), report.failureReason()));
             }
+
+            @Override
+            public void agentControlResult(NodeRecord node, AgentControlResultReport report) {
+                agentInstallService.applyControlResult(node.tenantId(), node.projectId(), report.controlId(),
+                        report.hostIp(), report.ok(), report.error());
+            }
         };
     }
 }

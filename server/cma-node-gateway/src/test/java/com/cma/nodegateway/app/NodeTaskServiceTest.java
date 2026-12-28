@@ -132,17 +132,28 @@ class NodeTaskServiceTest {
                     return true;
                 });
 
-        service.agentControl(TENANT, PROJECT, "10.0.1.4", "stop");
+        java.util.UUID controlId = java.util.UUID.randomUUID();
+        java.time.Instant issuedAt = java.time.Instant.parse("2026-12-20T02:00:00Z");
+        java.time.Instant expiresAt = issuedAt.plusSeconds(120);
+        service.agentControl(TENANT, PROJECT, "10.0.1.4", "stop", controlId, issuedAt, expiresAt);
 
         assertTrue(sent.get().hasAgentControlRequest());
         assertEquals("10.0.1.4", sent.get().getAgentControlRequest().getHostIp());
         assertEquals("stop", sent.get().getAgentControlRequest().getAction());
+        assertEquals(controlId.toString(), sent.get().getAgentControlRequest().getControlId());
+        assertEquals(issuedAt.getEpochSecond(), sent.get().getAgentControlRequest().getIssuedAt());
+        assertEquals(expiresAt.getEpochSecond(), sent.get().getAgentControlRequest().getExpiresAt());
 
         sessions.close(NODE.toString());
         assertEquals(ErrorCode.NODE_OFFLINE, assertThrows(BizException.class,
-                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "uninstall")).errorCode());
+                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "uninstall", controlId, issuedAt, expiresAt))
+                .errorCode());
         assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
-                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "reboot")).errorCode());
+                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "reboot", controlId, issuedAt, expiresAt))
+                .errorCode());
+        assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
+                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "stop", controlId, issuedAt, issuedAt))
+                .errorCode());
     }
 
     @Test

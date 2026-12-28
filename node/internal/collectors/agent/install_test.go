@@ -17,6 +17,8 @@ func TestCheckOSSupport(t *testing.T) {
 		{"rhel 8 supported", "RHEL", "8.8", "x86_64", true},
 		{"win 2008 r2 unsupported", "Windows Server 2008 R2", "6.1", "x86_64", false},
 		{"win 2008 unsupported", "Windows Server", "2008", "x86_64", false},
+		{"win 2012 unsupported", "Windows Server 2012", "6.2.9200", "x86_64", false},
+		{"win arm64 unsupported", "Windows Server 2022", "10.0", "arm64", false},
 		{"win 2012 r2 supported", "Windows Server 2012 R2", "6.3", "x86_64", true},
 		{"win 2022 supported", "Windows Server 2022", "10.0", "x86_64", true},
 		{"32bit i686 unsupported", "Ubuntu", "22.04", "i686", false},
