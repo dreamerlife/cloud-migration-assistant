@@ -6,6 +6,7 @@
         <h3 class="m-0 text-base font-600">资源清单</h3>
         <div class="flex-c gap-2">
           <el-button
+            v-if="activeTab === 'host'"
             v-perm="'TASK'"
             :disabled="!session.can('TASK')"
             :title="session.can('TASK') ? '' : DENIED_TITLE"
@@ -13,7 +14,7 @@
           >
             导入清单
           </el-button>
-          <el-popover placement="bottom-end" :width="200" trigger="click">
+          <el-popover v-if="activeTab === 'host'" placement="bottom-end" :width="200" trigger="click">
             <template #reference>
               <el-button circle title="列设置" aria-label="列设置">
                 <el-icon><IconSettings /></el-icon>
@@ -33,101 +34,170 @@
         </div>
       </div>
 
-      <div class="filter-row">
-        <el-input
-          v-model="filters.keyword"
-          class="filter-keyword"
-          placeholder="主机名 / IP"
-          clearable
-          @keyup.enter="search"
-          @clear="search"
-        />
-        <el-select v-model="filters.source" class="filter-select" placeholder="来源" clearable>
-          <el-option
-            v-for="source in filterOptions.sources"
-            :key="source"
-            :label="sourceLabel(source)"
-            :value="source"
-          />
-        </el-select>
-        <el-select v-model="filters.appId" class="filter-select" placeholder="应用" clearable>
-          <el-option
-            v-for="app in filterOptions.applications"
-            :key="app.id"
-            :label="app.name"
-            :value="app.id"
-          />
-        </el-select>
-        <el-select v-model="filters.tag" class="filter-select" placeholder="标签" clearable>
-          <el-option v-for="tag in filterOptions.tags" :key="tag" :label="tag" :value="tag" />
-        </el-select>
-        <el-button type="primary" @click="search">查询</el-button>
-        <el-button @click="resetFilters">重置</el-button>
-      </div>
+      <el-tabs v-model="activeTab" class="inventory-tabs">
+        <el-tab-pane label="主机" name="host">
+              <div class="filter-row">
+                <el-input
+              v-model="filters.keyword"
+              class="filter-keyword"
+              placeholder="主机名 / IP"
+              clearable
+              @keyup.enter="search"
+              @clear="search"
+            />
+            <el-select v-model="filters.source" class="filter-select" placeholder="来源" clearable>
+              <el-option
+                v-for="source in filterOptions.sources"
+                :key="source"
+                :label="sourceLabel(source)"
+                :value="source"
+              />
+            </el-select>
+            <el-select v-model="filters.appId" class="filter-select" placeholder="应用" clearable>
+              <el-option
+                v-for="app in filterOptions.applications"
+                :key="app.id"
+                :label="app.name"
+                :value="app.id"
+              />
+            </el-select>
+            <el-select v-model="filters.tag" class="filter-select" placeholder="标签" clearable>
+              <el-option v-for="tag in filterOptions.tags" :key="tag" :label="tag" :value="tag" />
+            </el-select>
+            <el-button type="primary" @click="search">查询</el-button>
+            <el-button @click="resetFilters">重置</el-button>
+          </div>
 
-      <el-table v-loading="loading" :data="hosts" row-key="id">
-        <el-table-column
-          v-for="column in visibleColumns"
-          :key="column.key"
-          :label="column.label"
-          :width="column.width"
-          :min-width="column.minWidth"
-        >
-          <template #default="{ row }">
-            <template v-if="column.key === 'hostname'">
-              <el-button link type="primary" @click="openDetail(row)">{{ row.hostname || '—' }}</el-button>
+          <el-table v-loading="loading" :data="hosts" row-key="id">
+            <el-table-column
+              v-for="column in visibleColumns"
+              :key="column.key"
+              :label="column.label"
+              :width="column.width"
+              :min-width="column.minWidth"
+            >
+              <template #default="{ row }">
+                <template v-if="column.key === 'hostname'">
+                  <el-button link type="primary" @click="openDetail(row)">{{ row.hostname || '—' }}</el-button>
+                </template>
+                <template v-else-if="column.key === 'ip'">{{ row.ip || '—' }}</template>
+                <template v-else-if="column.key === 'os'">{{ osLabel(row) }}</template>
+                <template v-else-if="column.key === 'spec'">{{ specLabel(row) }}</template>
+                <template v-else-if="column.key === 'roles'">
+                  <div class="tag-list">
+                    <el-tag v-for="role in row.roles" :key="role" size="small">{{ roleLabel(role) }}</el-tag>
+                    <span v-if="!row.roles.length">—</span>
+                  </div>
+                </template>
+                <template v-else-if="column.key === 'sources'">
+                  <div class="tag-list">
+                    <el-tag v-for="source in row.sources" :key="source" size="small" type="info">
+                      {{ sourceLabel(source) }}
+                    </el-tag>
+                    <span v-if="!row.sources.length">—</span>
+                  </div>
+                </template>
+                <template v-else-if="column.key === 'app'">{{ row.appName || '—' }}</template>
+                <template v-else-if="column.key === 'tags'">
+                  <div class="tag-list">
+                    <el-tag v-for="tag in row.flags" :key="tag" size="small" :type="hostFlagTagType(tag)">{{ tag }}</el-tag>
+                    <span v-if="!row.flags.length">—</span>
+                  </div>
+                </template>
+                <template v-else-if="column.key === 'updatedAt'">{{ formatTime(row.updatedAt) }}</template>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="80" align="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <el-empty v-if="loadError" description="加载失败">
+                <el-button type="primary" @click="reload">重试</el-button>
+              </el-empty>
+              <el-empty v-else description="暂无主机" />
             </template>
-            <template v-else-if="column.key === 'ip'">{{ row.ip || '—' }}</template>
-            <template v-else-if="column.key === 'os'">{{ osLabel(row) }}</template>
-            <template v-else-if="column.key === 'spec'">{{ specLabel(row) }}</template>
-            <template v-else-if="column.key === 'roles'">
-              <div class="tag-list">
-                <el-tag v-for="role in row.roles" :key="role" size="small">{{ roleLabel(role) }}</el-tag>
-                <span v-if="!row.roles.length">—</span>
-              </div>
-            </template>
-            <template v-else-if="column.key === 'sources'">
-              <div class="tag-list">
-                <el-tag v-for="source in row.sources" :key="source" size="small" type="info">
-                  {{ sourceLabel(source) }}
+          </el-table>
+
+          <div class="pagination">
+            <el-pagination
+              :current-page="page"
+              :page-size="size"
+              :total="total"
+              :page-sizes="[20, 50, 100]"
+              layout="total, sizes, prev, pager, next"
+              @current-change="onPageChange"
+              @size-change="onSizeChange"
+            />
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane v-if="canViewCloudResources" label="对象存储" name="buckets">
+          <div class="filter-row">
+            <el-input
+              v-model="bucketFilters.keyword"
+              class="filter-keyword"
+              placeholder="桶名 / 地域"
+              clearable
+            />
+            <el-select v-model="bucketFilters.provider" class="filter-select" placeholder="厂商" clearable>
+              <el-option
+                v-for="provider in bucketProviderOptions"
+                :key="provider.value"
+                :label="provider.label"
+                :value="provider.value"
+              />
+            </el-select>
+            <el-button :loading="bucketLoading" @click="loadBuckets">刷新</el-button>
+            <span class="bucket-count">共 {{ filteredBuckets.length }} 个桶</span>
+          </div>
+
+          <el-table v-loading="bucketLoading" :data="filteredBuckets" row-key="id" max-height="480">
+            <el-table-column label="桶名" min-width="160" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.name || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="厂商" width="80">
+              <template #default="{ row }">{{ providerLabel(row.provider) }}</template>
+            </el-table-column>
+            <el-table-column label="地域" min-width="140" show-overflow-tooltip>
+              <template #default="{ row }">{{ regionLabel(row) }}</template>
+            </el-table-column>
+            <el-table-column label="存储类型" width="120" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.storageClass || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="对象数" width="90" align="right">
+              <template #default="{ row }">
+                {{ row.objectCount == null ? '—' : formatCount(row.objectCount) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="容量" width="100" align="right">
+              <template #default="{ row }">
+                {{ row.sizeBytes == null ? '—' : formatBytes(row.sizeBytes) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="来源" width="110">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.source === 'customer_import' ? 'primary' : 'info'">
+                  {{ row.source === 'customer_import' ? '客户导入' : '云 API 同步' }}
                 </el-tag>
-                <span v-if="!row.sources.length">—</span>
-              </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="创建时间" width="156">
+              <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+            </el-table-column>
+            <el-table-column label="说明" min-width="160" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.notes || '—' }}</template>
+            </el-table-column>
+            <template #empty>
+              <el-empty v-if="bucketLoadError" description="对象存储数据加载失败">
+                <el-button type="primary" @click="loadBuckets">重试</el-button>
+              </el-empty>
+              <el-empty v-else description="暂无对象存储桶" />
             </template>
-            <template v-else-if="column.key === 'app'">{{ row.appName || '—' }}</template>
-            <template v-else-if="column.key === 'tags'">
-              <div class="tag-list">
-                <el-tag v-for="tag in row.flags" :key="tag" size="small" :type="hostFlagTagType(tag)">{{ tag }}</el-tag>
-                <span v-if="!row.flags.length">—</span>
-              </div>
-            </template>
-            <template v-else-if="column.key === 'updatedAt'">{{ formatTime(row.updatedAt) }}</template>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="80" align="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-          </template>
-        </el-table-column>
-        <template #empty>
-          <el-empty v-if="loadError" description="加载失败">
-            <el-button type="primary" @click="reload">重试</el-button>
-          </el-empty>
-          <el-empty v-else description="暂无主机" />
-        </template>
-      </el-table>
-
-      <div class="pagination">
-        <el-pagination
-          :current-page="page"
-          :page-size="size"
-          :total="total"
-          :page-sizes="[20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
-          @current-change="onPageChange"
-          @size-change="onSizeChange"
-        />
-      </div>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
     </el-card>
 
     <ImportInventoryDialog
@@ -152,6 +222,12 @@
     type HostQueryParams,
     type HostSummary
   } from '@/api/hosts'
+  import {
+    CLOUD_PROVIDER_LABEL,
+    CLOUD_PROVIDER_OPTIONS,
+    cloudSyncApi,
+    type CloudResource
+  } from '@/api/cloudSync'
   import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
   import ImportInventoryDialog from './ImportInventoryDialog.vue'
@@ -179,6 +255,8 @@
   const router = useRouter()
   const route = useRoute()
   const session = useSession()
+  const activeTab = ref<'host' | 'buckets'>('host')
+  const canViewCloudResources = computed(() => session.role !== 'CUSTOMER')
 
   const hosts = ref<HostSummary[]>([])
   const total = ref(0)
@@ -268,6 +346,129 @@
     void loadHosts()
   }
 
+  // ---------- 对象存储（云 API 同步与导入补齐的 bucket 资源） ----------
+  interface BucketPayload {
+    provider?: string
+    name?: string
+    region?: string
+    location?: string
+    storage_class?: string
+    storage_classes?: { class?: string }[]
+    object_count?: number | null
+    size_bytes?: number | null
+    created_at?: string
+    notes?: string[]
+    source?: string
+  }
+
+  interface BucketRow {
+    id: string
+    provider: string
+    name: string
+    region: string
+    location: string
+    storageClass: string
+    objectCount: number | null
+    sizeBytes: number | null
+    createdAt: string
+    source: string
+    notes: string
+  }
+
+  const bucketResources = ref<CloudResource[]>([])
+  const bucketLoading = ref(false)
+  const bucketLoadError = ref(false)
+  const bucketLoaded = ref(false)
+  const bucketFilters = reactive({ keyword: '', provider: '' })
+
+  function parseBucketPayload(json: string): BucketPayload {
+    if (!json) return {}
+    try {
+      const parsed = JSON.parse(json) as unknown
+      return parsed && typeof parsed === 'object' ? (parsed as BucketPayload) : {}
+    } catch {
+      return {}
+    }
+  }
+
+  const bucketRows = computed<BucketRow[]>(() =>
+    bucketResources.value.map((resource) => {
+      const payload = parseBucketPayload(resource.payloadJson ?? '')
+      const classes = Array.isArray(payload.storage_classes)
+        ? payload.storage_classes.map((item) => item.class).filter((item): item is string => !!item)
+        : []
+      const notes = Array.isArray(payload.notes)
+        ? payload.notes.filter((note): note is string => typeof note === 'string')
+        : []
+      const rawCount = typeof payload.object_count === 'number' ? payload.object_count : null
+      const rawSize = typeof payload.size_bytes === 'number' ? payload.size_bytes : null
+      // 有说明且统计值为 0/缺省时视为未采集到统计值（如天翼云 ZOS 仅同步到桶清单）
+      const statsMissing = notes.length > 0 && !rawCount && !rawSize
+      return {
+        id: resource.id ?? resource.resourceId ?? '',
+        provider: resource.provider || payload.provider || '',
+        name: payload.name || resource.name || resource.resourceId || '',
+        region: payload.region || resource.region || '',
+        location: payload.location || '',
+        storageClass: payload.storage_class || classes.join(' / '),
+        objectCount: statsMissing ? null : rawCount,
+        sizeBytes: statsMissing ? null : rawSize,
+        createdAt: payload.created_at || '',
+        source: payload.source === 'customer_import' ? 'customer_import' : 'cloud_api',
+        notes: notes.join('；')
+      }
+    })
+  )
+
+  const bucketProviderOptions = computed(() => {
+    const options = CLOUD_PROVIDER_OPTIONS.map((item) => ({ value: item.value as string, label: item.label }))
+    const known = new Set(options.map((item) => item.value))
+    for (const row of bucketRows.value) {
+      if (row.provider && !known.has(row.provider)) {
+        known.add(row.provider)
+        options.push({ value: row.provider, label: CLOUD_PROVIDER_LABEL[row.provider] ?? row.provider })
+      }
+    }
+    return options
+  })
+
+  const filteredBuckets = computed(() => {
+    const keyword = bucketFilters.keyword.trim().toLowerCase()
+    return bucketRows.value.filter((row) => {
+      if (bucketFilters.provider && row.provider !== bucketFilters.provider) return false
+      if (!keyword) return true
+      return `${row.name} ${row.region} ${row.location}`.toLowerCase().includes(keyword)
+    })
+  })
+
+  async function loadBuckets() {
+    if (!session.projectId) {
+      bucketResources.value = []
+      bucketLoaded.value = false
+      return
+    }
+    bucketLoading.value = true
+    bucketLoadError.value = false
+    try {
+      bucketResources.value =
+        (await cloudSyncApi.listResources(session.projectId, { resourceKind: 'bucket' })) ?? []
+      bucketLoaded.value = true
+    } catch {
+      bucketLoadError.value = true
+      bucketResources.value = []
+    } finally {
+      bucketLoading.value = false
+    }
+  }
+
+  watch(activeTab, (tab) => {
+    if (tab === 'buckets' && !bucketLoaded.value && !bucketLoading.value) void loadBuckets()
+  })
+
+  watch(canViewCloudResources, (visible) => {
+    if (!visible && activeTab.value === 'buckets') activeTab.value = 'host'
+  })
+
   watch(
     () => session.projectId,
     (projectId) => {
@@ -275,10 +476,21 @@
         hosts.value = []
         total.value = 0
         filterOptions.value = { applications: [], sources: [], tags: [] }
+        bucketResources.value = []
+        bucketLoaded.value = false
+        bucketLoadError.value = false
+        bucketFilters.keyword = ''
+        bucketFilters.provider = ''
         return
       }
       page.value = 1
+      bucketResources.value = []
+      bucketLoaded.value = false
+      bucketLoadError.value = false
+      bucketFilters.keyword = ''
+      bucketFilters.provider = ''
       void reload()
+      if (activeTab.value === 'buckets') void loadBuckets()
     },
     { immediate: true }
   )
@@ -293,6 +505,7 @@
 
   function onImported() {
     void reload()
+    if (bucketLoaded.value) void loadBuckets()
   }
 
   watch(
@@ -330,6 +543,32 @@
     const date = dayjs(value)
     return date.isValid() ? date.format('YYYY-MM-DD HH:mm:ss') : value
   }
+
+  function providerLabel(provider: string): string {
+    return (CLOUD_PROVIDER_LABEL[provider] ?? provider) || '—'
+  }
+
+  function regionLabel(row: BucketRow): string {
+    if (!row.region && !row.location) return '—'
+    if (!row.location || row.location === row.region) return row.region || '—'
+    return `${row.region}（${row.location}）`
+  }
+
+  function formatCount(value: number): string {
+    return value.toLocaleString('zh-CN')
+  }
+
+  function formatBytes(value: number): string {
+    if (value < 1024) return `${value} B`
+    const units = ['KB', 'MB', 'GB', 'TB', 'PB']
+    let size = value / 1024
+    let index = 0
+    while (size >= 1024 && index < units.length - 1) {
+      size /= 1024
+      index += 1
+    }
+    return `${size.toFixed(2)} ${units[index]}`
+  }
 </script>
 
 <style scoped lang="scss">
@@ -360,6 +599,12 @@
     flex-wrap: wrap;
     gap: 4px;
     align-items: center;
+  }
+
+  .bucket-count {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--art-gray-600);
   }
 
   .pagination {

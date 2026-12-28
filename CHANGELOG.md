@@ -7,6 +7,9 @@
 ### 修复（云 API 二次同步）
 - **云 API 二次同步主机匹配与陈旧数据清理（T3-04、D-02）** 主机匹配优先使用 payload `cloud.provider + cloud.region + cloud.instance_id`（经 `host_snapshot` 云身份索引 `V22`），云端修改 VPC/私有 IP/主机名/规格后再次同步命中同一主机并刷新 IP、主机名、OS、规格等现有字段，不再因 IP 变化新增重复主机；无实例身份时保留按 IP/主机名回退。携带 `cloud_resources` 的云同步批次按厂商+地域对账：删除 `cloud_resource` 中本次已不存在的资源；删除来源仅为 `cloud_api` 且云上已不存在的陈旧主机及其依赖数据（混合来源主机保留），并清理旧版本因 IP 变化产生的重复主机；`cloud_errors`/`cloud.errors` 标记失败的类型（含 `instance`）跳过清理。节点对成功采集但为空的资源集合输出空数组 `[]`，失败/未知保持 `null`。新增 Flyway `V22__cloud_sync_host_reconcile.sql`；补充 `CloudSyncServiceTest`、`CollectTaskReportServiceTest`、`JdbcHostReportRepositoryTest`、`CloudSyncIT`（二次同步更新与空集合清理）及 Go `TestSnapshotToHostRecords_EmptyResourceKindsSerializeAsArrays`；同步 `docs/database/schema.md`/`changelog.md`、`docs/protocol/node-v1.md`、`docs/api/endpoints.md`。
 
+### 新增（资源清单对象存储）
+- **资源清单页新增「对象存储」页签** 非客户角色可在资源清单页切换到「对象存储」查看云 API 同步与导入补齐的存储桶（调用 `GET /projects/{projectId}/cloud-resources?resourceKind=bucket`）：展示桶名、厂商、地域、存储类型、对象数、容量、来源（云 API 同步 / 客户导入）、创建时间与说明；支持按厂商与关键字（桶名 / 地域）本地筛选及刷新；有说明且统计值为 0/缺省时对象数/容量显示 `—`（如天翼云 ZOS 仅同步桶清单）；客户角色不显示该页签；导入清单应用后刷新已加载的桶列表。
+
 ### 新增（采集任务删除）
 - **删除已结束的采集任务** 采集任务列表操作栏对终态任务（已完成 / 失败 / 已取消 / 已停止）显示「删除」，确认后调用新增 `DELETE /api/v1/projects/{projectId}/collect-tasks/{taskId}`（`TASK`，归档项目 `40302`）删除任务记录与失败明细；未结束任务返回 `40901`，性能采样仍在进行时需先停止采样（返回 `40901`）；已结束的 `perf_sampling` 作业随任务清理，重试任务保留并解除 `retryOf` 引用；主机、指标与审计记录不受影响。同步 `docs/api/endpoints.md`、`docs/api/openapi.json` 与前端生成类型。
 

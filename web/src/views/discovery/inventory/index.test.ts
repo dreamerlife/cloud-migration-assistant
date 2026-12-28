@@ -6,8 +6,10 @@ import { makeProject } from '@/test/factories'
 import { DENIED_TITLE, vPerm } from '@/directives/perm'
 import type { Role } from '@/types/role'
 import type { HostDetail, HostSummary } from '@/api/hosts'
+import type { CloudResource } from '@/api/cloudSync'
 
 const hostApi = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), filters: vi.fn(), sudoers: vi.fn() }))
+const cloudSyncApi = vi.hoisted(() => ({ listResources: vi.fn(), listSupplements: vi.fn(), trigger: vi.fn() }))
 const routerPush = vi.hoisted(() => vi.fn())
 const routerReplace = vi.hoisted(() => vi.fn())
 const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
@@ -20,6 +22,11 @@ vi.mock('vue-router', () => ({
 vi.mock('@/api/hosts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/hosts')>()
   return { ...actual, hostApi }
+})
+
+vi.mock('@/api/cloudSync', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/cloudSync')>()
+  return { ...actual, cloudSyncApi }
 })
 
 import InventoryView from './index.vue'
@@ -81,10 +88,45 @@ function button(wrapper: VueWrapper, text: string) {
   return found
 }
 
+function makeBucket(
+  overrides: Partial<CloudResource> & { payload?: Record<string, unknown> } = {}
+): CloudResource {
+  const { payload, ...rest } = overrides
+  const data = payload ?? {
+    provider: 'ctyun',
+    name: 'ctyun-bucket',
+    region: '200000002401',
+    location: '长沙42',
+    storage_class: 'STANDARD',
+    object_count: 0,
+    size_bytes: 0,
+    created_at: '2026-12-20T01:00:00Z',
+    notes: ['对象数/容量接口未确认，需客户导入补齐']
+  }
+  return {
+    id: 'b1',
+    provider: 'ctyun',
+    region: '200000002401',
+    resourceKind: 'bucket',
+    resourceId: 'ctyun-bucket',
+    name: 'ctyun-bucket',
+    payloadJson: JSON.stringify(data),
+    syncedAt: '2026-12-20T01:00:00Z',
+    ...rest
+  }
+}
+
+function tab(wrapper: VueWrapper, text: string) {
+  const found = wrapper.findAll('.el-tabs__item').find((item) => item.text().includes(text))
+  if (!found) throw new Error(`未找到页签：${text}`)
+  return found
+}
+
 describe('资源清单页', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     route.query = {}
+    cloudSyncApi.listResources.mockResolvedValue([])
     hostApi.list.mockResolvedValue({ items: [makeHost()], total: 1, page: 1, size: 20 })
     hostApi.filters.mockResolvedValue({
       applications: [{ id: 'a1', name: '核心系统' }],
@@ -224,6 +266,116 @@ describe('资源清单页', () => {
     const deniedButton = button(denied.wrapper, '导入清单')
     expect(deniedButton.attributes('disabled')).toBeDefined()
     expect(deniedButton.attributes('title')).toBe(DENIED_TITLE)
+  })
+
+  it('对象存储页签展示云 API 同步与客户导入的桶信息', async () => {
+    cloudSyncApi.listResources.mockResolvedValue([
+      makeBucket(),
+      makeBucket({
+        id: 'b2',
+        provider: 'aliyun',
+        region: 'cn-hangzhou',
+        resourceId: 'import-bucket',
+        name: 'import-bucket',
+        payload: {
+          source: 'customer_import',
+          name: 'import-bucket',
+          object_count: 1200,
+          size_bytes: 5368709120,
+          storage_class: 'STANDARD_IA'
+        }
+      })
+    ])
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(cloudSyncApi.listResources).not.toHaveBeenCalled()
+
+    await tab(wrapper, '对象存储').trigger('click')
+    await flushPromises()
+
+    expect(cloudSyncApi.listResources).toHaveBeenCalledWith('p1', { resourceKind: 'bucket' })
+    expect(wrapper.text()).toContain('ctyun-bucket')
+    expect(wrapper.text()).toContain('天翼云')
+    expect(wrapper.text()).toContain('200000002401（长沙42）')
+    expect(wrapper.text()).toContain('客户导入')
+    expect(wrapper.text()).toContain('云 API 同步')
+    expect(wrapper.text()).toContain('1,200')
+    expect(wrapper.text()).toContain('5.00 GB')
+    expect(wrapper.text()).toContain('共 2 个桶')
+    expect(wrapper.text()).toContain('对象数/容量接口未确认，需客户导入补齐')
+  })
+
+  it('对象存储支持按厂商和关键字筛选', async () => {
+    cloudSyncApi.listResources.mockResolvedValue([
+      makeBucket(),
+      makeBucket({
+        id: 'b2',
+        provider: 'aliyun',
+        region: 'cn-hangzhou',
+        resourceId: 'ali-oss',
+        name: 'ali-oss',
+        payload: {
+          provider: 'aliyun',
+          name: 'ali-oss',
+          region: 'cn-hangzhou',
+          object_count: 10,
+          size_bytes: 2048,
+          storage_class: 'STANDARD'
+        }
+      })
+    ])
+    const { wrapper } = mountView()
+    await flushPromises()
+    await tab(wrapper, '对象存储').trigger('click')
+    await flushPromises()
+
+    const selects = wrapper.findAllComponents({ name: 'ElSelect' })
+    const providerSelect = selects[selects.length - 1]
+    providerSelect.vm.$emit('update:modelValue', 'aliyun')
+    await flushPromises()
+    expect(wrapper.text()).toContain('ali-oss')
+    expect(wrapper.text()).not.toContain('ctyun-bucket')
+    expect(wrapper.text()).toContain('共 1 个桶')
+
+    providerSelect.vm.$emit('update:modelValue', '')
+    await wrapper.find('input[placeholder="桶名 / 地域"]').setValue('长沙')
+    await flushPromises()
+    expect(wrapper.text()).toContain('ctyun-bucket')
+    expect(wrapper.text()).not.toContain('ali-oss')
+  })
+
+  it('对象存储加载失败重试与空态', async () => {
+    cloudSyncApi.listResources.mockRejectedValueOnce(new Error('boom'))
+    const { wrapper } = mountView()
+    await flushPromises()
+    await tab(wrapper, '对象存储').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('对象存储数据加载失败')
+
+    cloudSyncApi.listResources.mockResolvedValueOnce([])
+    await button(wrapper, '重试').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('暂无对象存储桶')
+  })
+
+  it('客户角色不显示对象存储页签', async () => {
+    const { wrapper } = mountView('CUSTOMER')
+    await flushPromises()
+    expect(wrapper.findAll('.el-tabs__item').map((item) => item.text()).join('|')).not.toContain('对象存储')
+    expect(cloudSyncApi.listResources).not.toHaveBeenCalled()
+  })
+
+  it('导入清单应用后刷新已加载的对象存储列表', async () => {
+    cloudSyncApi.listResources.mockResolvedValue([makeBucket()])
+    const { wrapper } = mountView()
+    await flushPromises()
+    await tab(wrapper, '对象存储').trigger('click')
+    await flushPromises()
+    expect(cloudSyncApi.listResources).toHaveBeenCalledTimes(1)
+
+    wrapper.findComponent(ImportInventoryDialog).vm.$emit('applied', {})
+    await flushPromises()
+    expect(cloudSyncApi.listResources).toHaveBeenCalledTimes(2)
   })
 
   it('通过导入查询参数直接打开导入弹窗并清理参数', async () => {
