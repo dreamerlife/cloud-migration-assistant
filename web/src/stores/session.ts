@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import type { Perm, Role } from '@/types/role'
+import type { AdminLevel, Perm, Role } from '@/types/role'
 import { PERMS, READ_PERMS } from '@/types/role'
 import type { AuthUser, TokenResponse } from '@/api/auth'
 import type { Project } from '@/api/projects'
@@ -31,6 +31,8 @@ export const useSession = defineStore('session', {
     name: '',
     /** 当前项目中的角色；未选择项目时为空 */
     role: '' as Role | '',
+    /** 账号级管理身份；与项目角色正交 */
+    adminLevel: null as AdminLevel | null,
     projectId: '',
     projectName: '',
     archived: false,
@@ -56,7 +58,9 @@ export const useSession = defineStore('session', {
       if (s.role === 'CUSTOMER' && p === 'VIEW' && !s.hasFrozenVersion) return false
       return true
     },
-    currentProject: (s) => s.projects.find((p) => p.id === s.projectId) ?? null
+    currentProject: (s) => s.projects.find((p) => p.id === s.projectId) ?? null,
+    isPlatformAdmin: (s) => s.adminLevel === 'PLATFORM_ADMIN',
+    isTenantAdmin: (s) => s.adminLevel === 'TENANT_ADMIN'
   },
   actions: {
     setToken(token: string) {
@@ -70,6 +74,7 @@ export const useSession = defineStore('session', {
       this.tenantId = user.tenantId
       this.email = user.email
       this.name = user.name
+      this.adminLevel = user.adminLevel ?? null
     },
     /** 登录、刷新、接受邀请成功后写入令牌与账号 */
     applyTokens(result: TokenResponse) {
@@ -115,6 +120,7 @@ export const useSession = defineStore('session', {
       this.tenantId = ''
       this.email = ''
       this.name = ''
+      this.adminLevel = null
       this.projects = []
       this.ready = true
       this.resetProject()

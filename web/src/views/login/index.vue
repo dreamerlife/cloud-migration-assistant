@@ -33,6 +33,7 @@
   import { extractFieldErrors } from '@/api/error'
   import { useSession } from '@/stores/session'
   import { loadSession } from '@/stores/bootstrap'
+  import { landingPath } from '@/router/landing'
 
   const session = useSession()
   const route = useRoute()
@@ -48,7 +49,7 @@
   function target(): string {
     const redirect = route.query.redirect
     if (typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) return redirect
-    return '/'
+    return landingPath(session.adminLevel)
   }
 
   async function submit() {

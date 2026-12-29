@@ -36,6 +36,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listAccounts"];
+        put?: never;
+        post: operations["createAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenant/accounts/{userId}/resend-activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resendAccountActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -286,6 +318,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["control"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTenants"];
+        put?: never;
+        post: operations["createTenant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{tenantId}/admins/{userId}/resend-activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resendTenantAdminActivation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -864,6 +928,45 @@ export interface components {
             role?: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
             activated?: boolean;
         };
+        CreateAccountRequest: {
+            /** Format: email */
+            email: string;
+            name: string;
+        };
+        AccountCreatedResponse: {
+            account?: components["schemas"]["AccountView"];
+            activationUrl?: string;
+            mailSent?: boolean;
+        };
+        AccountView: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            tenantId?: string;
+            email?: string;
+            name?: string;
+            /** @enum {string} */
+            adminLevel?: "PLATFORM_ADMIN" | "TENANT_ADMIN";
+            activated?: boolean;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        ApiResponseAccountCreatedResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["AccountCreatedResponse"];
+        };
+        ActivationResponse: {
+            activationUrl?: string;
+            mailSent?: boolean;
+        };
+        ApiResponseActivationResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ActivationResponse"];
+        };
         RegistrationTokenRequest: {
             mode: string;
         };
@@ -1077,9 +1180,9 @@ export interface components {
             failed?: number;
             /** Format: int32 */
             skipped?: number;
+            status?: string;
             /** Format: int32 */
             total?: number;
-            status?: string;
         };
         TaskResponse: {
             /** Format: uuid */
@@ -1214,6 +1317,28 @@ export interface components {
             /** Format: date-time */
             expiresAt?: string;
         };
+        CreateTenantRequest: {
+            name: string;
+            /** Format: email */
+            adminEmail: string;
+            adminName: string;
+        };
+        ApiResponseTenantCreatedResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["TenantCreatedResponse"];
+        };
+        TenantCreatedResponse: {
+            /** Format: uuid */
+            tenantId?: string;
+            tenantName?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            admin?: components["schemas"]["AccountView"];
+            activationUrl?: string;
+            mailSent?: boolean;
+        };
         NodeRegistrationRequest: {
             token: string;
             name: string;
@@ -1257,6 +1382,8 @@ export interface components {
             tenantId?: string;
             email?: string;
             name?: string;
+            /** @enum {string} */
+            adminLevel?: "PLATFORM_ADMIN" | "TENANT_ADMIN";
         };
         LogoutRequest: {
             refreshToken: string;
@@ -1276,6 +1403,12 @@ export interface components {
         };
         AcceptInvitationRequest: {
             password: string;
+        };
+        ApiResponseListAccountView: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["AccountView"][];
         };
         SseEmitter: {
             /** Format: int64 */
@@ -1627,6 +1760,24 @@ export interface components {
             /** Format: date-time */
             completedAt?: string;
         };
+        ApiResponseListTenantView: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["TenantView"][];
+        };
+        TenantView: {
+            /** Format: uuid */
+            id?: string;
+            name?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: uuid */
+            adminUserId?: string;
+            adminName?: string;
+            adminEmail?: string;
+            adminActivated?: boolean;
+        };
         ApiResponseUserResponse: {
             /** Format: int32 */
             code?: number;
@@ -1736,6 +1887,72 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseVoid"];
+                };
+            };
+        };
+    };
+    listAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListAccountView"];
+                };
+            };
+        };
+    };
+    createAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseAccountCreatedResponse"];
+                };
+            };
+        };
+    };
+    resendAccountActivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseActivationResponse"];
                 };
             };
         };
@@ -2229,6 +2446,73 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseControlResponse"];
+                };
+            };
+        };
+    };
+    listTenants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseListTenantView"];
+                };
+            };
+        };
+    };
+    createTenant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTenantRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseTenantCreatedResponse"];
+                };
+            };
+        };
+    };
+    resendTenantAdminActivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenantId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseActivationResponse"];
                 };
             };
         };

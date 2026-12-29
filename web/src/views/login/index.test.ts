@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { ApiError, ErrorCodes } from '@/api/error'
-import { makeTokens } from '@/test/factories'
+import { makeTokens, makeUser } from '@/test/factories'
 
 const authApi = vi.hoisted(() => ({ login: vi.fn() }))
 const loadSession = vi.hoisted(() => vi.fn())
@@ -20,6 +20,8 @@ function mountLogin(): { wrapper: ReturnType<typeof mount>; router: Router } {
     routes: [
       { path: '/', name: 'home', component: { render: () => null } },
       { path: '/survey', name: 'survey', component: { render: () => null } },
+      { path: '/platform/tenants', name: 'platform-tenants', component: { render: () => null } },
+      { path: '/tenant/accounts', name: 'tenant-accounts', component: { render: () => null } },
       { path: '/login', name: 'login', component: LoginView }
     ]
   })
@@ -85,6 +87,23 @@ describe('登录页', () => {
     await flushPromises()
 
     expect(authApi.login).toHaveBeenLastCalledWith({ email: 'pm@example.com', password: 'secret', tenantId: 'tenant-1' })
+  })
+
+  it('平台管理员与租户管理员登录后进入对应管理页', async () => {
+    authApi.login.mockResolvedValue(makeTokens({ user: makeUser({ adminLevel: 'PLATFORM_ADMIN' }) }))
+    const platform = mountLogin()
+    await fill(platform.wrapper, 'platform@example.com', 'secret')
+    await platform.wrapper.find('button.el-button--primary').trigger('click')
+    await flushPromises()
+    expect(platform.router.currentRoute.value.name).toBe('platform-tenants')
+
+    setActivePinia(createPinia())
+    authApi.login.mockResolvedValue(makeTokens({ user: makeUser({ adminLevel: 'TENANT_ADMIN' }) }))
+    const tenant = mountLogin()
+    await fill(tenant.wrapper, 'tenant-admin@example.com', 'secret')
+    await tenant.wrapper.find('button.el-button--primary').trigger('click')
+    await flushPromises()
+    expect(tenant.router.currentRoute.value.name).toBe('tenant-accounts')
   })
 
   it('按 redirect 跳转来源页', async () => {

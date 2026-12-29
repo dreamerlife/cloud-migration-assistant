@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V22 |
+| 当前版本 | V23 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -16,7 +16,8 @@
 | 表 | 说明 | 分区 |
 |---|---|---|
 | [`tenant`](#tenant) | 租户；私有化只有一个 | — |
-| [`app_user`](#app_user) | 用户账号 | — |
+| [`app_user`](#app_user) | 用户账号（含账号级管理身份 `admin_level`） | — |
+| [`account_activation`](#account_activation) | 账号激活令牌（SHA-256 摘要，7 天有效、一次性；不启用行级安全） | — |
 | [`project`](#project) | 项目（PJ-01、PJ-02、PJ-06） | — |
 | [`member`](#member) | 项目成员与角色（PJ-03） | — |
 | [`node`](#node) | 采集节点与迁移执行节点 | — |
@@ -62,7 +63,9 @@
 |---|---|---|---|
 | id | `uuid` | primary key | — |
 | name | `varchar(128)` | not null | — |
+| kind | `varchar(16)` | not null default 'customer'，check (`platform` / `customer`) | V23：`platform` 平台保留租户 / `customer` 客户租户 |
 | created_at | `timestamptz` | not null default now() | — |
+| （索引） | `tenant_platform_singleton_idx` | `(kind) where kind = 'platform'` | V23：平台保留租户全局唯一，保证多副本启动幂等 |
 
 ### app_user
 
@@ -77,8 +80,10 @@
 | password_hash | `varchar(100)` | — | BCrypt；为空表示受邀客户尚未设置密码 |
 | locked_until | `timestamptz` | — | 锁定到期时间；到期自动解锁 |
 | failed_attempts | `int` | not null default 0 | 连续登录失败次数，达到 5 次锁定 15 分钟（V2，T1-01） |
+| admin_level | `varchar(16)` | —，check (`PLATFORM_ADMIN` / `TENANT_ADMIN`) | V23：账号级管理身份，与项目角色正交；普通账号为空 |
 | created_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (tenant_id, email)` | — | 邮箱在租户内唯一，跨租户可重名；登录时命中多个租户须指定 `tenantId` |
+| （索引） | `app_user_tenant_admin_idx` | `(tenant_id, admin_level)` | V23 |
 
 ### project
 
@@ -129,6 +134,26 @@
 | created_at | `timestamptz` | not null default now() | — |
 
 不启用行级安全：接受邀请发生在登录之前，此时还没有租户上下文（与 `app_user` 同理），租户条件由仓储显式追加；令牌摘要在全库唯一且不可猜测。
+
+### account_activation
+
+账号激活令牌（V23）：平台管理员创建租户管理员、租户管理员开通服务方账号或重发激活时签发，被开通账号通过 `/api/v1/auth/invitations/{token}/accept` 设置密码并直接登录。与 `invitation` 独立，不改变项目成员邀请表（`project_id`/`role` 仍为必填）。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null references tenant(id) | 账号所属租户 |
+| user_id | `uuid` | not null references app_user(id) | 被激活账号 |
+| token_hash | `varchar(64)` | not null unique | 激活令牌的 SHA-256 摘要，库中不存明文 |
+| expires_at | `timestamptz` | not null | 有效期 7 天 |
+| accepted_at | `timestamptz` | — | 接受时间；令牌一次性有效 |
+| revoked_at | `timestamptz` | — | 重发激活时撤销旧令牌 |
+| created_by | `uuid` | not null | 签发人（平台管理员或租户管理员） |
+| created_at | `timestamptz` | not null default now() | — |
+
+索引：`account_activation_user_idx (tenant_id, user_id, created_at desc)`、`account_activation_active_user_uniq (tenant_id, user_id) where accepted_at is null and revoked_at is null`（同一账号同时只保留一个活动令牌）。
+
+不启用行级安全：账号激活接受发生在登录之前，无租户上下文（与 `invitation` 同理）；按令牌摘要全库查询，其余读写显式带 `tenant_id` 与 `user_id`；该表同时加入 MyBatis-Plus 租户插件放行清单。
 
 ### node
 
@@ -714,14 +739,14 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 | 对象 | 说明 |
 |---|---|
 | `assessment_version_immutable` 触发器 | 禁止更新与删除定版快照；仅在会话参数 `cma.purge = on` 时允许（项目到期删除流程） |
-| 行级安全策略 `tenant_isolation` | 作用于全部业务表并启用 FORCE；`tenant`、`app_user`、`invitation`、`node_registration_token`、`node_directory`、`metric_1m`、`audit_log` 等原本就不启用 RLS 的表除外 |
+| 行级安全策略 `tenant_isolation` | 作用于全部业务表并启用 FORCE；`tenant`、`app_user`、`invitation`、`account_activation`、`node_registration_token`、`node_directory`、`metric_1m`、`audit_log` 等原本就不启用 RLS 的表除外 |
 | 分区维护 | `metric_1m` 由 `MetricPartitionMaintainer` 在启动与每日 02:15 预建今天（UTC）起未来 3 天日分区（`metric_1m_yyyyMMdd`，属主与主表一致为 `cma_app`）；清理口径：当天及未来分区不删，非空分区逐租户建立 `TenantContext` 校验是否存在 `project.end_date + 30 天 >= 今天` 的有效数据，均已过期才删，空分区在上界 `<= 今天 - 30 天` 时删除；`audit_log` 由 `AuditPartitionMaintainer` 每日 02:10 预建当月与下月分区，并删除上界早于「今天 − 180 天」的分区（T3-12、T1-06） |
 
 ### 3.1 多租户隔离的执行方式（T1-02）
 
 | 层 | 机制 | 说明 |
 |---|---|---|
-| 应用层 | MyBatis-Plus 租户插件 | 自动为业务表追加 `tenant_id` 条件；默认拦截，只放行 `tenant`、`app_user`、`invitation`、`node_registration_token`、`node_directory` 与 `flyway_*`（无租户上下文的表由仓储显式带租户条件） |
+| 应用层 | MyBatis-Plus 租户插件 | 自动为业务表追加 `tenant_id` 条件；默认拦截，只放行 `tenant`、`app_user`、`invitation`、`account_activation`、`node_registration_token`、`node_directory` 与 `flyway_*`（无租户上下文的表由仓储显式带租户条件） |
 | 数据库层 | 行级安全（FORCE）+ 会话参数 | 连接取出时执行 `set_config('app.tenant_id', <租户>, false)`；无租户上下文时写入哨兵 `00000000-0000-0000-0000-000000000000`，策略比较不成立、查不到任何行。V6 起强制行级安全（`force row level security`），表属主同样受策略约束（任务 #14） |
 | 文件存储 | 对象路径前缀 | `{tenant_id}/{project_id}/`，读写前由 `ObjectPathGuard` 校验前缀，越界返回 `40301` |
 

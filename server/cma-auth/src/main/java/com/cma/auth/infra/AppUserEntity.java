@@ -19,6 +19,7 @@ public class AppUserEntity {
     private String passwordHash;
     private int failedAttempts;
     private Instant lockedUntil;
+    private String adminLevel;
 
     public UUID getId() { return id; }
 
@@ -47,4 +48,8 @@ public class AppUserEntity {
     public Instant getLockedUntil() { return lockedUntil; }
 
     public void setLockedUntil(Instant lockedUntil) { this.lockedUntil = lockedUntil; }
+
+    public String getAdminLevel() { return adminLevel; }
+
+    public void setAdminLevel(String adminLevel) { this.adminLevel = adminLevel; }
 }

@@ -4,6 +4,9 @@
 
 ## [未发布]
 
+### 新增（平台/租户管理员开通账号闭环）
+- **平台管理员、租户管理员与服务方账号开通** 新增账号级管理身份 `app_user.admin_level`（`PLATFORM_ADMIN` / `TENANT_ADMIN`，与项目角色正交）与 `tenant.kind`（`platform` 平台保留租户 / `customer` 客户租户，平台租户唯一）；新增独立 `account_activation` 表（SHA-256 摘要、7 天有效、一次性、重发撤销旧令牌，不启用 RLS 并加入租户插件放行清单，不改造 `invitation`）；Flyway `V23__admin_account_provisioning.sql`。新增 `@RequireAdmin` 与 `AdminInterceptor`（每次请求按 `principal.userId + principal.tenantId` 从数据库校验管理身份）。平台管理员接口：查看客户租户列表、创建租户及首个租户管理员、重发未激活租户管理员激活链接；租户管理员接口（租户只取自登录主体）：查看本租户账号、开通服务方账号、重发未激活账号激活链接；两类账号统一复用 `POST /api/v1/auth/invitations/{token}/accept` 设置密码并直接登录，返回 `UserResponse.adminLevel`；`MemberService` 拒绝按邮箱直接邀请新服务方成员的提示改为产品级文案「服务方成员需由管理员先开通账号后再邀请」。首次部署支持环境变量幂等 Bootstrap 创建平台管理员（存在平台管理员即跳过，弱密码/非法邮箱启动失败，日志不输出密码；compose/Helm/配置文档同步）；管理操作写审计 `TENANT_CREATE`、`ACCOUNT_CREATE`、`ACTIVATION_RESEND`、`ACCOUNT_ACTIVATED`、`PLATFORM_ADMIN_BOOTSTRAP`。前端新增「租户管理」与「账号管理」页面、管理员菜单/路由守卫与登录/激活后按管理身份跳转、激活结果展示与复制激活链接；同步 OpenAPI、数据库与配置文档、`CHANGELOG.md`。本期不包含已激活账号密码找回（运维处置见配置文档）。
+
 ### 修复（控制台功能入口）
 
 - 资源清单与主机详情支持停止或卸载 Agent 及查看回执，性能曲线显示采样失败次数和停止原因。新增云资源页签，覆盖云盘、VPC、子网、安全组、负载均衡和弹性公网 IP。

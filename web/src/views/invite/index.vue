@@ -30,6 +30,7 @@
   import { extractFieldErrors } from '@/api/error'
   import { useSession } from '@/stores/session'
   import { loadSession } from '@/stores/bootstrap'
+  import { landingPath } from '@/router/landing'
 
   const MIN_PASSWORD_LENGTH = 8
 
@@ -61,7 +62,7 @@
       const result = await authApi.acceptInvitation(token, form.password)
       session.applyTokens(result)
       await loadSession()
-      await router.replace('/')
+      await router.replace(landingPath(session.adminLevel))
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '设置密码失败'
       fieldErrors.value = extractFieldErrors(error)

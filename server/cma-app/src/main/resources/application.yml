@@ -63,6 +63,10 @@ cma:
     jwt-secret: ${CMA_JWT_SECRET:}         # 必填：访问令牌 HS256 签名密钥，至少 32 字节；缺失时启动失败
     access-token-ttl: 15m                  # 访问令牌 15 分钟
     refresh-token-ttl: 7d                  # 刷新令牌 7 天（存 Redis，刷新时轮换）
+  bootstrap:
+    platform-admin-email: ${CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL:}         # 首次部署平台管理员邮箱（存在平台管理员时跳过）
+    platform-admin-password: ${CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD:}   # 首次部署平台管理员密码；仅在内存与 BCrypt 哈希中使用，不写日志
+    platform-admin-name: ${CMA_BOOTSTRAP_PLATFORM_ADMIN_NAME:平台管理员}  # 平台管理员姓名（可选）
   storage:
     endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
     access-key: ${MINIO_ACCESS_KEY:cma}

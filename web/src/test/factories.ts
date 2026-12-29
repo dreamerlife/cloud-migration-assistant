@@ -33,7 +33,7 @@ export function makeMember(overrides: Partial<Member> = {}): Member {
 }
 
 export function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
-  return { id: 'u1', tenantId: 't1', email: 'pm@example.com', name: '项目经理', ...overrides }
+  return { id: 'u1', tenantId: 't1', email: 'pm@example.com', name: '项目经理', adminLevel: null, ...overrides }
 }
 
 export function makeTokens(overrides: Partial<TokenResponse> = {}): TokenResponse {

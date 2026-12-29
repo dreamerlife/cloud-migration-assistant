@@ -29,7 +29,7 @@ class AuthControllerTest {
     private static final String PASSWORD = "correct-horse";
     private static final TokenPair TOKENS = new TokenPair("access.jwt", "refresh-token", 900);
     private static final AuthUser USER =
-            new AuthUser(USER_ID, TENANT_ID, EMAIL, "张三", "$2a$10$hash", 0, null);
+            new AuthUser(USER_ID, TENANT_ID, EMAIL, "张三", "$2a$10$hash", 0, null, null);
 
     @Mock
     private AuthService authService;
@@ -58,6 +58,7 @@ class AuthControllerTest {
         assertEquals(TENANT_ID, res.data().user().tenantId());
         assertEquals(EMAIL, res.data().user().email());
         assertEquals("张三", res.data().user().name());
+        assertNull(res.data().user().adminLevel());
         verify(authService).login(EMAIL, PASSWORD, TENANT_ID);
     }
 

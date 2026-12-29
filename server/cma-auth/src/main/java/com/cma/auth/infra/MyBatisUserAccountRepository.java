@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.cma.auth.domain.AuthUser;
 import com.cma.auth.domain.UserAccountRepository;
+import com.cma.common.AdminLevel;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
@@ -66,7 +67,9 @@ public class MyBatisUserAccountRepository implements UserAccountRepository {
     }
 
     private static AuthUser toDomain(AppUserEntity entity) {
+        AdminLevel adminLevel = entity.getAdminLevel() == null || entity.getAdminLevel().isBlank()
+                ? null : AdminLevel.valueOf(entity.getAdminLevel());
         return new AuthUser(entity.getId(), entity.getTenantId(), entity.getEmail(), entity.getName(),
-                entity.getPasswordHash(), entity.getFailedAttempts(), entity.getLockedUntil());
+                entity.getPasswordHash(), entity.getFailedAttempts(), entity.getLockedUntil(), adminLevel);
     }
 }

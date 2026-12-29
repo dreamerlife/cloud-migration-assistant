@@ -45,6 +45,16 @@ public final class AuditActions {
     public static final String COLLECT_TASK_RETRY = "COLLECT_TASK_RETRY";
     /** 删除已结束的采集任务（T2-07） */
     public static final String COLLECT_TASK_DELETE = "COLLECT_TASK_DELETE";
+    /** 平台管理员创建客户租户 */
+    public static final String TENANT_CREATE = "TENANT_CREATE";
+    /** 管理员创建账号（首个租户管理员 / 服务方账号） */
+    public static final String ACCOUNT_CREATE = "ACCOUNT_CREATE";
+    /** 重发账号激活链接（撤销旧令牌并签发新令牌） */
+    public static final String ACTIVATION_RESEND = "ACTIVATION_RESEND";
+    /** 被开通账号完成激活并设置密码 */
+    public static final String ACCOUNT_ACTIVATED = "ACCOUNT_ACTIVATED";
+    /** 首次部署 Bootstrap 创建平台管理员 */
+    public static final String PLATFORM_ADMIN_BOOTSTRAP = "PLATFORM_ADMIN_BOOTSTRAP";
     /** 资产清单导入比对（T3-09） */
     public static final String INVENTORY_IMPORT = "INVENTORY_IMPORT";
     /** 资产清单导入确认合并（T3-09） */

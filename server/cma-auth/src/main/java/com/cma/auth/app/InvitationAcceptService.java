@@ -1,6 +1,8 @@
 package com.cma.auth.app;
 
 import com.cma.auth.domain.AccessTokenIssuer;
+import com.cma.auth.domain.AccountActivation;
+import com.cma.auth.domain.AccountActivationRepository;
 import com.cma.auth.domain.AuthUser;
 import com.cma.auth.domain.CmaPrincipal;
 import com.cma.auth.domain.PasswordVerifier;
@@ -22,10 +24,12 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
- * 接受邀请（T1-05，需求 PJ-03）：客户方成员通过邮箱邀请，首次登录时设置密码。
- * 令牌无效、已使用或已过期时统一返回 40001，不区分具体原因。
+ * 设置密码并直接登录（T1-05）：同时接受两类一次性令牌——
+ * 项目成员邀请（invitation，客户方成员首次登录）与账号激活（account_activation，管理员开通的租户管理员/服务方账号）。
+ * 令牌无效、已使用、已撤销或已过期时统一返回 40001，不区分具体原因。
  */
 @Service
 public class InvitationAcceptService {
@@ -34,6 +38,7 @@ public class InvitationAcceptService {
     private static final int MIN_PASSWORD_LENGTH = 8;
 
     private final InvitationRepository invitations;
+    private final AccountActivationRepository activations;
     private final UserAccountRepository accounts;
     private final PasswordVerifier passwordVerifier;
     private final AccessTokenIssuer accessTokens;
@@ -41,10 +46,12 @@ public class InvitationAcceptService {
     private final AuditService auditService;
     private final Clock clock;
 
-    public InvitationAcceptService(InvitationRepository invitations, UserAccountRepository accounts,
-                                   PasswordVerifier passwordVerifier, AccessTokenIssuer accessTokens,
-                                   RefreshTokenStore refreshTokens, AuditService auditService, Clock clock) {
+    public InvitationAcceptService(InvitationRepository invitations, AccountActivationRepository activations,
+                                   UserAccountRepository accounts, PasswordVerifier passwordVerifier,
+                                   AccessTokenIssuer accessTokens, RefreshTokenStore refreshTokens,
+                                   AuditService auditService, Clock clock) {
         this.invitations = invitations;
+        this.activations = activations;
         this.accounts = accounts;
         this.passwordVerifier = passwordVerifier;
         this.accessTokens = accessTokens;
@@ -61,24 +68,57 @@ public class InvitationAcceptService {
                     List.of(new FieldViolation("password", "长度不能少于 " + MIN_PASSWORD_LENGTH + " 位")));
         }
         Instant now = clock.instant();
-        Invitation invitation = invitations.findByTokenHash(TokenDigests.sha256Hex(token == null ? "" : token))
+        String tokenHash = TokenDigests.sha256Hex(token == null ? "" : token);
+        Optional<Invitation> invitation = invitations.findByTokenHash(tokenHash)
+                .filter(candidate -> candidate.isUsable(now));
+        if (invitation.isPresent()) {
+            return acceptProjectInvitation(invitation.get(), password, now);
+        }
+        AccountActivation activation = activations.findByTokenHash(tokenHash)
                 .filter(candidate -> candidate.isUsable(now))
-                .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, INVALID_INVITATION));
-        AuthUser user = accounts.findById(invitation.userId(), invitation.tenantId())
-                .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, INVALID_INVITATION));
+                .orElseThrow(this::invalidInvitation);
+        return acceptAccountActivation(activation, password, now);
+    }
 
+    private AuthService.LoginResult acceptProjectInvitation(Invitation invitation, String password, Instant now) {
+        AuthUser user = accounts.findById(invitation.userId(), invitation.tenantId())
+                .orElseThrow(this::invalidInvitation);
         String passwordHash = passwordVerifier.encode(password);
         accounts.setPasswordHash(user.id(), user.tenantId(), passwordHash);
         invitations.markAccepted(invitation.id(), now);
         auditService.record(invitation.tenantId(), invitation.userId(), invitation.projectId(),
                 AuditActions.INVITATION_ACCEPTED, invitation.email(), Map.of("role", invitation.role().name()));
+        return loginResult(user, passwordHash);
+    }
 
+    private AuthService.LoginResult acceptAccountActivation(AccountActivation activation, String password,
+                                                            Instant now) {
+        AuthUser user = accounts.findById(activation.userId(), activation.tenantId())
+                .orElseThrow(this::invalidInvitation);
+        if (user.passwordHash() != null) {
+            throw invalidInvitation();
+        }
+        String passwordHash = passwordVerifier.encode(password);
+        accounts.setPasswordHash(user.id(), user.tenantId(), passwordHash);
+        if (activations.markAccepted(activation.id(), now) == 0) {
+            throw invalidInvitation();
+        }
+        auditService.record(user.tenantId(), user.id(), null, AuditActions.ACCOUNT_ACTIVATED, user.email(),
+                Map.of("adminLevel", user.adminLevel() == null ? "NONE" : user.adminLevel().name()));
+        return loginResult(user, passwordHash);
+    }
+
+    private AuthService.LoginResult loginResult(AuthUser user, String passwordHash) {
         AuthUser activated = new AuthUser(user.id(), user.tenantId(), user.email(), user.name(), passwordHash,
-                0, null);
+                0, null, user.adminLevel());
         String accessToken = accessTokens.issue(new CmaPrincipal(activated.id(), activated.tenantId(),
                 activated.email()));
         String refreshToken = refreshTokens.issue(activated.id(), activated.tenantId());
         return new AuthService.LoginResult(
                 new TokenPair(accessToken, refreshToken, accessTokens.accessTokenTtlSeconds()), activated);
+    }
+
+    private BizException invalidInvitation() {
+        return new BizException(ErrorCode.BAD_REQUEST, INVALID_INVITATION);
     }
 }

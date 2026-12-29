@@ -33,6 +33,10 @@ public abstract class IntegrationTestBase {
     static final MinIOContainer MINIO = new MinIOContainer(
             DockerImageName.parse(MINIO_IMAGE).asCompatibleSubstituteFor("minio/minio"));
 
+    /** 集成测试启动时由 bootstrap 幂等创建的平台管理员（供管理员开通链路测试登录使用） */
+    static final String PLATFORM_ADMIN_EMAIL = "platform-admin-it@example.com";
+    static final String PLATFORM_ADMIN_PASSWORD = "platform-it-password";
+
     static {
         Startables.deepStart(POSTGRES, REDIS, MINIO).join();
     }
@@ -45,5 +49,8 @@ public abstract class IntegrationTestBase {
         registry.add("cma.storage.bucket", () -> "cma-it");
         // 内置 CA 的自动生成目录：放在临时目录，避免污染工作区
         registry.add("cma.node-gateway.ca.directory", () -> System.getProperty("java.io.tmpdir") + "/cma-it-ca");
+        registry.add("cma.bootstrap.platform-admin-email", () -> PLATFORM_ADMIN_EMAIL);
+        registry.add("cma.bootstrap.platform-admin-password", () -> PLATFORM_ADMIN_PASSWORD);
+        registry.add("cma.bootstrap.platform-admin-name", () -> "平台管理员");
     }
 }

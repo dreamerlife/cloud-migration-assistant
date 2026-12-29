@@ -69,7 +69,7 @@ class AuthServiceTest {
     }
 
     private static AuthUser user(int failedAttempts, Instant lockedUntil) {
-        return new AuthUser(USER_ID, TENANT_ID, EMAIL, "张三", HASH, failedAttempts, lockedUntil);
+        return new AuthUser(USER_ID, TENANT_ID, EMAIL, "张三", HASH, failedAttempts, lockedUntil, null);
     }
 
     private void stubTokens() {
@@ -154,7 +154,7 @@ class AuthServiceTest {
 
     @Test
     void accountWithoutPasswordCannotLogin() {
-        AuthUser invited = new AuthUser(USER_ID, TENANT_ID, EMAIL, "客户", null, 0, null);
+        AuthUser invited = new AuthUser(USER_ID, TENANT_ID, EMAIL, "客户", null, 0, null, null);
         when(repository.findByEmail(EMAIL)).thenReturn(List.of(invited));
 
         BizException e = assertThrows(BizException.class, () -> service.login(EMAIL, PASSWORD, null));
@@ -165,7 +165,7 @@ class AuthServiceTest {
 
     @Test
     void ambiguousEmailRequiresTenant() {
-        AuthUser other = new AuthUser(UUID.randomUUID(), OTHER_TENANT_ID, EMAIL, "同名", HASH, 0, null);
+        AuthUser other = new AuthUser(UUID.randomUUID(), OTHER_TENANT_ID, EMAIL, "同名", HASH, 0, null, null);
         when(repository.findByEmail(EMAIL)).thenReturn(List.of(user(0, null), other));
 
         BizException e = assertThrows(BizException.class, () -> service.login(EMAIL, PASSWORD, null));
@@ -176,7 +176,7 @@ class AuthServiceTest {
 
     @Test
     void ambiguousEmailResolvesByTenant() {
-        AuthUser other = new AuthUser(UUID.randomUUID(), OTHER_TENANT_ID, EMAIL, "同名", HASH, 0, null);
+        AuthUser other = new AuthUser(UUID.randomUUID(), OTHER_TENANT_ID, EMAIL, "同名", HASH, 0, null, null);
         when(repository.findByEmail(EMAIL)).thenReturn(List.of(user(0, null), other));
         when(passwordVerifier.matches(PASSWORD, HASH)).thenReturn(true);
         stubTokens();

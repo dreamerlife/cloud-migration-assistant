@@ -9,6 +9,9 @@ services:
       # 生产必须为 prod：dev 会让 /v3/api-docs 免认证公开全部接口清单
       CMA_PROFILE: "${CMA_PROFILE:-prod}"
       CMA_JWT_SECRET: "${CMA_JWT_SECRET:?必须设置访问令牌签名密钥，至少 32 字节}"
+      CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL: "${CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL:-}"
+      CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD: "${CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD:-}"
+      CMA_BOOTSTRAP_PLATFORM_ADMIN_NAME: "${CMA_BOOTSTRAP_PLATFORM_ADMIN_NAME:-平台管理员}"
       DB_HOST: "${DB_HOST:?必须配置中间件主机内网地址}"
       DB_PORT: "${DB_PORT:-5432}"
       DB_NAME: "${DB_NAME:-cma}"

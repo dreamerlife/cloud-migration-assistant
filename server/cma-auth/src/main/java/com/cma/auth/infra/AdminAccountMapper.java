@@ -1,0 +1,44 @@
+package com.cma.auth.infra;
+
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 管理员与账号开通 SQL。app_user 不在租户插件拦截范围内，所有查询显式带 tenant_id；
+ * 平台管理员解析（findPlatformAdmin）按 admin_level 全局查平台保留租户内的账号。
+ */
+@Mapper
+public interface AdminAccountMapper {
+
+    @Select("select id, tenant_id, email, name, admin_level, password_hash, created_at from app_user"
+            + " where tenant_id = #{tenantId} and email = #{email}")
+    List<AdminAccountRow> selectByEmail(@Param("tenantId") UUID tenantId, @Param("email") String email);
+
+    @Select("select id, tenant_id, email, name, admin_level, password_hash, created_at from app_user"
+            + " where id = #{userId} and tenant_id = #{tenantId}")
+    List<AdminAccountRow> selectById(@Param("userId") UUID userId, @Param("tenantId") UUID tenantId);
+
+    @Select("select u.id, u.tenant_id, u.email, u.name, u.admin_level, u.password_hash, u.created_at"
+            + " from app_user u join tenant t on t.id = u.tenant_id"
+            + " where u.admin_level = 'PLATFORM_ADMIN' and t.kind = 'platform'"
+            + " order by u.created_at asc, u.id asc limit 1")
+    List<AdminAccountRow> selectPlatformAdmin();
+
+    @Select("select id, tenant_id, email, name, admin_level, password_hash, created_at from app_user"
+            + " where tenant_id = #{tenantId} order by created_at desc, id desc")
+    List<AdminAccountRow> selectByTenant(@Param("tenantId") UUID tenantId);
+
+    @Insert("insert into app_user (id, tenant_id, email, name, password_hash, admin_level, created_at)"
+            + " values (#{id}, #{tenantId}, #{email}, #{name}, #{passwordHash,jdbcType=VARCHAR},"
+            + " #{adminLevel,jdbcType=VARCHAR}, #{createdAt})"
+            + " on conflict (tenant_id, email) do nothing")
+    int insertAccount(@Param("id") UUID id, @Param("tenantId") UUID tenantId, @Param("email") String email,
+                      @Param("name") String name, @Param("passwordHash") String passwordHash,
+                      @Param("adminLevel") String adminLevel, @Param("createdAt") Instant createdAt);
+}

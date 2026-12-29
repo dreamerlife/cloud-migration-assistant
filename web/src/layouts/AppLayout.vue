@@ -46,7 +46,10 @@
   const { t } = useI18n()
 
   const menus = computed(() =>
-    visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), { hasProject: !!session.projectId })
+    visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), {
+      hasProject: !!session.projectId,
+      adminLevel: session.adminLevel
+    })
   )
   const roleName = computed(() => (session.role ? ROLE_NAME[session.role] : ''))
 

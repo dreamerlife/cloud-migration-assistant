@@ -1,4 +1,5 @@
 import { http } from './http'
+import type { AdminLevel } from '@/types/role'
 
 /** 账号信息（/auth/me、登录与刷新返回） */
 export interface AuthUser {
@@ -6,6 +7,8 @@ export interface AuthUser {
   tenantId: string
   email: string
   name: string
+  /** 账号级管理身份；普通账号为 null */
+  adminLevel: AdminLevel | null
 }
 
 export interface TokenResponse {

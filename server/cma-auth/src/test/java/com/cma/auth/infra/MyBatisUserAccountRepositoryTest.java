@@ -40,6 +40,7 @@ class MyBatisUserAccountRepositoryTest {
         entity.setPasswordHash("$2a$10$hash");
         entity.setFailedAttempts(3);
         entity.setLockedUntil(LOCKED_UNTIL);
+        entity.setAdminLevel("TENANT_ADMIN");
         return entity;
     }
 
@@ -59,6 +60,7 @@ class MyBatisUserAccountRepositoryTest {
         assertEquals("$2a$10$hash", user.passwordHash());
         assertEquals(3, user.failedAttempts());
         assertEquals(LOCKED_UNTIL, user.lockedUntil());
+        assertEquals(com.cma.common.AdminLevel.TENANT_ADMIN, user.adminLevel());
     }
 
     @Test

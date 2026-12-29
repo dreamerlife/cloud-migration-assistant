@@ -4,7 +4,7 @@ import { setActivePinia } from 'pinia'
 import { createCmaPinia } from './pinia'
 import { useSession } from './session'
 import { PERMS, READ_PERMS, type Perm } from '@/types/role'
-import { makeProject, makeTokens } from '@/test/factories'
+import { makeProject, makeTokens, makeUser } from '@/test/factories'
 
 function freshPinia() {
   const pinia = createCmaPinia()
@@ -63,9 +63,22 @@ describe('session store', () => {
     expect(session.projects).toEqual([])
     expect(session.archived).toBe(false)
     expect(session.hasFrozenVersion).toBe(false)
+    expect(session.adminLevel).toBeNull()
     expect(session.ready).toBe(true)
     await nextTick()
     expect(localStorage.getItem('cma.session')).toBeNull()
+  })
+
+  it('applyUser 写入管理身份并可判定平台/租户管理员', () => {
+    const session = useSession()
+    session.applyUser(makeUser({ adminLevel: 'PLATFORM_ADMIN' }))
+    expect(session.adminLevel).toBe('PLATFORM_ADMIN')
+    expect(session.isPlatformAdmin).toBe(true)
+    expect(session.isTenantAdmin).toBe(false)
+    session.applyUser(makeUser({ adminLevel: 'TENANT_ADMIN' }))
+    expect(session.isTenantAdmin).toBe(true)
+    session.applyUser(makeUser())
+    expect(session.adminLevel).toBeNull()
   })
 
   it('角色权限映射与 PRD 2.1 / 后端 Permission 一致', () => {

@@ -10,7 +10,8 @@ import AppLayout from '@/layouts/AppLayout.vue'
 import { useSession } from '@/stores/session'
 import { bootstrapSession } from '@/stores/bootstrap'
 import { menuRoutes } from './menu'
-import type { Perm } from '@/types/role'
+import { landingPath } from './landing'
+import type { AdminLevel, Perm } from '@/types/role'
 
 export { menuRoutes }
 
@@ -24,17 +25,18 @@ export const routes: RouteRecordRaw[] = [
 export interface GuardSession {
   readonly isAuthenticated: boolean
   readonly projectId: string
+  readonly adminLevel?: AdminLevel | null
   can(perm: Perm): boolean
 }
 
 type GuardTarget = Pick<RouteLocationNormalized, 'meta' | 'fullPath' | 'name' | 'query'>
 
-function safeRedirect(query: GuardTarget['query']): string {
+function safeRedirect(query: GuardTarget['query'], adminLevel?: AdminLevel | null): string {
   const redirect = query?.redirect
   if (typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.startsWith('/login')) {
     return redirect
   }
-  return '/'
+  return landingPath(adminLevel)
 }
 
 /**
@@ -44,7 +46,7 @@ function safeRedirect(query: GuardTarget['query']): string {
 export function authGuard(to: GuardTarget, session: GuardSession) {
   if (to.meta.public) {
     if (to.name === 'login' && session.isAuthenticated) {
-      return { path: safeRedirect(to.query) }
+      return { path: safeRedirect(to.query, session.adminLevel) }
     }
     return true
   }
@@ -54,6 +56,8 @@ export function authGuard(to: GuardTarget, session: GuardSession) {
   if (to.meta.requiresProject && !session.projectId) return { name: 'projects' }
   const perm = to.meta.perm as Perm | undefined
   if (perm && !session.can(perm)) return { name: 'help' }
+  const admin = to.meta.admin as AdminLevel | undefined
+  if (admin && session.adminLevel !== admin) return { name: 'help' }
   return true
 }
 

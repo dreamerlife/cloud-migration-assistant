@@ -52,7 +52,7 @@ public class AuthController {
         return ApiResponse.ok(UserResponse.from(authService.currentUser(principal)));
     }
 
-    /** 受邀客户设置密码并直接登录（T1-05） */
+    /** 设置密码并直接登录（T1-05）：接受项目成员邀请或账号激活令牌 */
     @PostMapping("/invitations/{token}/accept")
     public ApiResponse<TokenResponse> acceptInvitation(@PathVariable String token,
                                                        @Valid @RequestBody AcceptInvitationRequest request) {

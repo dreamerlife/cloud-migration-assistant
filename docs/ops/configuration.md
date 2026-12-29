@@ -7,6 +7,9 @@
 | `CMA_PROFILE` | `dev` | Spring 配置环境：`dev` / `test` / `it` / `prod`。**部署时必须设为 `prod`**：`dev` / `test` / `it` 下 `/v3/api-docs` 免认证公开全部接口清单（`SecurityConfig.OPENAPI_PROFILES`），且 `prod` 关闭 OpenAPI 描述（`application-prod.yml`）。compose 与 Helm 已默认 `prod`；未设置时默认 `dev`，等于把接口清单公开暴露 |
 | `CMA_DEPLOY_MODE` | `saas` | 部署形态：`saas` / `private` |
 | `CMA_JWT_SECRET` | （无） | 访问令牌 HS256 签名密钥，至少 32 字节；**必填**，缺失或过短时控制台启动失败（T1-01） |
+| `CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL` | （空） | 首次部署平台管理员引导邮箱；仅当配置了邮箱与密码且数据库中不存在任何平台管理员时创建，存在平台管理员时跳过（平台/租户管理员开通闭环） |
+| `CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD` | （空） | 首次部署平台管理员引导密码，至少 8 位；只经环境变量传入并立即 BCrypt 编码，不写日志、不落库明文；**初始化完成后必须移除该变量**；Helm 通过 `bootstrap.existingSecret` 的 `platform-admin-password` 键注入 |
+| `CMA_BOOTSTRAP_PLATFORM_ADMIN_NAME` | `平台管理员` | 平台管理员姓名（可选） |
 | `DB_HOST` | `localhost` | PostgreSQL 地址 |
 | `DB_PORT` | `5432` | PostgreSQL 端口 |
 | `DB_NAME` | `cma` | 数据库名 |
@@ -70,6 +73,13 @@ chmod 600 "$CA_DIR/ca.key"
 ```
 
 固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒、节点注册令牌有效期 24 小时且单次使用、证书续签窗口 30 天、上报序号账本保留 14 天（每日 03:20 清理）。
+
+### 平台管理员初始化（Bootstrap）与管理员锁死处置
+
+- 首次部署：在部署环境变量（compose `.env` 或 Helm `bootstrap.existingSecret`）配置 `CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL` 与 `CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD`（≥ 8 位）后启动控制台；服务启动时仅在不存在任何平台管理员时创建平台保留租户（`tenant.kind=platform`）与平台管理员账号，幂等跳过重启与多副本并发，日志只记录结果与邮箱，不记录密码。
+- 未配置且不存在平台管理员时启动只输出告警；只配置邮箱或密码之一时输出配置不完整告警；邮箱格式非法或密码过短时启动失败并给出明确原因。
+- **初始化完成后请从部署配置中移除 `CMA_BOOTSTRAP_PLATFORM_ADMIN_*` 变量**：平台管理员已存在时变量不再生效。
+- **管理员忘记密码（本期不支持自助重置）**：平台管理员/租户管理员激活后忘记密码时，无自助找回入口；由运维按受控流程处理（例如在数据库使用现有 BCrypt 哈希工具生成新哈希后更新对应 `app_user.password_hash`，并写入运维变更记录），不要通过删除管理员记录重新执行 bootstrap 的方式重置。
 
 认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。凭据下发到节点的确认超时固定为 5 秒（`cma.node-gateway.credential-timeout-ms`，T2-01）。
 

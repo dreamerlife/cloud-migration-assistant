@@ -2,6 +2,8 @@ package com.cma;
 
 import com.cma.auth.app.AuthService;
 import com.cma.auth.app.InvitationAcceptService;
+import com.cma.auth.app.PlatformAdminService;
+import com.cma.auth.app.TenantAdminService;
 import com.cma.config.OpenApiConfig;
 import com.cma.discovery.api.CollectTaskStream;
 import com.cma.discovery.app.AgentInstallService;
@@ -98,6 +100,16 @@ class OpenApiExportTest {
         @Bean
         InvitationAcceptService invitationAcceptService() {
             return Mockito.mock(InvitationAcceptService.class);
+        }
+
+        @Bean
+        PlatformAdminService platformAdminService() {
+            return Mockito.mock(PlatformAdminService.class);
+        }
+
+        @Bean
+        TenantAdminService tenantAdminService() {
+            return Mockito.mock(TenantAdminService.class);
         }
 
         @Bean

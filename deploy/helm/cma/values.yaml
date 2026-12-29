@@ -12,6 +12,13 @@ web:
 auth:
   existingSecret: cma-auth
 
+# 首次部署平台管理员引导（可选）：仅当不存在平台管理员时创建，初始化完成后必须移除；
+# 密码从 existingSecret 的 platform-admin-password 键注入（不写入 values）
+bootstrap:
+  platformAdminEmail: ""
+  platformAdminName: "平台管理员"
+  existingSecret: ""
+
 console:
   replicas: 3
   autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 8, targetCPU: 70 }

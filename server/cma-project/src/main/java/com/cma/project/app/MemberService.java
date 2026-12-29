@@ -87,7 +87,7 @@ public class MemberService {
         boolean newAccount = existing.isEmpty();
         if (newAccount) {
             if (role != Role.CUSTOMER) {
-                throw new BizException(ErrorCode.BAD_REQUEST, "按邮箱邀请仅用于客户方成员，服务方成员请先开通账号");
+                throw new BizException(ErrorCode.BAD_REQUEST, "服务方成员需由管理员先开通账号后再邀请");
             }
             userId = accounts.create(tenantId, normalized, normalized.substring(0, normalized.indexOf('@')));
         } else {

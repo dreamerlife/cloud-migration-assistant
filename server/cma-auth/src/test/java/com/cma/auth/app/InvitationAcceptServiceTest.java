@@ -1,16 +1,20 @@
 package com.cma.auth.app;
 
 import com.cma.auth.domain.AccessTokenIssuer;
+import com.cma.auth.domain.AccountActivation;
+import com.cma.auth.domain.AccountActivationRepository;
 import com.cma.auth.domain.AuthUser;
 import com.cma.auth.domain.PasswordVerifier;
 import com.cma.auth.domain.RefreshTokenStore;
 import com.cma.auth.domain.TokenPair;
 import com.cma.auth.domain.UserAccountRepository;
+import com.cma.common.AdminLevel;
 import com.cma.common.BizException;
 import com.cma.common.Invitation;
 import com.cma.common.InvitationRepository;
 import com.cma.common.Role;
 import com.cma.common.TokenDigests;
+import com.cma.platform.audit.AuditActions;
 import com.cma.platform.audit.AuditService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,11 +45,14 @@ class InvitationAcceptServiceTest {
     private static final UUID TENANT_ID = UUID.randomUUID();
     private static final UUID PROJECT_ID = UUID.randomUUID();
     private static final UUID INVITATION_ID = UUID.randomUUID();
+    private static final UUID ACTIVATION_ID = UUID.randomUUID();
     private static final String TOKEN = "invitation-token";
     private static final String PASSWORD = "correct-horse";
 
     @Mock
     private InvitationRepository invitations;
+    @Mock
+    private AccountActivationRepository activations;
     @Mock
     private UserAccountRepository accounts;
     @Mock
@@ -61,8 +68,8 @@ class InvitationAcceptServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new InvitationAcceptService(invitations, accounts, passwordVerifier, accessTokens, refreshTokens,
-                auditService, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new InvitationAcceptService(invitations, activations, accounts, passwordVerifier, accessTokens,
+                refreshTokens, auditService, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static Invitation invitation(Instant expiresAt, Instant acceptedAt) {
@@ -71,7 +78,16 @@ class InvitationAcceptServiceTest {
     }
 
     private static AuthUser user() {
-        return new AuthUser(USER_ID, TENANT_ID, "customer@example.com", "customer", null, 0, null);
+        return new AuthUser(USER_ID, TENANT_ID, "customer@example.com", "customer", null, 0, null, null);
+    }
+
+    private static AccountActivation activation(Instant expiresAt, Instant acceptedAt, Instant revokedAt) {
+        return new AccountActivation(ACTIVATION_ID, TENANT_ID, USER_ID, "engineer@example.com",
+                expiresAt, acceptedAt, revokedAt);
+    }
+
+    private static AuthUser serviceAccount() {
+        return new AuthUser(USER_ID, TENANT_ID, "engineer@example.com", "engineer", null, 0, null, null);
     }
 
     @Test
@@ -156,5 +172,79 @@ class InvitationAcceptServiceTest {
         TokenPair tokens = service.accept(TOKEN, PASSWORD).tokens();
 
         assertEquals(new TokenPair("access.jwt", "refresh-token", 900L), tokens);
+    }
+
+    @Test
+    void acceptsAccountActivationTokenAndWritesAudit() {
+        when(invitations.findByTokenHash(TokenDigests.sha256Hex(TOKEN))).thenReturn(Optional.empty());
+        when(activations.findByTokenHash(TokenDigests.sha256Hex(TOKEN)))
+                .thenReturn(Optional.of(activation(NOW.plusSeconds(3600), null, null)));
+        when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(serviceAccount()));
+        when(passwordVerifier.encode(PASSWORD)).thenReturn("$2a$10$hash");
+        when(activations.markAccepted(ACTIVATION_ID, NOW)).thenReturn(1);
+        when(accessTokens.issue(any())).thenReturn("access.jwt");
+        when(accessTokens.accessTokenTtlSeconds()).thenReturn(900L);
+        when(refreshTokens.issue(USER_ID, TENANT_ID)).thenReturn("refresh-token");
+
+        AuthService.LoginResult result = service.accept(TOKEN, PASSWORD);
+
+        verify(accounts).setPasswordHash(USER_ID, TENANT_ID, "$2a$10$hash");
+        verify(activations).markAccepted(ACTIVATION_ID, NOW);
+        verify(auditService).record(TENANT_ID, USER_ID, null, AuditActions.ACCOUNT_ACTIVATED,
+                "engineer@example.com", java.util.Map.of("adminLevel", "NONE"));
+        assertEquals("access.jwt", result.tokens().accessToken());
+        assertEquals(null, result.user().adminLevel());
+    }
+
+    @Test
+    void acceptsTenantAdminActivationAndKeepsAdminLevel() {
+        when(invitations.findByTokenHash(anyString())).thenReturn(Optional.empty());
+        when(activations.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(activation(NOW.plusSeconds(3600), null, null)));
+        when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(
+                new AuthUser(USER_ID, TENANT_ID, "admin@example.com", "admin", null, 0, null,
+                        AdminLevel.TENANT_ADMIN)));
+        when(passwordVerifier.encode(PASSWORD)).thenReturn("$2a$10$hash");
+        when(activations.markAccepted(ACTIVATION_ID, NOW)).thenReturn(1);
+        when(accessTokens.issue(any())).thenReturn("access.jwt");
+        when(accessTokens.accessTokenTtlSeconds()).thenReturn(900L);
+        when(refreshTokens.issue(USER_ID, TENANT_ID)).thenReturn("refresh-token");
+
+        AuthService.LoginResult result = service.accept(TOKEN, PASSWORD);
+
+        assertEquals(AdminLevel.TENANT_ADMIN, result.user().adminLevel());
+    }
+
+    @Test
+    void rejectsRevokedOrAcceptedOrExpiredActivationToken() {
+        when(invitations.findByTokenHash(anyString())).thenReturn(Optional.empty());
+        when(activations.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(activation(NOW.plusSeconds(3600), null, NOW.minusSeconds(1))));
+        assertEquals(40001, assertThrows(BizException.class, () -> service.accept(TOKEN, PASSWORD)).code());
+
+        when(activations.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(activation(NOW.plusSeconds(3600), NOW.minusSeconds(1), null)));
+        assertEquals(40001, assertThrows(BizException.class, () -> service.accept(TOKEN, PASSWORD)).code());
+
+        when(activations.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(activation(NOW.minusSeconds(1), null, null)));
+        assertEquals(40001, assertThrows(BizException.class, () -> service.accept(TOKEN, PASSWORD)).code());
+        verify(accounts, never()).setPasswordHash(any(), any(), anyString());
+    }
+
+    @Test
+    void rejectsActivationForAlreadyActivatedAccountOrConsumedToken() {
+        when(invitations.findByTokenHash(anyString())).thenReturn(Optional.empty());
+        when(activations.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(activation(NOW.plusSeconds(3600), null, null)));
+        when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(
+                new AuthUser(USER_ID, TENANT_ID, "engineer@example.com", "engineer", "$2a$10$old", 0, null, null)));
+        assertEquals(40001, assertThrows(BizException.class, () -> service.accept(TOKEN, PASSWORD)).code());
+        verify(accounts, never()).setPasswordHash(any(), any(), anyString());
+
+        when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(serviceAccount()));
+        when(passwordVerifier.encode(PASSWORD)).thenReturn("$2a$10$hash");
+        when(activations.markAccepted(ACTIVATION_ID, NOW)).thenReturn(0);
+        assertEquals(40001, assertThrows(BizException.class, () -> service.accept(TOKEN, PASSWORD)).code());
     }
 }
