@@ -4,6 +4,11 @@
 
 ## [未发布]
 
+### 新增（使用说明更新与注册时填写 Agent 接入地址）
+
+- **注册时填写 Agent 接入地址并自动写入节点配置**：控制台「采集任务 → 采集节点 → 生成注册命令」弹窗新增可选字段「Agent 接入地址」（`host:port`，私有化填内网可达地址，公网采集填公网 IP 或域名:8443，标签旁 Tooltip 提示，允许留空）；非空时前端按 `host:port` 与端口范围校验，并在注册命令中附加 `--agent-advertise-addr '<地址>'`。节点安装脚本 `node-install.sh` 接收该参数并转交 `cma-node register`；`cma-node register` 新增 `--agent-advertise-addr` flag，注册前与 `Hello` 同规则校验格式，校验通过后写入 `/etc/cma/node.yaml` 的 `agent_advertise_addr`（留空不写），节点启动后的首次握手自动上报并更新 `node.agent_advertise_addr`。无需新增数据库字段或 REST 接口；补充 Go `register` 单测与前端 `NodesPanel` 单测。
+- **使用说明页面更新**：`web/src/views/help/index.vue` 新增并扩充「采集节点接入」「更新采集节点程序」「Windows 安装 Agent 与证书要求」三节：补充注册时自动签发节点证书与 Agent 接入地址填写/修改说明、`cma-node` 手工升级步骤（下载校验、替换二进制、重启与回滚，强调不要复用注册命令、`cma-agent` 需单独升级）、Windows 一键安装与 WinRM 批量下发不支持跳过 TLS（须先将控制台 HTTPS 证书加入目标机受信任根证书，给出 `certutil` / `Import-Certificate` 命令，区分控制台 Web 证书与 8443 使用的 `ca.crt`）。
+
 ### 修复（Agent 接入地址按节点上报与远程卸载）
 
 - **Agent 接入地址按节点维度上报与预填**：协议 `Hello` 追加可选字段 `agent_advertise_addr`（编号 6，`host:port`，旧节点未上报兼容）；`cma-node` 新增配置项 `agent_advertise_addr` 与环境变量 `CMA_NODE_AGENT_ADVERTISE_ADDR` 兜底（配置文件优先），显式配置时在握手 Hello 上报，未配置不上报；新增 Flyway `V27__node_agent_advertise_addr.sql` 为 `node` 增加可空列，`cma-node-gateway` 握手时校验格式（非法返回 `40001`）并持久化，空值不报错且保留原值；节点列表/SSE 返回 `agentAdvertiseAddr`。`CMA_AGENT_DEFAULT_SERVER_ADDR` 降级为可选私有化兜底（SaaS 可留空），`CMA_AGENT_DEFAULT_CONSOLE_URL` 保持不变。前端「一键安装命令」切换采集节点时优先预填该节点的 `agentAdvertiseAddr`，无节点值时回退控制台默认地址或留空要求填写，仍可手动覆盖。同步 `docs/protocol/node-v1.md`、`docs/ops/configuration.md`、`docs/database/schema.md`、`docs/database/changelog.md`、`docs/api/endpoints.md` 与 OpenAPI/前端类型。

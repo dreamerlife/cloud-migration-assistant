@@ -143,7 +143,52 @@ describe('采集节点面板', () => {
     expect(command).toContain("--name 'web-01'")
     expect(command).toContain("--mode 'collect'")
     expect(command).toContain("--console '")
+    expect(command).not.toContain('--agent-advertise-addr')
     expect(command).not.toContain('--insecure')
+  })
+
+  it('填写 Agent 接入地址后写入注册命令参数', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await openRegister(wrapper)
+
+    const name = dialogInput(wrapper, 'web-01')
+    name.element.value = 'web-01'
+    await name.trigger('input')
+    const advertise = dialogInput(wrapper, '10.0.0.9:8443')
+    advertise.element.value = '10.0.0.9:8443'
+    await advertise.trigger('input')
+    await flushPromises()
+
+    const create = wrapper.findAll('.el-dialog button').find((item) => item.text().includes('生成'))
+    await create?.trigger('click')
+    await flushPromises()
+
+    expect(nodeApi.createToken).toHaveBeenCalledWith('p1', 'collect')
+    const command = wrapper.find<HTMLTextAreaElement>('.el-dialog textarea').element.value
+    expect(command).toContain("--agent-advertise-addr '10.0.0.9:8443' \\")
+    expect(command).toContain('--config /etc/cma/node.yaml')
+  })
+
+  it('Agent 接入地址格式非法时不生成注册令牌', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await openRegister(wrapper)
+
+    const name = dialogInput(wrapper, 'web-01')
+    name.element.value = 'web-01'
+    await name.trigger('input')
+    const advertise = dialogInput(wrapper, '10.0.0.9:8443')
+    advertise.element.value = '10.0.0.9:99999'
+    await advertise.trigger('input')
+    await flushPromises()
+
+    const create = wrapper.findAll('.el-dialog button').find((item) => item.text().includes('生成'))
+    await create?.trigger('click')
+    await flushPromises()
+
+    expect(nodeApi.createToken).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(wrapper.text()).toContain('格式不正确，如 10.0.0.9:8443'))
   })
 
   it('控制台使用自签证书时在命令中加入跳过校验参数', async () => {

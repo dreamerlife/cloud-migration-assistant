@@ -583,6 +583,7 @@ func runRegister(args []string) int {
 	console := fs.String("console", "", "控制台地址，如 console.example.com:443")
 	grpcAddr := fs.String("grpc-addr", "", "gRPC 握手地址 host:port；留空时由 --console 推导（REST 与 gRPC 端口不同时须指定）")
 	name := fs.String("name", "", "节点名称（最长 64 字符）")
+	agentAdvertiseAddr := fs.String("agent-advertise-addr", "", "Agent 接入地址 host:port（可选，私有化填内网可达地址；公网采集填公网 IP，写入节点配置并随握手上报）")
 	cfgPath := fs.String("config", "/etc/cma/node.yaml", "节点配置文件路径")
 	dataDir := fs.String("data-dir", "/var/lib/cma", "证书与数据目录")
 	proxy := fs.String("proxy", "", "出网 HTTP CONNECT 代理，如 http://user:pass@host:port")
@@ -599,16 +600,17 @@ func runRegister(args []string) int {
 	defer cancel()
 
 	result, err := register.Run(ctx, register.Options{
-		Console:     *console,
-		GRPCAddr:    *grpcAddr,
-		Token:       *token,
-		Name:        *name,
-		ConfigPath:  *cfgPath,
-		DataDir:     *dataDir,
-		Proxy:       *proxy,
-		BootstrapCA: *bootstrapCA,
-		Insecure:    *insecure,
-		Timeout:     *timeout,
+		Console:            *console,
+		GRPCAddr:           *grpcAddr,
+		Token:              *token,
+		Name:               *name,
+		AgentAdvertiseAddr: *agentAdvertiseAddr,
+		ConfigPath:         *cfgPath,
+		DataDir:            *dataDir,
+		Proxy:              *proxy,
+		BootstrapCA:        *bootstrapCA,
+		Insecure:           *insecure,
+		Timeout:            *timeout,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "注册失败：%v\n", err)

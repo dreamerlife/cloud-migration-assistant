@@ -162,6 +162,7 @@ f=$(mktemp) && curl -fsSL 'https://<控制台>/api/v1/public/nodes/install.sh' -
   --grpc-addr '<host:port>' \
   --name 'web-01' \
   --mode 'collect' \
+  --agent-advertise-addr '<host:8443>' \
   --config /etc/cma/node.yaml \
   --data-dir /var/lib/cma
 rm -f "$f"
@@ -188,6 +189,7 @@ cma-node register \
 | `--console` | （必填） | 控制台地址，接受 `host`、`host:port` 或 `https://host[:port]` |
 | `--grpc-addr` | 由 `--console` 推导 | 写入配置的 gRPC 握手地址 `host:port`；REST 与 gRPC 端口不同的部署须显式指定 |
 | `--name` | （必填） | 节点名称，最长 64 字符 |
+| `--agent-advertise-addr` | （空） | 可选，供 Agent 接入的可达地址 `host:port`（私有化填内网可达地址，公网采集填公网 IP 或域名:8443）；注册时校验格式并写入 `node.yaml` 的 `agent_advertise_addr`，节点首次握手时上报并入库；留空不写该配置 |
 | `--config` | `/etc/cma/node.yaml` | 节点配置文件路径 |
 | `--data-dir` | `/var/lib/cma` | 证书与数据目录，产出 `node.crt` / `node.key` / `ca.crt` |
 | `--proxy` | （空） | 出网 HTTP CONNECT 代理；留空回退读取 `HTTPS_PROXY` / `https_proxy` |
