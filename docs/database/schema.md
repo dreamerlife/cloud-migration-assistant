@@ -391,6 +391,9 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 | agent_fallback_reason | `varchar(255)` | — | Agent 回退原因摘要（T3-02） |
 | permission_incomplete | `boolean` | not null default false | Linux 只读账号无法读取其他用户进程与连接对应关系（D-07，T3-08）；与 `agent_fallback` 任一为 true 时 `flags` 保留「依赖不完整」 |
 | permission_gap_reason | `varchar(255)` | — | 权限不足原因摘要（如 `network_process`、`process_cmdline`，T3-08） |
+| agent_status | `varchar(16)` | — | V28 新增；当前 Agent 状态：`installed` / `stopped` / `uninstalled`（与历史来源 `sources` 解耦）；未安装或仅无代理/云 API/导入发现为空，约束 `host_agent_status_check` |
+| agent_last_seen_at | `timestamptz` | — | V28 新增；最近一次收到 Agent 上报（`source=agent`）的时间 |
+| agent_control_at | `timestamptz` | — | V28 新增；最近一次 Agent 停止/卸载成功回执的时间 |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |
 | （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |

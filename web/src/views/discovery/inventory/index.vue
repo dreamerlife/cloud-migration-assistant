@@ -111,6 +111,13 @@
                     <el-tag v-for="source in row.sources" :key="source" size="small" type="info">
                       {{ sourceLabel(source) }}
                     </el-tag>
+                    <el-tag
+                      v-if="hostAgentState(row) === 'stopped' || hostAgentState(row) === 'uninstalled'"
+                      size="small"
+                      :type="hostAgentState(row) === 'stopped' ? 'warning' : 'info'"
+                    >
+                      {{ HOST_AGENT_STATUS_LABEL[hostAgentState(row)] }}
+                    </el-tag>
                     <span v-if="!row.sources.length">—</span>
                   </div>
                 </template>
@@ -127,8 +134,12 @@
             <el-table-column label="操作" :width="session.can('TASK') ? 136 : 80" align="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-                <el-button v-if="session.can('TASK') && row.sources.includes('agent')" link type="primary"
-                  :disabled="!row.ip" @click="controlHost = row">Agent</el-button>
+                <template v-if="session.can('TASK') && hostAgentState(row) !== 'none'">
+                  <el-tooltip v-if="agentControlDisabledReason(row)" :content="agentControlDisabledReason(row)" placement="top">
+                    <span><el-button link type="primary" disabled>Agent</el-button></span>
+                  </el-tooltip>
+                  <el-button v-else link type="primary" :disabled="!row.ip" @click="controlHost = row">Agent</el-button>
+                </template>
               </template>
             </el-table-column>
             <template #empty>
@@ -237,8 +248,11 @@
   import dayjs from 'dayjs'
   import IconSettings from '~icons/ri/settings-3-line'
   import {
+    HOST_AGENT_STATUS_LABEL,
     HOST_ROLE_LABEL,
     HOST_SOURCE_LABEL,
+    agentControlDisabledReason,
+    hostAgentState,
     hostApi,
     hostFlagTagType,
     type HostFilterOptions,

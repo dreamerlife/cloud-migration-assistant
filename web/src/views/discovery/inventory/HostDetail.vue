@@ -31,8 +31,18 @@
         </div>
         <div class="flex-c gap-2">
           <span v-if="detail" class="updated-time">{{ formatTime(detail.host.updatedAt) }}</span>
-          <el-button v-if="detail?.host.sources.includes('agent') && session.can('TASK')"
-            :disabled="!detail.host.ip" @click="controlVisible = true">Agent 控制</el-button>
+          <el-tooltip
+            v-if="detail && session.can('TASK') && agentControlDisabledReason(detail.host)"
+            :content="agentControlDisabledReason(detail.host)"
+            placement="top"
+          >
+            <span><el-button disabled>Agent 控制</el-button></span>
+          </el-tooltip>
+          <el-button
+            v-else-if="detail && session.can('TASK') && hostAgentState(detail.host) !== 'none'"
+            :disabled="!detail.host.ip"
+            @click="controlVisible = true"
+          >Agent 控制</el-button>
           <el-button :loading="loading" @click="loadDetail">刷新</el-button>
         </div>
       </div>
@@ -69,6 +79,11 @@
                 </el-tag>
                 <span v-if="!detail.host.sources.length">—</span>
               </div>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="hostAgentState(detail.host) !== 'none'" label="Agent 状态">
+              <el-tag size="small" :type="agentStateTagType(detail.host)">
+                {{ HOST_AGENT_STATUS_LABEL[hostAgentState(detail.host)] }}
+              </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="标签">
               <div class="tag-list">
@@ -247,10 +262,13 @@
   import dayjs from 'dayjs'
   import IconArrowLeft from '~icons/ri/arrow-left-line'
   import {
+    HOST_AGENT_STATUS_LABEL,
     HOST_FIELD_LABEL,
     HOST_MIDDLEWARE_LABEL,
     HOST_ROLE_LABEL,
     HOST_SOURCE_LABEL,
+    agentControlDisabledReason,
+    hostAgentState,
     hostApi,
     hostFlagTagType,
     type HostDetail,
@@ -355,6 +373,13 @@
 
   function sourceLabel(source: string): string {
     return HOST_SOURCE_LABEL[source] ?? '其他'
+  }
+
+  function agentStateTagType(host: HostSummary): 'success' | 'warning' | 'info' {
+    const state = hostAgentState(host)
+    if (state === 'installed') return 'success'
+    if (state === 'stopped') return 'warning'
+    return 'info'
   }
 
   function roleLabel(role: string): string {

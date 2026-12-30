@@ -4024,6 +4024,17 @@
           "updatedAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "agentStatus" : {
+            "type" : "string"
+          },
+          "agentLastSeenAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "agentControlAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },

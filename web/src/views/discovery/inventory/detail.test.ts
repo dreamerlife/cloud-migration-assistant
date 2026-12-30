@@ -142,6 +142,66 @@ describe('资源详情页', () => {
     expect(wrapper.text()).toContain('失败次数')
   })
 
+  it('Agent 当前状态为已卸载时禁用控制入口并显示状态，保留历史来源', async () => {
+    const detail = makeDetail()
+    hostApi.detail.mockResolvedValue({
+      ...detail,
+      host: { ...detail.host, agentStatus: 'uninstalled', sources: ['ssh', 'agent'] }
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    const control = button(wrapper, 'Agent 控制')
+    expect(control.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('Agent 状态')
+    expect(wrapper.text()).toContain('已卸载')
+    expect(wrapper.text()).toContain('SSH')
+    expect(wrapper.text()).toContain('Agent')
+    expect(wrapper.findAllComponents({ name: 'ElTooltip' }).some(t => t.props('content') === 'Agent 已卸载')).toBe(true)
+  })
+
+  it('Agent 当前状态为已停止时禁用控制入口并提示重启', async () => {
+    const detail = makeDetail()
+    hostApi.detail.mockResolvedValue({
+      ...detail,
+      host: { ...detail.host, agentStatus: 'stopped', sources: ['ssh', 'agent'] }
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    expect(button(wrapper, 'Agent 控制').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('已停止')
+    expect(wrapper.findAllComponents({ name: 'ElTooltip' })
+      .some(t => String(t.props('content')).includes('Agent 已停止'))).toBe(true)
+  })
+
+  it('Agent 已安装时展示控制入口与状态', async () => {
+    const detail = makeDetail()
+    hostApi.detail.mockResolvedValue({
+      ...detail,
+      host: { ...detail.host, agentStatus: 'installed', sources: ['ssh', 'agent'] }
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    expect(button(wrapper, 'Agent 控制').attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('已安装')
+  })
+
+  it('无 Agent 记录的主机不显示控制入口与状态', async () => {
+    const detail = makeDetail()
+    hostApi.detail.mockResolvedValue({
+      ...detail,
+      host: { ...detail.host, agentStatus: null, sources: ['ssh'] }
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('button').some(b => b.text().includes('Agent 控制'))).toBe(false)
+    expect(wrapper.text()).not.toContain('Agent 状态')
+    expect(wrapper.text()).toContain('SSH')
+  })
+
   it('按路由参数加载主机详情并展示概览、字段来源与页签', async () => {
     const { wrapper } = mountView()
     await flushPromises()

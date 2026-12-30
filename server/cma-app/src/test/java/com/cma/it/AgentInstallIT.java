@@ -13,7 +13,9 @@ import com.cma.node.v1.ConsoleMessage;
 import com.cma.node.v1.CredentialDeleteRequest;
 import com.cma.node.v1.CredentialResponse;
 import com.cma.node.v1.CredentialStoreRequest;
+import com.cma.node.v1.HostBatch;
 import com.cma.node.v1.HostFailure;
+import com.cma.node.v1.HostRecord;
 import com.cma.node.v1.NodeMessage;
 import com.cma.node.v1.TaskEvent;
 import com.cma.nodegateway.app.NodeRegistryService;
@@ -21,6 +23,7 @@ import com.cma.nodegateway.app.NodeSessionRegistry;
 import com.cma.nodegateway.domain.NodeRecord;
 import com.cma.nodegateway.domain.NodeSession;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.protobuf.ByteString;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
@@ -58,6 +61,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -506,15 +510,26 @@ class AgentInstallIT extends IntegrationTestBase {
         assertEquals("completed", call(HttpMethod.GET, controlPath + "/" + controlId, engineer.token(), null)
                 .getBody().path("data").path("status").asText());
 
-        // 节点拒单显式回执（ok=false）：控制台记录 failed 与产品级失败原因，而非一直等待过期。
-        ResponseEntity<JsonNode> rejectedControl = call(HttpMethod.POST, controlPath, engineer.token(),
+        // 已卸载主机再次控制返回明确错误，不再下发给采集节点。
+        ResponseEntity<JsonNode> afterUninstall = call(HttpMethod.POST, controlPath, engineer.token(),
                 Map.of("hostId", hostId.toString(), "action", "stop"));
+        assertEquals(HttpStatus.CONFLICT, afterUninstall.getStatusCode(), String.valueOf(afterUninstall.getBody()));
+        assertEquals(40901, afterUninstall.getBody().path("code").asInt());
+
+        // 另一台未卸载主机：节点拒单显式回执（ok=false）记录 failed 与产品级失败原因，而非一直等待过期。
+        seedHost(manager.tenantId(), projectId, "10.0.1.5", "ubuntu23", "Ubuntu", "22.04", false);
+        UUID otherHostId = TenantContext.callAs(manager.tenantId().toString(), null,
+                () -> jdbc.queryForObject(
+                        "select id from host where project_id = ? and ip = '10.0.1.5'::inet", UUID.class,
+                        UUID.fromString(projectId)));
+        ResponseEntity<JsonNode> rejectedControl = call(HttpMethod.POST, controlPath, engineer.token(),
+                Map.of("hostId", otherHostId.toString(), "action", "stop"));
         assertEquals(HttpStatus.OK, rejectedControl.getStatusCode(), String.valueOf(rejectedControl.getBody()));
         String rejectedId = rejectedControl.getBody().path("data").path("controlId").asText();
         NodeMessage rejection = NodeMessage.newBuilder().setSeq(101)
                 .setAgentControlResult(AgentControlResult.newBuilder()
                         .setControlId(rejectedId).setAction("stop").setOk(false).setError("目标主机没有在线的 Agent 实例")
-                        .setHostIp("10.0.1.4").setExecutedAt(java.time.Instant.now().getEpochSecond()))
+                        .setHostIp("10.0.1.5").setExecutedAt(java.time.Instant.now().getEpochSecond()))
                 .build();
         assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
                 () -> nodeRegistry.accept(node.record(), rejection)));
@@ -695,5 +710,104 @@ class AgentInstallIT extends IntegrationTestBase {
         return java.util.stream.StreamSupport.stream(array.spliterator(), false)
                 .map(JsonNode::asText)
                 .toList();
+    }
+
+    private void sendAgentHost(FakeNode node, long seq, String ip, String hostname) {
+        HostRecord record = HostRecord.newBuilder().setIp(ip).setHostname(hostname).setSource("agent")
+                .setPayloadJson(ByteString.copyFromUtf8("{\"system\":{\"hostname\":\"" + hostname
+                        + "\"},\"agent_capabilities\":{\"mode\":\"poll\",\"fallback\":true,"
+                        + "\"fallback_reason\":\"windows_no_ebpf\"}}"))
+                .setCollectedAt(Instant.now().getEpochSecond()).build();
+        NodeMessage message = NodeMessage.newBuilder().setSeq(seq)
+                .setHostBatch(HostBatch.newBuilder().setTaskId("").addHosts(record)).build();
+        assertTrue(TenantContext.callAs(node.tenantId.toString(), node.nodeId.toString(),
+                () -> nodeRegistry.accept(node.record(), message)));
+    }
+
+    private void acceptControlResult(FakeNode node, long seq, String controlId, String action, String hostIp,
+                                     boolean ok, String error) {
+        NodeMessage message = NodeMessage.newBuilder().setSeq(seq)
+                .setAgentControlResult(AgentControlResult.newBuilder().setControlId(controlId).setAction(action)
+                        .setOk(ok).setError(error == null ? "" : error).setHostIp(hostIp)
+                        .setExecutedAt(Instant.now().getEpochSecond()))
+                .build();
+        assertTrue(TenantContext.callAs(node.tenantId.toString(), node.nodeId.toString(),
+                () -> nodeRegistry.accept(node.record(), message)));
+    }
+
+    private Map<String, Object> hostAgentRow(UUID tenantId, UUID projectId, String ip) {
+        return TenantContext.callAs(tenantId.toString(), null, () -> jdbc.queryForMap(
+                "select id, sources::text as sources, agent_status, agent_last_seen_at, agent_control_at, hostname"
+                        + " from host where project_id = ? and ip = ?::inet", projectId, ip));
+    }
+
+    @Test
+    void hostAgentStatusTracksLifecycleWithoutChangingSourcesAndRejectsUninstalledControl() throws Exception {
+        Account manager = account("agent-status");
+        String projectId = createProject(manager, "Agent 状态项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "agent-status-engineer");
+        Account architect = member(manager, projectId, "ARCHITECT", "agent-status-architect");
+        String nodeId = registerNode(projectId, engineer, "collect");
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        UUID tenant = manager.tenantId();
+        UUID project = UUID.fromString(projectId);
+        String controlPath = "/api/v1/projects/" + projectId + "/agents/control";
+
+        // 1) Agent 上报（source=agent）→ installed，sources 含 agent
+        sendAgentHost(node, 1, "10.0.1.4", "win-2019");
+        Map<String, Object> host = hostAgentRow(tenant, project, "10.0.1.4");
+        String hostId = host.get("id").toString();
+        String originalSources = String.valueOf(host.get("sources"));
+        String originalHostname = String.valueOf(host.get("hostname"));
+        assertEquals("installed", host.get("agent_status"));
+        assertNotNull(host.get("agent_last_seen_at"));
+        assertTrue(originalSources.contains("agent"));
+        JsonNode list = call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/hosts?keyword=10.0.1.4",
+                architect.token(), null).getBody().path("data");
+        assertEquals(1, list.path("total").asInt());
+        JsonNode summary = list.path("items").get(0);
+        assertEquals("installed", summary.path("agentStatus").asText());
+        assertTrue(summary.path("sources").toString().contains("\"agent\""));
+
+        // 2) stop 成功回执 → stopped
+        JsonNode stop = call(HttpMethod.POST, controlPath, engineer.token(),
+                Map.of("hostId", hostId, "action", "stop")).getBody().path("data");
+        assertEquals("issued", stop.path("status").asText());
+        acceptControlResult(node, 2, stop.path("controlId").asText(), "stop", "10.0.1.4", true, "");
+        host = hostAgentRow(tenant, project, "10.0.1.4");
+        assertEquals("stopped", host.get("agent_status"));
+        assertNotNull(host.get("agent_control_at"));
+
+        // 3) uninstall 成功回执 → uninstalled；sources 与主机数据保持不变
+        JsonNode uninstall = call(HttpMethod.POST, controlPath, engineer.token(),
+                Map.of("hostId", hostId, "action", "uninstall")).getBody().path("data");
+        assertEquals("issued", uninstall.path("status").asText());
+        acceptControlResult(node, 3, uninstall.path("controlId").asText(), "uninstall", "10.0.1.4", true, "");
+        host = hostAgentRow(tenant, project, "10.0.1.4");
+        assertEquals("uninstalled", host.get("agent_status"));
+        assertEquals(originalSources, String.valueOf(host.get("sources")));
+        assertEquals(originalHostname, String.valueOf(host.get("hostname")));
+        JsonNode detail = call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/hosts/" + hostId,
+                engineer.token(), null).getBody().path("data");
+        assertEquals("uninstalled", detail.path("host").path("agentStatus").asText());
+        assertTrue(detail.path("host").path("sources").toString().contains("\"agent\""));
+
+        // 4) 已卸载主机拒绝重复控制（40901），不再下发给采集节点；架构师无 TASK 权限（40301）
+        int controlsBefore = node.receivedControls.size();
+        assertEquals(40901, call(HttpMethod.POST, controlPath, engineer.token(),
+                Map.of("hostId", hostId, "action", "uninstall")).getBody().path("code").asInt());
+        assertEquals(controlsBefore, node.receivedControls.size());
+        assertEquals(40301, call(HttpMethod.POST, controlPath, architect.token(),
+                Map.of("hostId", hostId, "action", "stop")).getBody().path("code").asInt());
+
+        // 5) 重装后 Agent 再次上报 → installed，可重新下发控制
+        sendAgentHost(node, 4, "10.0.1.4", "win-2019");
+        host = hostAgentRow(tenant, project, "10.0.1.4");
+        assertEquals("installed", host.get("agent_status"));
+        assertEquals(originalSources, String.valueOf(host.get("sources")));
+        JsonNode again = call(HttpMethod.POST, controlPath, engineer.token(),
+                Map.of("hostId", hostId, "action", "stop")).getBody().path("data");
+        assertEquals("issued", again.path("status").asText());
     }
 }

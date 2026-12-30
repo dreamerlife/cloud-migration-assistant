@@ -232,6 +232,9 @@ public class CollectTaskReportService {
                 detection.recompute(tenantId, projectId, hostId);
                 if (item.source() == HostSource.AGENT) {
                     applyAgentCapabilities(tenantId, projectId, hostId, item.payload());
+                    if (agentHostSupport != null) {
+                        agentHostSupport.recordAgentReport(tenantId, projectId, hostId, now);
+                    }
                 } else if (item.source() == HostSource.SSH) {
                     applyPermissionGaps(tenantId, projectId, hostId, item.payload());
                 }

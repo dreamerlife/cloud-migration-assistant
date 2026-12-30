@@ -14,6 +14,7 @@ import com.cma.discovery.domain.AgentHostSupportRepository.KnownHost;
 import com.cma.discovery.domain.AgentInstallToken;
 import com.cma.discovery.domain.AgentInstallTokenRepository;
 import com.cma.discovery.domain.AgentOsSupport;
+import com.cma.discovery.domain.AgentStatus;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskDispatch;
 import com.cma.discovery.domain.CollectTaskJumpHost;
@@ -167,6 +168,11 @@ public class AgentInstallService {
         String hostIp = hostSupportRepository.findHostIp(tenantId, projectId, hostId)
                 .filter(value -> value != null && !value.isBlank())
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "主机不存在或缺少 IP"));
+        AgentHostSupportRepository.HostAgentState agentState =
+                hostSupportRepository.findAgentState(tenantId, projectId, hostId).orElse(null);
+        if (agentState != null && AgentStatus.UNINSTALLED.equals(agentState.status())) {
+            throw new BizException(ErrorCode.CONFLICT, "Agent 已卸载，请重新安装后再操作");
+        }
         Instant now = clock.instant();
         UUID controlId = Ids.uuidv7();
         Instant expiresAt = now.plus(CONTROL_TTL);
@@ -210,7 +216,21 @@ public class AgentInstallService {
         } catch (IllegalArgumentException e) {
             return false;
         }
-        return controlRepository.complete(tenantId, projectId, id, hostIp.trim(), ok, error, clock.instant()) > 0;
+        Instant now = clock.instant();
+        boolean updated = controlRepository.complete(tenantId, projectId, id, hostIp.trim(), ok, error, now) > 0;
+        if (!updated || !ok) {
+            return updated;
+        }
+        controlRepository.find(tenantId, projectId, id).ifPresent(record -> {
+            if ("stop".equals(record.action())) {
+                hostSupportRepository.recordAgentControl(tenantId, projectId, record.hostId(),
+                        AgentStatus.STOPPED, now);
+            } else if ("uninstall".equals(record.action())) {
+                hostSupportRepository.recordAgentControl(tenantId, projectId, record.hostId(),
+                        AgentStatus.UNINSTALLED, now);
+            }
+        });
+        return true;
     }
 
     public CreatedInstallToken createInstallToken(UUID tenantId, UUID projectId, UUID actor,

@@ -4,6 +4,13 @@
 
 ## [未发布]
 
+### 新增（主机当前 Agent 状态与历史来源解耦）
+
+- **Agent 状态模型与迁移**：新增 Flyway `V28__host_agent_status.sql`，为 `host` 增加可空列 `agent_status`（`installed` / `stopped` / `uninstalled`，检查约束）、`agent_last_seen_at`、`agent_control_at`，并按租户回填历史 `sources` 含 `agent` 的主机为 `installed`；`sources`、`field_sources`、历史快照与指标不因卸载动作删除或篡改。`AgentStatus` 定义取值；`AgentHostSupportRepository` 增加当前状态查询与更新（收到 `source=agent` 上报置为 `installed` 并记录上报时间；`stop`/`uninstall` 成功回执置为 `stopped`/`uninstalled` 并记录控制时间；失败回执不改变状态）。
+- **控制保护与接口**：`AgentInstallService.controlAgent` 对 `agentStatus=uninstalled` 的主机返回 `40901`「Agent 已卸载，请重新安装后再操作」，不再下发给采集节点；`stopped` 主机仍允许下发 uninstall（最终由节点活跃实例判定）。主机列表与详情响应新增 `agentStatus`、`agentLastSeenAt`、`agentControlAt`（旧数据为空）；`make openapi` 同步 `docs/api/openapi.json` 与前端生成类型，并更新 `docs/api/endpoints.md`、`docs/database/schema.md`、`docs/database/changelog.md`。
+- **前端控制入口**：`host.sources` 仍按历史来源展示（含「Agent」），主机列表与详情按当前 `agentStatus` 控制「Agent 控制」：`uninstalled` 置灰并 Tooltip「Agent 已卸载」、`stopped` 置灰并提示重启 Agent 后再操作、无 Agent 记录不显示；列表来源列在 `stopped`/`uninstalled` 时追加状态标签，详情概览新增「Agent 状态」项（已安装/已停止/已卸载）；旧接口缺 `agentStatus` 时以 `sources` 含 `agent` 兼容为已安装。补充前端 `hosts`、列表与详情组件测试。
+- **测试**：`AgentInstallServiceTest` 覆盖已卸载拒绝控制、已停止仍可卸载、stop/uninstall 成功回执更新状态；`CollectTaskReportCapabilitiesTest` 验证 Agent 上报记录状态；`AgentInstallIT` 覆盖 Agent 上报 → stop → uninstall → 重装上报的状态流转、`sources`/主机字段保持不变、已卸载重复控制 `40901`、架构师无 TASK 权限 `40301` 及列表/详情返回字段；`DatabaseIT` 校验 V28 列与迁移记录。
+
 ### 新增（使用说明更新与注册时填写 Agent 接入地址）
 
 - **注册时填写 Agent 接入地址并自动写入节点配置**：控制台「采集任务 → 采集节点 → 生成注册命令」弹窗新增可选字段「Agent 接入地址」（`host:port`，私有化填内网可达地址，公网采集填公网 IP 或域名:8443，标签旁 Tooltip 提示，允许留空）；非空时前端按 `host:port` 与端口范围校验，并在注册命令中附加 `--agent-advertise-addr '<地址>'`。节点安装脚本 `node-install.sh` 接收该参数并转交 `cma-node register`；`cma-node register` 新增 `--agent-advertise-addr` flag，注册前与 `Hello` 同规则校验格式，校验通过后写入 `/etc/cma/node.yaml` 的 `agent_advertise_addr`（留空不写），节点启动后的首次握手自动上报并更新 `node.agent_advertise_addr`。无需新增数据库字段或 REST 接口；补充 Go `register` 单测与前端 `NodesPanel` 单测。

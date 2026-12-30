@@ -9,12 +9,22 @@ import java.util.UUID;
 public record HostSummary(UUID id, UUID projectId, String ip, String hostname, String osName, String osVersion,
                           Integer vcpu, Integer memGb, UUID appId, String appName, List<String> sources,
                           List<String> flags, List<String> roles, Map<String, String> fieldSources,
-                          Instant updatedAt) {
+                          Instant updatedAt, String agentStatus, Instant agentLastSeenAt, Instant agentControlAt) {
+
+    /** 兼容历史构造：未提供 Agent 状态时为空。 */
+    public HostSummary(UUID id, UUID projectId, String ip, String hostname, String osName, String osVersion,
+                       Integer vcpu, Integer memGb, UUID appId, String appName, List<String> sources,
+                       List<String> flags, List<String> roles, Map<String, String> fieldSources,
+                       Instant updatedAt) {
+        this(id, projectId, ip, hostname, osName, osVersion, vcpu, memGb, appId, appName, sources, flags, roles,
+                fieldSources, updatedAt, null, null, null);
+    }
 
     public HostSummary {
         sources = sources == null ? List.of() : List.copyOf(sources);
         flags = flags == null ? List.of() : List.copyOf(flags);
         roles = roles == null ? List.of() : List.copyOf(roles);
         fieldSources = fieldSources == null ? Map.of() : Map.copyOf(fieldSources);
+        agentStatus = agentStatus == null || agentStatus.isBlank() ? null : agentStatus;
     }
 }

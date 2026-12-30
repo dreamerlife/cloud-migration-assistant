@@ -29,3 +29,4 @@
 | V25__project_member_roles.sql | 项目成员多角色（PJ-03、PJ-04） | 2026-12-30 | member.role 原值转成非空 roles 单元素数组，固定顺序约束允许七种服务方组合或单独客户。保留成员主键、原有授权、强制 RLS 和邀请历史 |
 | V26__supplement_reason_product_text.sql | 缺陷修复 / 产品级文案 | 2026-12-30 | 按租户回填 `cloud_sync_supplement.reason` 为产品级云 API 缺失原因（逐租户设置 `app.tenant_id` 后更新，兼容 FORCE RLS）；不新增表或列 |
 | V27__node_agent_advertise_addr.sql | 缺陷修复 / Agent 接入地址 | 2026-12-30 | `node` 增加可空列 `agent_advertise_addr varchar(255)`（节点在 Hello 上报的 Agent 可达地址 `host:port`，供一键安装命令按节点预填）；不新增表、不改变 RLS |
+| V28__host_agent_status.sql | 缺陷修复 / Agent 状态与来源解耦 | 2026-12-30 | `host` 增加可空列 `agent_status`（`installed`/`stopped`/`uninstalled`，检查约束）、`agent_last_seen_at`、`agent_control_at`；按租户回填历史 `sources` 含 `agent` 的主机为 `installed`（保持 `sources` 与历史快照不变）；不新增表、不改变 RLS |

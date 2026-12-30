@@ -2,9 +2,12 @@ package com.cma.discovery.infra;
 
 import com.cma.discovery.domain.AgentHostSupportRepository;
 import com.cma.discovery.domain.AgentOsSupport;
+import com.cma.discovery.domain.AgentStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -90,6 +93,42 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
                 (rs, rowNum) -> rs.getString(1),
                 tenantId, projectId, hostId);
         return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.get(0));
+    }
+
+    @Override
+    public Optional<HostAgentState> findAgentState(UUID tenantId, UUID projectId, UUID hostId) {
+        if (hostId == null) {
+            return Optional.empty();
+        }
+        List<HostAgentState> rows = jdbc.query(
+                "select agent_status, agent_last_seen_at, agent_control_at from host"
+                        + " where tenant_id = ? and project_id = ? and id = ?",
+                (rs, rowNum) -> new HostAgentState(rs.getString("agent_status"),
+                        instant(rs.getTimestamp("agent_last_seen_at")),
+                        instant(rs.getTimestamp("agent_control_at"))),
+                tenantId, projectId, hostId);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    @Override
+    public void recordAgentReport(UUID tenantId, UUID projectId, UUID hostId, Instant at) {
+        jdbc.update("update host set agent_status = ?, agent_last_seen_at = ?"
+                        + " where tenant_id = ? and project_id = ? and id = ?",
+                AgentStatus.INSTALLED, Timestamp.from(at), tenantId, projectId, hostId);
+    }
+
+    @Override
+    public void recordAgentControl(UUID tenantId, UUID projectId, UUID hostId, String status, Instant at) {
+        if (!AgentStatus.STOPPED.equals(status) && !AgentStatus.UNINSTALLED.equals(status)) {
+            return;
+        }
+        jdbc.update("update host set agent_status = ?, agent_control_at = ?"
+                        + " where tenant_id = ? and project_id = ? and id = ?",
+                status, Timestamp.from(at), tenantId, projectId, hostId);
+    }
+
+    private static Instant instant(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toInstant();
     }
 
     @Override

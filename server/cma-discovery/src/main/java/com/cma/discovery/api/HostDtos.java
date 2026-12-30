@@ -17,12 +17,14 @@ public final class HostDtos {
     public record SummaryResponse(UUID id, UUID projectId, String ip, String hostname, String osName,
                                   String osVersion, Integer vcpu, Integer memGb, UUID appId, String appName,
                                   List<String> sources, List<String> flags, List<String> roles,
-                                  Map<String, String> fieldSources, Instant updatedAt) {
+                                  Map<String, String> fieldSources, Instant updatedAt,
+                                  String agentStatus, Instant agentLastSeenAt, Instant agentControlAt) {
 
         public static SummaryResponse of(HostSummary host) {
             return new SummaryResponse(host.id(), host.projectId(), host.ip(), host.hostname(), host.osName(),
                     host.osVersion(), host.vcpu(), host.memGb(), host.appId(), host.appName(), host.sources(),
-                    host.flags(), host.roles(), host.fieldSources(), host.updatedAt());
+                    host.flags(), host.roles(), host.fieldSources(), host.updatedAt(), host.agentStatus(),
+                    host.agentLastSeenAt(), host.agentControlAt());
         }
     }
 

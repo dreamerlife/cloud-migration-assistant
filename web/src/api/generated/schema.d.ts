@@ -1592,6 +1592,11 @@ export interface components {
             };
             /** Format: date-time */
             updatedAt?: string;
+            agentStatus?: string;
+            /** Format: date-time */
+            agentLastSeenAt?: string;
+            /** Format: date-time */
+            agentControlAt?: string;
         };
         ApiResponseDetailResponse: {
             /** Format: int32 */
