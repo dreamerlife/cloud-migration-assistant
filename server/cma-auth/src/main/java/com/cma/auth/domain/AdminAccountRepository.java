@@ -3,6 +3,7 @@ package com.cma.auth.domain;
 import com.cma.common.AdminLevel;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,6 +23,9 @@ public interface AdminAccountRepository {
 
     /** 本租户全部账号，按创建时间倒序 */
     List<AdminAccount> listByTenant(UUID tenantId);
+
+    /** 按账号标识批量查询（均在本租户内）；空集合返回空列表 */
+    List<AdminAccount> findByIds(UUID tenantId, Collection<UUID> userIds);
 
     /** 插入账号（passwordHash 可为空）；同租户邮箱冲突时返回 false */
     boolean insert(AdminAccount account, String passwordHash);

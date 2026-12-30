@@ -1,6 +1,7 @@
 package com.cma.nodegateway.domain;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,6 +17,9 @@ public interface NodeRepository {
     Optional<NodeRecord> findById(UUID nodeId);
 
     List<NodeRecord> findByProject(UUID tenantId, UUID projectId);
+
+    /** 租户内按标识批量查询节点；空集合返回空列表 */
+    List<NodeRecord> findByIds(UUID tenantId, Collection<UUID> nodeIds);
 
     /** 心跳或任意上行消息：刷新最后活跃时间与版本 */
     void touch(UUID nodeId, UUID tenantId, Instant lastSeen, String version);

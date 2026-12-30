@@ -70,7 +70,14 @@ describe('项目设置页的按钮与页签权限（PRD 2.1、PJ-04）', () => {
   it('归档项目可按操作和日期查审计并导出同范围数据，客户不可见', async () => {
     const { wrapper } = mountProject('PM', { status: 'archived', retentionDays: 180 })
     expect(wrapper.text()).toContain('180 天')
-    auditApi.list.mockResolvedValue({ items: [{ action: 'AGENT_CONTROL', actor: 'operator' }], total: 24 })
+    auditApi.list.mockResolvedValue({
+      items: [{
+        id: 'a1', createdAt: '2026-12-16T01:02:03Z', action: 'AGENT_CONTROL', actionLabel: '控制 Agent',
+        actor: 'u-1', actorLabel: '张三', target: 'host-1', targetLabel: '主机 app-01',
+        detailSummary: '操作：停止采集；主机 IP：10.0.0.5'
+      }],
+      total: 24
+    })
     const blob = new Blob(['csv'])
     auditApi.exportCsv.mockResolvedValue(blob)
     await openTab(wrapper, '审计日志')
@@ -80,7 +87,12 @@ describe('项目设置页的按钮与页签权限（PRD 2.1、PJ-04）', () => {
     await flushPromises()
     const filters = { action: 'AGENT_CONTROL', from: new Date(2026, 1, 1).toISOString(), to: new Date(2026, 1, 3).toISOString() }
     expect(auditApi.list).toHaveBeenLastCalledWith('p1', { ...filters, page: 1, size: 20 })
-    expect(panel.text()).toContain('operator')
+    expect(panel.text()).toContain('张三')
+    expect(panel.text()).toContain('控制 Agent')
+    expect(panel.text()).toContain('主机 app-01')
+    expect(panel.text()).toContain('操作：停止采集；主机 IP：10.0.0.5')
+    expect(panel.text()).not.toContain('host-1')
+    expect(panel.text()).not.toContain('u-1')
     await button(wrapper, '导出 CSV').trigger('click')
     await flushPromises()
     expect(auditApi.exportCsv).toHaveBeenCalledWith('p1', filters)

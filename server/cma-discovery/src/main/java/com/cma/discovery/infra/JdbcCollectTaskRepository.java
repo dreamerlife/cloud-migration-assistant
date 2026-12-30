@@ -23,6 +23,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -140,6 +143,19 @@ public class JdbcCollectTaskRepository implements CollectTaskRepository {
         return jdbc.query(SELECT_TASKS
                         + " order by created_at desc, id desc limit ?",
                 mapper(), tenantId, projectId, limit);
+    }
+
+    @Override
+    public List<CollectTask> findByIds(UUID tenantId, UUID projectId, Collection<UUID> taskIds) {
+        if (taskIds == null || taskIds.isEmpty()) {
+            return List.of();
+        }
+        String marks = String.join(",", Collections.nCopies(taskIds.size(), "?"));
+        List<Object> params = new ArrayList<>();
+        params.add(tenantId);
+        params.add(projectId);
+        params.addAll(taskIds);
+        return jdbc.query(SELECT_TASKS + " and t.id in (" + marks + ")", mapper(), params.toArray());
     }
 
     @Override

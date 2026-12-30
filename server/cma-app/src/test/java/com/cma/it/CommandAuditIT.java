@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -146,9 +147,10 @@ class CommandAuditIT extends IntegrationTestBase {
         ResponseEntity<String> export = rest.exchange(logsPath + "/export?action=COLLECT_COMMAND",
                 HttpMethod.GET, new HttpEntity<>(jsonHeadersWithAuth(manager.token())), String.class);
         assertEquals(HttpStatus.OK, export.getStatusCode(), export.getBody());
-        assertTrue(export.getBody().contains("COLLECT_COMMAND"), export.getBody());
-        assertTrue(export.getBody().contains("hostname"), export.getBody());
-        assertTrue(export.getBody().contains("denied"), export.getBody());
+        assertTrue(export.getBody().contains("执行采集命令"), export.getBody());
+        assertTrue(export.getBody().contains("命令：hostname"), export.getBody());
+        assertTrue(export.getBody().contains("结果：已拒绝"), export.getBody());
+        assertFalse(export.getBody().contains(manager.userId().toString()), "导出不得展示账号标识");
     }
 
     private static HttpHeaders jsonHeadersWithAuth(String token) {

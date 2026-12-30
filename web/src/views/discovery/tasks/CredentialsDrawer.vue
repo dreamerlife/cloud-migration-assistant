@@ -123,11 +123,11 @@
   )
 
   function typeLabel(type: string): string {
-    return CREDENTIAL_TYPE_LABEL[type as CredentialType] ?? type
+    return CREDENTIAL_TYPE_LABEL[type as CredentialType] ?? '其他'
   }
 
   function nodeName(nodeId: string): string {
-    return props.nodes.find((node) => node.id === nodeId)?.name ?? nodeId.slice(0, 8)
+    return props.nodes.find((node) => node.id === nodeId)?.name ?? '—'
   }
 
   async function remove(row: CredentialInfo) {

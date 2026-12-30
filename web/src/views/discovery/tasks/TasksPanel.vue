@@ -442,7 +442,7 @@
   }
 
   function samplingLabel(status: string): string {
-    return SAMPLING_STATUS_LABEL[status] ?? status
+    return SAMPLING_STATUS_LABEL[status] ?? '未知状态'
   }
 
   function samplingTag(status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
@@ -530,7 +530,7 @@
   }
 
   function statusLabel(status: string): string {
-    return TASK_STATUS_LABEL[status] ?? status
+    return TASK_STATUS_LABEL[status] ?? '未知状态'
   }
 
   function statusTag(status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
@@ -538,11 +538,11 @@
   }
 
   function methodLabel(method: string): string {
-    return METHOD_LABEL[method] ?? method
+    return METHOD_LABEL[method] ?? '其他'
   }
 
   function nodeName(nodeId: string): string {
-    return nodes.value.find((node) => node.id === nodeId)?.name ?? nodeId.slice(0, 8)
+    return nodes.value.find((node) => node.id === nodeId)?.name ?? '—'
   }
 </script>
 

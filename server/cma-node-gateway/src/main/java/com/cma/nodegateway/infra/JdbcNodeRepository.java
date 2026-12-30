@@ -8,6 +8,9 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -56,6 +59,19 @@ public class JdbcNodeRepository implements NodeRepository {
     public List<NodeRecord> findByProject(UUID tenantId, UUID projectId) {
         return jdbc.query("select " + COLUMNS + " from node where tenant_id = ? and project_id = ?"
                 + " order by registered_at desc nulls last", MAPPER, tenantId, projectId);
+    }
+
+    @Override
+    public List<NodeRecord> findByIds(UUID tenantId, Collection<UUID> nodeIds) {
+        if (nodeIds == null || nodeIds.isEmpty()) {
+            return List.of();
+        }
+        String marks = String.join(",", Collections.nCopies(nodeIds.size(), "?"));
+        List<Object> params = new ArrayList<>();
+        params.add(tenantId);
+        params.addAll(nodeIds);
+        return jdbc.query("select " + COLUMNS + " from node where tenant_id = ? and id in (" + marks + ")",
+                MAPPER, params.toArray());
     }
 
     @Override

@@ -501,6 +501,13 @@ func TestCapabilitiesAndRateLimits(t *testing.T) {
 	if len(caps.Supplements) == 0 {
 		t.Fatal("expected supplements")
 	}
+	for _, sup := range caps.Supplements {
+		for _, banned := range []string{"PRD", "D-0", "T3-", "待实测", "已实测", "FAQ", "V1 标记"} {
+			if strings.Contains(sup.Reason, banned) {
+				t.Errorf("supplement %q reason contains development marker %q: %q", sup.Item, banned, sup.Reason)
+			}
+		}
+	}
 	for api, spec := range RateLimits {
 		if spec.QPS <= 0 || spec.Source == "" || spec.Note == "" {
 			t.Errorf("incomplete rate spec %s", api)

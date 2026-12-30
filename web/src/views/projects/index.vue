@@ -12,7 +12,7 @@
         <el-table-column prop="customer" label="客户" min-width="140" />
         <el-table-column label="目标云" min-width="180">
           <template #default="{ row }">
-            {{ (row.clouds ?? []).map((code: string) => CLOUD_NAME[code] ?? code).join('、') }}
+            {{ (row.clouds ?? []).map((code: string) => CLOUD_NAME[code] ?? '其他').join('、') }}
           </template>
         </el-table-column>
         <el-table-column label="起止日期" min-width="200">

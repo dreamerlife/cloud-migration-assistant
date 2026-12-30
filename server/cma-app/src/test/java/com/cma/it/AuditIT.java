@@ -297,14 +297,22 @@ class AuditIT extends IntegrationTestBase {
         assertTrue(res.getHeaders().getFirst("Content-Disposition").contains("audit-logs.csv"));
         String csv = res.getBody();
         assertTrue(csv.startsWith("\uFEFF时间,操作人,动作,对象,详情\n"), csv);
-        assertTrue(csv.contains("PROJECT_CREATE,导出项目,"), csv);
-        assertTrue(csv.contains("\"导出项目,含逗号\""), "含逗号的字段加引号");
-        assertTrue(csv.contains(manager.userId().toString()), csv);
+        assertTrue(csv.contains("创建项目,导出项目,"), csv);
+        assertTrue(csv.contains("修改项目,\"导出项目,含逗号\""), "含逗号的字段加引号");
+        assertTrue(csv.contains("用户-export,创建项目"), csv);
+        assertFalse(csv.contains(manager.userId().toString()), "CSV 操作人不得展示账号标识");
         assertEquals(2, csv.split("\n").length - 1, "表头之外两条记录");
+
+        JsonNode created = logs(projectId, manager.token(), "?action=PROJECT_CREATE");
+        assertEquals("用户-export", created.path("items").get(0).path("actorLabel").asText());
+        assertEquals("创建项目", created.path("items").get(0).path("actionLabel").asText());
+        assertEquals("导出项目", created.path("items").get(0).path("targetLabel").asText());
+        assertEquals("客户：客户；目标云：阿里云", created.path("items").get(0).path("detailSummary").asText());
 
         JsonNode exported = logs(projectId, manager.token(), "?action=EXPORT");
         assertEquals(1, exported.path("total").asInt(), "导出动作本身写入审计");
         assertEquals("audit-logs", exported.path("items").get(0).path("target").asText());
+        assertEquals("审计日志", exported.path("items").get(0).path("targetLabel").asText());
     }
 
     @Test

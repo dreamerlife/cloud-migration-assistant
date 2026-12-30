@@ -75,7 +75,7 @@ const (
 func conservative(source string) cloud.RateSpec {
 	return cloud.RateSpec{
 		QPS: 5, Burst: 1, Documented: false, Source: source,
-		Note: "天翼云该接口公开文档未标注请求速率，采用保守 5 QPS，待实测复核",
+		Note: "天翼云该接口公开文档未标注请求速率，采用保守 5 QPS",
 	}
 }
 
@@ -233,18 +233,18 @@ func (p *Provider) Capabilities() cloud.Capabilities {
 			cloud.ResourceSecurityGroup: {Supported: true, Note: "VPC new-query-security-groups（/v4/vpc/new-query-security-groups，官方 SDK ctvpc）"},
 			cloud.ResourceLoadBalancer:  {Supported: true, Note: "ELB list-loadbalancer（/v4/elb/list-loadbalancer，EOP 签名自实现）"},
 			cloud.ResourceEIP:           {Supported: true, Note: "EIP list（/v4/eip/list，EOP 签名自实现），pageSize≤50"},
-			cloud.ResourceBucket:        {Supported: false, Note: "ZOS OpenAPI list-buckets（/v4/oss/list-buckets）可拿到桶清单与存储类型；对象数/容量接口路径（putObjectNum/getBucketStatistics）未在公开文档确认，V1 标记缺失由客户导入补齐"},
+			cloud.ResourceBucket:        {Supported: false, Note: "可获取桶清单与存储类型；对象数与容量暂无法获取，需客户导入补齐"},
 		},
 		Metrics: map[cloud.MetricKind]cloud.Capability{
-			cloud.MetricCPU:     {Supported: true, Granularity: "query-items period 15/60 秒；基础监控文档 5 分钟", Retention: "官方文档未标注保留期，待实测复核", Note: "云监控 service=ecs dimension=ecs，维度键 uuid，item=cpu_util（已实测通过）"},
-			cloud.MetricMemory:  {Supported: true, RequiresAgent: true, Granularity: "query-items period 60 秒；基础监控文档 5 分钟", Retention: "官方文档未标注保留期，待实测复核", Note: "item=mem_util（已实测通过），镜像需安装 UVP VMTools/监控 Agent，否则无数据"},
-			cloud.MetricDisk:    {Supported: true, RequiresAgent: true, Granularity: "query-items period 60 秒；基础监控文档 5 分钟", Retention: "官方文档未标注保留期，待实测复核", Note: "item=disk_util（query-items 名称：磁盘分配率；已实测通过），需安装 UVP VMTools/监控 Agent"},
-			cloud.MetricNetwork: {Supported: true, Granularity: "query-items period 60 秒；基础监控文档 5 分钟", Retention: "官方文档未标注保留期，待实测复核", Note: "item=net_in_bytes_rate / net_out_bytes_rate（bps，已实测通过）"},
+			cloud.MetricCPU:     {Supported: true, Granularity: "query-items period 15/60 秒；基础监控文档 5 分钟", Retention: "官方文档未标注保留期", Note: "云监控 service=ecs dimension=ecs，维度键 uuid，item=cpu_util"},
+			cloud.MetricMemory:  {Supported: true, RequiresAgent: true, Granularity: "query-items period 60 秒；基础监控文档 5 分钟", Retention: "官方文档未标注保留期", Note: "item=mem_util，镜像需安装 UVP VMTools/监控 Agent，否则无数据"},
+			cloud.MetricDisk:    {Supported: true, RequiresAgent: true, Granularity: "query-items period 60 秒；基础监控文档 5 分钟", Retention: "官方文档未标注保留期", Note: "item=disk_util（query-items 名称：磁盘分配率），需安装 UVP VMTools/监控 Agent"},
+			cloud.MetricNetwork: {Supported: true, Granularity: "query-items period 60 秒；基础监控文档 5 分钟", Retention: "官方文档未标注保留期", Note: "item=net_in_bytes_rate / net_out_bytes_rate（bps）"},
 		},
 		Supplements: []cloud.Supplement{
-			{Item: "内存/磁盘使用率监控", Reason: "mem_util/disk_util 依赖 UVP VMTools 或监控 Agent，未安装时无数据", Fallback: cloud.FallbackHostCollect},
-			{Item: "对象存储桶对象数、容量", Reason: "ZOS OpenAPI 公开文档可确认 list-buckets，但对象数/容量接口路径未确认（putObjectNum/getBucketStatistics 待实测）", Fallback: cloud.FallbackCustomerImport},
-			{Item: "安全组规则明细", Reason: "D-02 仅要求安全组清单；规则需另行展开", Fallback: cloud.FallbackCustomerImport},
+			{Item: "内存/磁盘使用率监控", Reason: "依赖 UVP VMTools 或云监控 Agent 上报，未安装时无数据", Fallback: cloud.FallbackHostCollect},
+			{Item: "对象存储桶对象数、容量", Reason: "当前仅能获取桶清单与存储类型，对象数与容量需客户导入补齐", Fallback: cloud.FallbackCustomerImport},
+			{Item: "安全组规则明细", Reason: "当前仅同步安全组清单，不含规则明细", Fallback: cloud.FallbackCustomerImport},
 		},
 	}
 }

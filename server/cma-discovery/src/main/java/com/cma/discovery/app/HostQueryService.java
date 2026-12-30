@@ -25,8 +25,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -67,6 +69,14 @@ public class HostQueryService {
     @Autowired(required = false)
     public void setSamplingRepository(PerfSamplingRepository sampling) {
         this.sampling = sampling;
+    }
+
+    /** 项目内主机显示名批量只读查询（供展示投影使用） */
+    public Map<UUID, String> hostNames(UUID tenantId, UUID projectId, Collection<UUID> hostIds) {
+        if (tenantId == null || projectId == null || hostIds == null || hostIds.isEmpty()) {
+            return Map.of();
+        }
+        return hosts.findNames(tenantId, projectId, hostIds);
     }
 
     public HostDetail detail(UUID tenantId, UUID projectId, UUID hostId) {

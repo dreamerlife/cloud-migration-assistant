@@ -17,6 +17,9 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -95,6 +98,31 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
                         + " where h.tenant_id = ? and h.project_id = ? order by f",
                 (rs, rowNum) -> rs.getString(1), tenantId, projectId);
         return new HostFilterOptions(applications, sources, tags);
+    }
+
+    @Override
+    public Map<UUID, String> findNames(UUID tenantId, UUID projectId, Collection<UUID> hostIds) {
+        Map<UUID, String> names = new LinkedHashMap<>();
+        if (hostIds == null || hostIds.isEmpty()) {
+            return names;
+        }
+        String marks = String.join(",", Collections.nCopies(hostIds.size(), "?"));
+        List<Object> params = new ArrayList<>();
+        params.add(tenantId);
+        params.add(projectId);
+        params.addAll(hostIds);
+        jdbc.query("select id, hostname, host(ip) as ip from host"
+                        + " where tenant_id = ? and project_id = ? and id in (" + marks + ")",
+                (rs, rowNum) -> {
+                    String hostname = rs.getString("hostname");
+                    String ip = rs.getString("ip");
+                    String label = hostname != null && !hostname.isBlank() ? hostname : ip;
+                    if (label != null && !label.isBlank()) {
+                        names.put(rs.getObject("id", UUID.class), label);
+                    }
+                    return null;
+                }, params.toArray());
+        return names;
     }
 
     private SqlParts filterWhere(UUID tenantId, UUID projectId, HostFilter filter) {

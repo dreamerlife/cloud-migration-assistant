@@ -466,7 +466,7 @@
     for (const row of bucketRows.value) {
       if (row.provider && !known.has(row.provider)) {
         known.add(row.provider)
-        options.push({ value: row.provider, label: CLOUD_PROVIDER_LABEL[row.provider] ?? row.provider })
+        options.push({ value: row.provider, label: CLOUD_PROVIDER_LABEL[row.provider] ?? '其他' })
       }
     }
     return options
@@ -562,11 +562,11 @@
   )
 
   function sourceLabel(source: string): string {
-    return HOST_SOURCE_LABEL[source] ?? source
+    return HOST_SOURCE_LABEL[source] ?? '其他'
   }
 
   function roleLabel(role: string): string {
-    return HOST_ROLE_LABEL[role] ?? role
+    return HOST_ROLE_LABEL[role] ?? '其他'
   }
 
   function osLabel(host: HostSummary): string {

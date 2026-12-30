@@ -1464,27 +1464,31 @@ export interface components {
             size?: number;
             sort?: string;
         };
-        ApiResponsePageResultAuditLogEntry: {
+        ApiResponsePageResultAuditLogRecord: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultAuditLogEntry"];
+            data?: components["schemas"]["PageResultAuditLogRecord"];
         };
-        AuditLogEntry: {
+        AuditLogRecord: {
             /** Format: uuid */
             id?: string;
             /** Format: uuid */
             projectId?: string;
-            actor?: string;
-            action?: string;
-            target?: string;
-            detail?: components["schemas"]["JsonNode"];
             /** Format: date-time */
             createdAt?: string;
+            action?: string;
+            actionLabel?: string;
+            actor?: string;
+            actorLabel?: string;
+            target?: string;
+            targetLabel?: string;
+            detail?: components["schemas"]["JsonNode"];
+            detailSummary?: string;
         };
         JsonNode: unknown;
-        PageResultAuditLogEntry: {
-            items?: components["schemas"]["AuditLogEntry"][];
+        PageResultAuditLogRecord: {
+            items?: components["schemas"]["AuditLogRecord"][];
             /** Format: int64 */
             total?: number;
             /** Format: int32 */
@@ -2738,7 +2742,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogEntry"];
+                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogRecord"];
                 };
             };
         };
@@ -3242,7 +3246,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogEntry"];
+                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogRecord"];
                 };
             };
         };
@@ -3338,7 +3342,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogEntry"];
+                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogRecord"];
                 };
             };
         };

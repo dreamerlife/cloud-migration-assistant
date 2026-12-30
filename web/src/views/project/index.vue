@@ -47,7 +47,7 @@
               {{ session.currentProject?.retentionDays == null ? '—' : session.currentProject.retentionDays + ' 天' }}
             </el-form-item>
             <el-form-item v-if="session.archived" label="归档时间">
-              <span>{{ session.currentProject?.archivedAt ?? '—' }}</span>
+              <span>{{ session.currentProject?.archivedAt ? formatTime(session.currentProject.archivedAt) : '—' }}</span>
             </el-form-item>
           </el-form>
           <div class="flex-c gap-2">
@@ -187,6 +187,7 @@
 
 <script setup lang="ts">
   import { computed, reactive, ref, watch } from 'vue'
+  import dayjs from 'dayjs'
   import { ElMessage } from 'element-plus/es/components/message/index'
   import { ElMessageBox } from 'element-plus/es/components/message-box/index'
   import ProjectRoleSelect from './ProjectRoleSelect.vue'
@@ -204,6 +205,11 @@
 
   const roleName = computed(() => roleNames(session.roles))
   const canEdit = computed(() => session.can('MEMBER'))
+
+  function formatTime(value: string): string {
+    const date = dayjs(value)
+    return date.isValid() ? date.format('YYYY-MM-DD HH:mm:ss') : '—'
+  }
 
   // ---------- 项目信息 ----------
   const form = reactive<ProjectPayload>({ name: '', customer: '', clouds: [], startDate: '', endDate: '' })

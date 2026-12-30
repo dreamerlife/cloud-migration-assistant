@@ -18,7 +18,7 @@ public final class SudoersTemplate {
     );
 
     public static final String CONTENT = String.join("\n",
-            "# Cloud Migration Assistant - Read-only sudoers whitelist (PRD 3.2.3 / D-07)",
+            "# Cloud Migration Assistant - read-only command whitelist",
             "# Replace <cma_user> with the read-only SSH account used for discovery.",
             "# Grants ONLY the four read-only commands below; no shell or write operations.",
             "# Lists common absolute paths for CentOS/RHEL (/usr/sbin, /bin) and Ubuntu/openEuler (/usr/bin);",

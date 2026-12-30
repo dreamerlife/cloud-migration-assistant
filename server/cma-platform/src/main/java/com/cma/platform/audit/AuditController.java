@@ -37,7 +37,7 @@ public class AuditController {
     }
 
     @GetMapping
-    public ApiResponse<PageResult<AuditLogEntry>> query(@PathVariable UUID projectId,
+    public ApiResponse<PageResult<AuditLogRecord>> query(@PathVariable UUID projectId,
                                                         @RequestParam(required = false) String action,
                                                         @RequestParam(required = false) Instant from,
                                                         @RequestParam(required = false) Instant to,

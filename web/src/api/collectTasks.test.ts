@@ -11,7 +11,7 @@ const http = vi.hoisted(() => ({
 
 vi.mock('./http', () => ({ http }))
 
-import { isTerminalStatus, taskApi, type CollectTaskPayload } from './collectTasks'
+import { FAILURE_REASON_LABEL, SAMPLING_REASON_LABEL, SAMPLING_STATUS_LABEL, TASK_STATUS_LABEL, isTerminalStatus, taskApi, type CollectTaskPayload } from './collectTasks'
 
 describe('采集任务接口', () => {
   beforeEach(() => {
@@ -63,5 +63,20 @@ describe('采集任务接口', () => {
     expect(isTerminalStatus('failed')).toBe(true)
     expect(isTerminalStatus('cancelled')).toBe(true)
     expect(isTerminalStatus('stopped')).toBe(true)
+  })
+
+  it('后端状态与原因词表均有中文映射，避免原样透出英文编码', () => {
+    const failures = ['credential_invalid', 'network_unreachable', 'connect_timeout', 'permission_denied',
+      'winrm_disabled', 'os_unsupported', 'cancelled', 'unknown']
+    const reasons = ['authorization_expired', 'credential_invalid', 'credential_version_mismatch', 'os_unsupported',
+      'network_unreachable', 'connect_timeout', 'timeout', 'permission_denied', 'winrm_disabled', 'no_metrics',
+      'sample_failed', 'capacity_exceeded', 'agent_takeover', 'already_sampling', 'binding_missing', 'cancelled',
+      'opener_unavailable', 'unsupported_method', 'manual', 'project_archived', 'unknown']
+    const statuses = ['pending', 'running', 'completed', 'failed', 'cancelled', 'stopped']
+    const samplingStatuses = ['pending', 'running', 'degraded', 'stopping', 'completed', 'stopped', 'failed']
+    failures.forEach((code) => expect(FAILURE_REASON_LABEL[code], code).toBeTruthy())
+    reasons.forEach((code) => expect(SAMPLING_REASON_LABEL[code], code).toBeTruthy())
+    statuses.forEach((code) => expect(TASK_STATUS_LABEL[code], code).toBeTruthy())
+    samplingStatuses.forEach((code) => expect(SAMPLING_STATUS_LABEL[code], code).toBeTruthy())
   })
 })

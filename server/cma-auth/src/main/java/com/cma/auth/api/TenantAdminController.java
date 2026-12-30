@@ -7,7 +7,7 @@ import com.cma.common.ApiResponse;
 import com.cma.common.PageQuery;
 import com.cma.common.PageResult;
 import com.cma.common.RequireAdmin;
-import com.cma.platform.audit.AuditLogEntry;
+import com.cma.platform.audit.AuditLogRecord;
 import com.cma.platform.audit.AuditQueryService;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -64,7 +64,7 @@ public class TenantAdminController {
     }
 
     @GetMapping("/audit-logs")
-    public ApiResponse<PageResult<AuditLogEntry>> auditLogs(
+    public ApiResponse<PageResult<AuditLogRecord>> auditLogs(
             @RequestParam(required = false) String action, @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to, @Valid PageQuery page) {
         return ApiResponse.ok(audits.management(action, from, to, page));

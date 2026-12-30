@@ -1198,7 +1198,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogEntry"
+                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogRecord"
                 }
               }
             }
@@ -1915,7 +1915,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogEntry"
+                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogRecord"
                 }
               }
             }
@@ -2076,7 +2076,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogEntry"
+                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogRecord"
                 }
               }
             }
@@ -3690,7 +3690,7 @@
           }
         }
       },
-      "ApiResponsePageResultAuditLogEntry" : {
+      "ApiResponsePageResultAuditLogRecord" : {
         "type" : "object",
         "properties" : {
           "code" : {
@@ -3701,11 +3701,11 @@
             "type" : "string"
           },
           "data" : {
-            "$ref" : "#/components/schemas/PageResultAuditLogEntry"
+            "$ref" : "#/components/schemas/PageResultAuditLogRecord"
           }
         }
       },
-      "AuditLogEntry" : {
+      "AuditLogRecord" : {
         "type" : "object",
         "properties" : {
           "id" : {
@@ -3716,32 +3716,44 @@
             "type" : "string",
             "format" : "uuid"
           },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "action" : {
+            "type" : "string"
+          },
+          "actionLabel" : {
+            "type" : "string"
+          },
           "actor" : {
             "type" : "string"
           },
-          "action" : {
+          "actorLabel" : {
             "type" : "string"
           },
           "target" : {
             "type" : "string"
           },
+          "targetLabel" : {
+            "type" : "string"
+          },
           "detail" : {
             "$ref" : "#/components/schemas/JsonNode"
           },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
+          "detailSummary" : {
+            "type" : "string"
           }
         }
       },
       "JsonNode" : { },
-      "PageResultAuditLogEntry" : {
+      "PageResultAuditLogRecord" : {
         "type" : "object",
         "properties" : {
           "items" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/AuditLogEntry"
+              "$ref" : "#/components/schemas/AuditLogRecord"
             }
           },
           "total" : {

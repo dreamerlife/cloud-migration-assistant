@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	nodev1 "cma/node/internal/pb/nodev1"
 	"cma/node/internal/whitelist"
@@ -405,18 +403,32 @@ func (e *Executor) runHost(ctx context.Context, task Task, target string) outcom
 
 func (e *Executor) failure(target string, err error) *Failure {
 	reason := e.opts.Classifier.Classify(err)
-	detail := ""
 	if err != nil {
-		detail = strings.ToValidUTF8(err.Error(), "�")
-		if len(detail) > 300 {
-			end := 300
-			for !utf8.RuneStart(detail[end]) {
-				end--
-			}
-			detail = detail[:end]
-		}
+		// 原始错误仅写入节点日志，供运维排查；上报的详情为产品级文案。
+		e.opts.Logf("executor: host %s failure reason=%s detail=%v", target, reason, err)
 	}
-	return &Failure{Target: target, Reason: string(reason), Detail: detail}
+	return &Failure{Target: target, Reason: string(reason), Detail: failureDetail(reason)}
+}
+
+func failureDetail(reason FailureReason) string {
+	switch reason {
+	case ReasonCredentialInvalid:
+		return "凭据验证失败，请检查用户名、密码或密钥"
+	case ReasonNetworkUnreachable:
+		return "无法连接目标主机，请检查网络与防火墙"
+	case ReasonConnectTimeout:
+		return "连接目标主机超时"
+	case ReasonPermissionDenied:
+		return "账号权限不足"
+	case ReasonWinRMDisabled:
+		return "目标主机未开启 WinRM"
+	case ReasonOSUnsupported:
+		return "目标系统不在支持范围"
+	case ReasonCancelled:
+		return "任务已取消"
+	default:
+		return "采集执行失败，请查看节点日志"
+	}
 }
 
 func (e *Executor) emit(body *nodev1.NodeMessage) bool {

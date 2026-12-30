@@ -105,7 +105,7 @@ var RateLimits = map[string]cloud.RateSpec{
 	},
 	APICOSGetService: {
 		QPS: 5, Burst: 1, Documented: false, Source: cosFAQURL,
-		Note: "COS 接口页未标注管理类接口 QPS，采用保守 5 QPS，待实测复核",
+		Note: "COS 接口页未标注管理类接口 QPS，采用保守 5 QPS",
 	},
 }
 
@@ -239,7 +239,7 @@ func (p *Provider) Capabilities() cloud.Capabilities {
 			cloud.ResourceSecurityGroup: {Supported: true, Note: "VPC DescribeSecurityGroups（2017-03-12），返回安全组清单"},
 			cloud.ResourceLoadBalancer:  {Supported: true, Note: "CLB DescribeLoadBalancers（2018-03-17），Limit≤100 + Offset"},
 			cloud.ResourceEIP:           {Supported: true, Note: "VPC DescribeAddresses（2017-03-12），Limit≤100 + Offset"},
-			cloud.ResourceBucket:        {Supported: false, Note: "COS 可列举桶（GetService），但 COS 无直接获取桶对象数/容量/存储类型的 API；官方 FAQ 建议通过云监控指标或 ListObjects 统计，V1 标记缺失由客户导入补齐"},
+			cloud.ResourceBucket:        {Supported: false, Note: "可列举桶，但不提供桶对象数、容量与存储类型的查询接口，需客户导入补齐"},
 		},
 		Metrics: map[cloud.MetricKind]cloud.Capability{
 			cloud.MetricCPU:     {Supported: true, Granularity: "60/300/3600 秒等", Retention: "文档未在接口页标注（按 14 天查询）", Note: "QCE/CVM BaseCpuUsage（宿主机采集，无需监控组件）；CpuUsage 需安装监控组件"},
@@ -248,9 +248,9 @@ func (p *Provider) Capabilities() cloud.Capabilities {
 			cloud.MetricNetwork: {Supported: true, Granularity: "60/300/3600 秒等", Note: "QCE/CVM LanOuttraffic / LanIntraffic，单位 Mbps"},
 		},
 		Supplements: []cloud.Supplement{
-			{Item: "对象存储桶对象数、容量、存储类型", Reason: "腾讯云 COS 没有直接获取桶大小的 API（官方 FAQ 436/50743）", Fallback: cloud.FallbackCustomerImport},
-			{Item: "内存/磁盘使用率监控", Reason: "MemUsage/CvmDiskUsage 依赖 CVM 监控组件上报", Fallback: cloud.FallbackHostCollect},
-			{Item: "安全组规则明细", Reason: "DescribeSecurityGroups 仅返回安全组清单，规则需 DescribeSecurityGroupPolicies 另查", Fallback: cloud.FallbackCustomerImport},
+			{Item: "对象存储桶对象数、容量、存储类型", Reason: "腾讯云对象存储不提供桶对象数、容量与存储类型的查询接口，需客户导入补齐", Fallback: cloud.FallbackCustomerImport},
+			{Item: "内存/磁盘使用率监控", Reason: "依赖云监控组件上报，未安装时无数据", Fallback: cloud.FallbackHostCollect},
+			{Item: "安全组规则明细", Reason: "当前仅同步安全组清单，不含规则明细", Fallback: cloud.FallbackCustomerImport},
 		},
 	}
 }

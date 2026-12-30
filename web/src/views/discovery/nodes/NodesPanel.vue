@@ -12,7 +12,7 @@
     <el-table v-loading="loading" :data="nodes">
       <el-table-column prop="name" label="节点名称" min-width="160" />
       <el-table-column label="模式" width="100">
-        <template #default="{ row }">{{ NODE_MODE_NAME[row.mode] ?? row.mode }}</template>
+        <template #default="{ row }">{{ NODE_MODE_NAME[row.mode] ?? '其他' }}</template>
       </el-table-column>
       <el-table-column label="版本" width="110">
         <template #default="{ row }">{{ row.version || '—' }}</template>

@@ -52,13 +52,21 @@ function dialogButton(wrapper: VueWrapper, text: string) {
 
 describe('账号管理页', () => {
   it('管理审计按当前身份查询并隐藏项目导出按钮', async () => {
-    management.mockResolvedValue({ items: [{ action: 'ACCOUNT_CREATE', actor: 'operator' }], total: 1 })
+    management.mockResolvedValue({
+      items: [{
+        id: 'a1', createdAt: '2026-12-16T01:02:03Z', action: 'ACCOUNT_CREATE', actionLabel: '开通账号',
+        actor: 'u-1', actorLabel: '租户管理员', target: 'u-2', targetLabel: 'user@example.com',
+        detailSummary: '邮箱：user@example.com；身份：普通账号'
+      }],
+      total: 1
+    })
     const wrapper = mountView()
     await flushPromises()
     await button(wrapper, '管理审计').trigger('click')
     await flushPromises()
     expect(management).toHaveBeenCalledWith(expect.objectContaining({ page: 1, size: 20 }))
-    expect(wrapper.text()).toContain('operator')
+    expect(wrapper.text()).toContain('租户管理员')
+    expect(wrapper.text()).not.toContain('u-2')
     expect(wrapper.text()).not.toContain('导出 CSV')
   })
 

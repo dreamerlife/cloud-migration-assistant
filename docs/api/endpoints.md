@@ -121,7 +121,7 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 | GET | `/projects/{projectId}/audit-logs` | 审计日志查询（按项目、按时间倒序分页） | WORKBENCH | 已实现（T1-06） |
 | GET | `/projects/{projectId}/audit-logs/export` | 导出 CSV | WORKBENCH | 已实现（T1-06） |
 
-查询参数：`action`（动作过滤）、`from` / `to`（ISO-8601 UTC 时间，`to` 为不含的上界）、`page` / `size` / `sort`（通用分页）。返回 `{ items, total, page, size }`，条目为 `{ id, projectId, actor, action, target, detail, createdAt }`，`detail` 为 JSON 对象（可能为 null）。
+查询参数：`action`（动作过滤）、`from` / `to`（ISO-8601 UTC 时间，`to` 为不含的上界）、`page` / `size` / `sort`（通用分页）。返回 `{ items, total, page, size }`，条目为 `{ id, projectId, actor, action, target, detail, createdAt, actionLabel, actorLabel, targetLabel, detailSummary }`，`detail` 为 JSON 对象（可能为 null）。原始 `actor` / `action` / `target` / `detail` 为追溯用的存储字段；界面与 CSV 只展示 `actionLabel`、`actorLabel`、`targetLabel`、`detailSummary`，操作人、对象名称按页批量解析（用户姓名、节点名称、采集任务名称、主机名/IP），查不到时给出产品级兜底文案，不回退展示标识。
 
 项目设置 → 审计日志可按操作、日期查询，导出使用相同条件。日期按本地时区转换为起始日零时至结束日次日零时的左闭右开区间。
 

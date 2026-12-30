@@ -22,7 +22,7 @@ import java.util.UUID;
 
 /**
  * 审计日志查询与导出（T1-06，需求 D-11）：按项目查询、按项目导出 CSV。
- * audit_log 不启用行级安全，查询一律显式带租户条件。
+ * audit_log 不启用行级安全，查询一律显式带租户条件；存储字段保持原样，展示字段由 {@link AuditLogPresenter} 投影。
  */
 @Service
 public class AuditQueryService {
@@ -36,9 +36,11 @@ public class AuditQueryService {
 
     private final JdbcTemplate jdbc;
     private final RowMapper<AuditLogEntry> rowMapper;
+    private final AuditLogPresenter presenter;
 
-    public AuditQueryService(JdbcTemplate jdbc, ObjectMapper objectMapper) {
+    public AuditQueryService(JdbcTemplate jdbc, ObjectMapper objectMapper, AuditLogPresenter presenter) {
         this.jdbc = jdbc;
+        this.presenter = presenter;
         this.rowMapper = (rs, rowNum) -> new AuditLogEntry(
                 rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class), rs.getString("actor"),
                 rs.getString("action"), rs.getString("target"), readDetail(objectMapper, rs.getString("detail")),
@@ -46,39 +48,45 @@ public class AuditQueryService {
     }
 
     /** 按项目分页查询，按时间倒序；action、起止时间可选 */
-    public PageResult<AuditLogEntry> query(UUID projectId, String action, Instant from, Instant to, PageQuery page) {
+    public PageResult<AuditLogRecord> query(UUID projectId, String action, Instant from, Instant to, PageQuery page) {
         List<Object> params = new ArrayList<>();
         String where = where(projectId, action, from, to, params);
-        return readPage(where, params, page);
-    }
-
-    /** 管理身份所在租户的非项目管理动作，不混入项目审计或登录事件。 */
-    public PageResult<AuditLogEntry> management(String action, Instant from, Instant to, PageQuery page) {
-        List<Object> params = new ArrayList<>();
-        String where = tenantWhere(params) + " and project_id is null and action in (?, ?, ?, ?, ?, ?)";
-        params.addAll(List.of(AuditActions.TENANT_CREATE, AuditActions.TENANT_ADMIN_ASSIGN,
-                AuditActions.ACCOUNT_CREATE, AuditActions.ACTIVATION_RESEND,
-                AuditActions.ACCOUNT_ACTIVATED, AuditActions.PLATFORM_ADMIN_BOOTSTRAP));
-        return readPage(filtered(where, action, from, to, params), params, page);
-    }
-
-    private PageResult<AuditLogEntry> readPage(String where, List<Object> params, PageQuery page) {
+        UUID tenantId = contextTenant();
         long total = jdbc.queryForObject(COUNT + where, Long.class, params.toArray());
         List<Object> pageParams = new ArrayList<>(params);
         pageParams.add(page.size());
         pageParams.add(page.offset());
         List<AuditLogEntry> items = jdbc.query(SELECT_COLUMNS + where + " order by created_at desc, id desc limit ? offset ?",
                 rowMapper, pageParams.toArray());
-        return PageResult.of(items, total, page);
+        return PageResult.of(presenter.present(tenantId, projectId, items), total, page);
     }
 
-    /** 导出 CSV（UTF-8 带 BOM，便于 Excel 打开） */
+    /** 管理身份所在租户的非项目管理动作，不混入项目审计或登录事件。 */
+    public PageResult<AuditLogRecord> management(String action, Instant from, Instant to, PageQuery page) {
+        List<Object> params = new ArrayList<>();
+        String where = tenantWhere(params) + " and project_id is null and action in (?, ?, ?, ?, ?, ?)";
+        params.addAll(List.of(AuditActions.TENANT_CREATE, AuditActions.TENANT_ADMIN_ASSIGN,
+                AuditActions.ACCOUNT_CREATE, AuditActions.ACTIVATION_RESEND,
+                AuditActions.ACCOUNT_ACTIVATED, AuditActions.PLATFORM_ADMIN_BOOTSTRAP));
+        String filtered = filtered(where, action, from, to, params);
+        UUID tenantId = contextTenant();
+        long total = jdbc.queryForObject(COUNT + filtered, Long.class, params.toArray());
+        List<Object> pageParams = new ArrayList<>(params);
+        pageParams.add(page.size());
+        pageParams.add(page.offset());
+        List<AuditLogEntry> items = jdbc.query(SELECT_COLUMNS + filtered + " order by created_at desc, id desc limit ? offset ?",
+                rowMapper, pageParams.toArray());
+        return PageResult.of(presenter.present(tenantId, null, items), total, page);
+    }
+
+    /** 导出 CSV（UTF-8 带 BOM，便于 Excel 打开）；展示字段与页面一致 */
     public String exportCsv(UUID projectId, String action, Instant from, Instant to) {
         List<Object> params = new ArrayList<>();
         String where = where(projectId, action, from, to, params);
+        UUID tenantId = contextTenant();
         List<AuditLogEntry> items = jdbc.query(SELECT_COLUMNS + where + " order by created_at desc",
                 rowMapper, params.toArray());
-        return toCsv(items);
+        return toCsv(presenter.present(tenantId, projectId, items));
     }
 
     /**
@@ -103,6 +111,10 @@ public class AuditQueryService {
         return " where tenant_id = ?";
     }
 
+    private static UUID contextTenant() {
+        return UUID.fromString(TenantContext.tenantId());
+    }
+
     private static String filtered(String base, String action, Instant from, Instant to, List<Object> params) {
         StringBuilder where = new StringBuilder(base);
         if (action != null && !action.isBlank()) {
@@ -120,15 +132,15 @@ public class AuditQueryService {
         return where.toString();
     }
 
-    /** 生成 CSV 文本：UTF-8 BOM + 表头 + 按时间倒序的记录 */
-    static String toCsv(List<AuditLogEntry> items) {
+    /** 生成 CSV 文本：UTF-8 BOM + 表头 + 按时间倒序的记录（展示字段与页面一致） */
+    static String toCsv(List<AuditLogRecord> items) {
         StringBuilder csv = new StringBuilder("\uFEFF").append(CSV_HEADER);
-        for (AuditLogEntry entry : items) {
+        for (AuditLogRecord entry : items) {
             csv.append(escape(entry.createdAt().toString())).append(',')
-                    .append(escape(entry.actor())).append(',')
-                    .append(escape(entry.action())).append(',')
-                    .append(escape(entry.target())).append(',')
-                    .append(escape(entry.detailText())).append('\n');
+                    .append(escape(entry.actorLabel())).append(',')
+                    .append(escape(entry.actionLabel())).append(',')
+                    .append(escape(entry.targetLabel())).append(',')
+                    .append(escape(entry.detailSummary())).append('\n');
         }
         return csv.toString();
     }

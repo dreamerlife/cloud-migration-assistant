@@ -4,6 +4,7 @@ import com.cma.auth.domain.AdminAccountRepository;
 import com.cma.common.AdminLevel;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -36,6 +37,15 @@ public class MyBatisAdminAccountRepository implements AdminAccountRepository {
     @Override
     public List<AdminAccount> listByTenant(UUID tenantId) {
         return mapper.selectByTenant(tenantId).stream().map(MyBatisAdminAccountRepository::toDomain).toList();
+    }
+
+    @Override
+    public List<AdminAccount> findByIds(UUID tenantId, Collection<UUID> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        return mapper.selectByIds(tenantId, userIds).stream()
+                .map(MyBatisAdminAccountRepository::toDomain).toList();
     }
 
     @Override

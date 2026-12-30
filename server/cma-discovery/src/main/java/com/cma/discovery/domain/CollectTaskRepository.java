@@ -1,5 +1,6 @@
 package com.cma.discovery.domain;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,6 +21,9 @@ public interface CollectTaskRepository {
 
     /** 进度推送快照使用：最近创建的任务（最多 200 条，按创建时间倒序） */
     List<CollectTask> findRecent(UUID tenantId, UUID projectId, int limit);
+
+    /** 按任务标识批量查询任务名称（展示投影用）；空集合返回空列表 */
+    List<CollectTask> findByIds(UUID tenantId, UUID projectId, Collection<UUID> taskIds);
 
     /** 仅更新非终态任务的运行时字段，返回是否实际写入。 */
     boolean updateRuntime(CollectTask task);

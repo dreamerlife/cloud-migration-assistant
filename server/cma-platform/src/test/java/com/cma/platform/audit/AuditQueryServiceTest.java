@@ -3,6 +3,7 @@ package com.cma.platform.audit;
 import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
 import com.cma.common.TenantContext;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -14,7 +15,6 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -99,20 +99,21 @@ class AuditQueryServiceTest {
     }
 
     @Test
-    void buildsCsvWithBomAndHeader() throws Exception {
+    void buildsCsvWithBomAndHeaderUsingDisplayFields() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
-        List<AuditLogEntry> items = List.of(
-                new AuditLogEntry(UUID.randomUUID(), PROJECT_ID, "user-1", AuditActions.PROJECT_CREATE, "项目,一",
-                        mapper.readTree("{\"customer\":\"客户\"}"), Instant.parse("2026-12-16T01:02:03Z")),
-                new AuditLogEntry(UUID.randomUUID(), PROJECT_ID, "user-2", AuditActions.MEMBER_REMOVE, null, null,
-                        Instant.parse("2026-12-16T02:00:00Z")));
+        JsonNode detail = mapper.readTree("{\"customer\":\"客户\"}");
+        List<AuditLogRecord> items = List.of(
+                new AuditLogRecord(UUID.randomUUID(), PROJECT_ID, Instant.parse("2026-12-16T01:02:03Z"),
+                        AuditActions.PROJECT_CREATE, "创建项目", "user-1", "张三", "项目,一", "项目,一", detail,
+                        "客户：客户"),
+                new AuditLogRecord(UUID.randomUUID(), PROJECT_ID, Instant.parse("2026-12-16T02:00:00Z"),
+                        AuditActions.MEMBER_REMOVE, "移除成员", "user-2", "李四", null, "已移除成员", null, ""));
 
         String csv = AuditQueryService.toCsv(items);
 
         assertTrue(csv.startsWith("\uFEFF时间,操作人,动作,对象,详情\n"));
-        String detailField = "\"{\"\"customer\"\":\"\"客户\"\"}\"";
-        assertTrue(csv.contains("2026-12-16T01:02:03Z,user-1,PROJECT_CREATE,\"项目,一\"," + detailField + "\n"), csv);
-        assertTrue(csv.contains("2026-12-16T02:00:00Z,user-2,MEMBER_REMOVE,,\n"), csv);
+        assertTrue(csv.contains("2026-12-16T01:02:03Z,张三,创建项目,\"项目,一\",客户：客户\n"), csv);
+        assertTrue(csv.contains("2026-12-16T02:00:00Z,李四,移除成员,已移除成员,\n"), csv);
         assertEquals(3, csv.split("\n").length, "表头 + 两条记录");
     }
 
@@ -122,12 +123,12 @@ class AuditQueryServiceTest {
     }
 
     @Test
-    void rendersNullDetailAsEmptyField() {
-        AuditLogEntry entry = new AuditLogEntry(UUID.randomUUID(), PROJECT_ID, "user", AuditActions.EXPORT, "audit-logs",
-                null, Instant.parse("2026-12-16T00:00:00Z"));
+    void rendersEmptySummaryAsEmptyField() {
+        AuditLogRecord record = new AuditLogRecord(UUID.randomUUID(), PROJECT_ID,
+                Instant.parse("2026-12-16T00:00:00Z"), AuditActions.EXPORT, "导出", "user", "张三", "audit-logs",
+                "审计日志", null, "");
 
-        assertNull(entry.detailText());
-        assertEquals("\uFEFF时间,操作人,动作,对象,详情\n2026-12-16T00:00:00Z,user,EXPORT,audit-logs,\n",
-                AuditQueryService.toCsv(List.of(entry)));
+        assertEquals("\uFEFF时间,操作人,动作,对象,详情\n2026-12-16T00:00:00Z,张三,导出,审计日志,\n",
+                AuditQueryService.toCsv(List.of(record)));
     }
 }
