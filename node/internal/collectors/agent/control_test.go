@@ -382,9 +382,65 @@ func TestUninstallRejectsUnownedProgramDir(t *testing.T) {
 	}
 }
 
+// Execute 仅登记延迟清理，不启动清理进程；需在发送回执后调用 RunDeferredCleanup 才真正执行。
+func TestExecuteSchedulesDeferredCleanupUntilReceiptIsSent(t *testing.T) {
+	binDir := makeOwnedDir(t, "bin", "cma-agent.exe")
+	remove := func(path string) error {
+		if filepath.Base(path) == "cma-agent.exe" {
+			return errors.New("sharing violation")
+		}
+		return os.Remove(path)
+	}
+	called := false
+	h := ControlHandler{
+		BinDir:     binDir,
+		RemoveFunc: remove,
+		DeferRemove: func(string, []string) error {
+			called = true
+			return nil
+		},
+	}
+	if err := h.Execute(ControlActionUninstall); err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("deferred cleanup must not start before control result is sent")
+	}
+	if err := h.RunDeferredCleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("deferred cleanup should start after receipt")
+	}
+	if err := h.RunDeferredCleanup(); err != nil || !called {
+		t.Fatal("deferred cleanup should be idempotent")
+	}
+}
+
 func TestBuildWindowsCleanupScriptEscapesPath(t *testing.T) {
 	script := buildWindowsCleanupScript(4321, `C:\It's\CmaAgent`, []string{"cma-agent.exe"})
 	for _, want := range []string{"$p=4321;", `C:\It''s\CmaAgent`, "'cma-agent.exe'", ".cma-agent"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("cleanup script missing %q: %s", want, script)
+		}
+	}
+	if strings.Contains(script, "Remove-Item -Recurse") {
+		t.Fatalf("cleanup helper must never recursively delete the program directory: %s", script)
+	}
+}
+
+// 延迟清理脚本需要等待父进程退出后重试删除，并且仅在无其他文件时才移除归属标记与目录（保护客户文件）。
+func TestBuildWindowsCleanupScriptRetriesAndProtectsCustomerFiles(t *testing.T) {
+	script := buildWindowsCleanupScript(4321, `C:\Program Files\CmaAgent`, []string{"cma-agent.exe", ".cma-agent"})
+	for _, want := range []string{
+		"for($r=0;$r -lt 60;$r++){",
+		"Start-Sleep -Milliseconds 500",
+		"Test-Path -LiteralPath $f",
+		"Where-Object { $_.Name -ne '.cma-agent' }",
+		".Count -eq 0",
+		"Remove-Item -LiteralPath (Join-Path $d '.cma-agent')",
+		"Remove-Item -LiteralPath $d -Force",
+	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("cleanup script missing %q: %s", want, script)
 		}

@@ -3041,12 +3041,12 @@
             "type" : "integer",
             "format" : "int32"
           },
+          "status" : {
+            "type" : "string"
+          },
           "total" : {
             "type" : "integer",
             "format" : "int32"
-          },
-          "status" : {
-            "type" : "string"
           }
         }
       },
@@ -3874,6 +3874,9 @@
           },
           "revoked" : {
             "type" : "boolean"
+          },
+          "agentAdvertiseAddr" : {
+            "type" : "string"
           }
         }
       },

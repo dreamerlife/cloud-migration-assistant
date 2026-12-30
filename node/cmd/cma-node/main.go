@@ -197,14 +197,8 @@ func runSession(args []string) {
 					log.Printf("credentials: send response: %v", err)
 				}
 			}
-			if control := msg.GetAgentControlRequest(); control != nil && agentSrv != nil {
-				if agentSrv.QueueControl(control.GetHostIp(), control.GetAction(), control.GetControlId(),
-					control.GetIssuedAt(), control.GetExpiresAt()) {
-					log.Printf("agent server: queued control %q (id=%s) for %s", control.GetAction(), control.GetControlId(), control.GetHostIp())
-				} else {
-					log.Printf("agent server: control %q (id=%s) for %s rejected: no active agent instance or expired",
-						control.GetAction(), control.GetControlId(), control.GetHostIp())
-				}
+			if control := msg.GetAgentControlRequest(); control != nil {
+				handleAgentControlRequest(queue, agentSrv, control)
 			}
 			if body, ok := msg.GetBody().(*nodev1.ConsoleMessage_CollectTask); ok {
 				task := executor.FromProto(body.CollectTask)
@@ -418,6 +412,29 @@ func (p agentInstallCredentialProvider) Lookup(alias string) (agentinstall.Crede
 		Secret:     cred.Secret,
 		Passphrase: cred.Passphrase,
 	}, nil
+}
+
+// handleAgentControlRequest 入队远程控制指令；被拒时直接向控制台回传 ok=false 的显式结果，
+// 避免静默拒单被控制台误判为“已过期，未确认”。
+func handleAgentControlRequest(queue *buffer.Queue, agentSrv *agent.AgentServer, control *nodev1.AgentControlRequest) {
+	accepted, reason := false, "当前采集节点未启用 Agent 服务"
+	if agentSrv != nil {
+		accepted, reason = agentSrv.QueueControlWithReason(control.GetHostIp(), control.GetAction(),
+			control.GetControlId(), control.GetIssuedAt(), control.GetExpiresAt())
+	}
+	if accepted {
+		log.Printf("agent server: queued control %q (id=%s) for %s", control.GetAction(), control.GetControlId(), control.GetHostIp())
+		return
+	}
+	log.Printf("agent server: control %q (id=%s) for %s rejected: %s",
+		control.GetAction(), control.GetControlId(), control.GetHostIp(), reason)
+	msg := agent.ControlRejectionMessage(control, reason, time.Now())
+	if msg == nil {
+		return
+	}
+	if _, err := queue.Enqueue(msg); err != nil {
+		log.Printf("agent server: enqueue control rejection: %v", err)
+	}
 }
 
 // agentInstallConsoleURL 目标主机可达的控制台地址（配置显式指定优先；否则取 console 主机 + https 默认 443，

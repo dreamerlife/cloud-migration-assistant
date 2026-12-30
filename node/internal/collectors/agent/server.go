@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net"
 	"os"
@@ -341,14 +342,29 @@ func verifiedAgentHost(ctx context.Context) (string, error) {
 	return host, nil
 }
 
+// 控制指令入队被拒的产品级原因（不含内部路径或敏感值）。
+const (
+	controlRejectInvalid    = "控制指令参数无效"
+	controlRejectNoInstance = "目标主机没有在线的 Agent 实例"
+	controlRejectInactive   = "目标主机的 Agent 未在线"
+	controlRejectExpired    = "控制指令已过期"
+)
+
 // QueueControl 为指定 host_ip 入队远程控制指令（stop | uninstall）。
 // 指令绑定到该主机当前活跃的 Agent 实例（来自最近一次上报的 instance_id），
 // 并带有有效期；同一主机的较新指令覆盖并失效先前未执行指令。
 // 主机当前没有活跃实例（离线、已停止或尚未上报）时拒绝入队并返回 false。
 func (s *AgentServer) QueueControl(hostIP, action, controlID string, issuedAt, expiresAt int64) bool {
+	accepted, _ := s.QueueControlWithReason(hostIP, action, controlID, issuedAt, expiresAt)
+	return accepted
+}
+
+// QueueControlWithReason 与 QueueControl 相同，并在拒绝时返回产品级原因供节点显式回传回执。
+func (s *AgentServer) QueueControlWithReason(hostIP, action, controlID string, issuedAt, expiresAt int64) (bool, string) {
 	key := strings.TrimSpace(hostIP)
-	if key == "" || (action != ControlActionStop && action != ControlActionUninstall) {
-		return false
+	if key == "" || strings.TrimSpace(controlID) == "" ||
+		(action != ControlActionStop && action != ControlActionUninstall) {
+		return false, controlRejectInvalid
 	}
 	now := s.now()
 	nowUnix := now.Unix()
@@ -359,14 +375,17 @@ func (s *AgentServer) QueueControl(hostIP, action, controlID string, issuedAt, e
 		expiresAt = now.Add(DefaultAgentControlTTL).Unix()
 	}
 	if expiresAt <= nowUnix || expiresAt <= issuedAt {
-		return false
+		return false, controlRejectExpired
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneControlsLocked(nowUnix)
 	inst, ok := s.instances[key]
-	if !ok || !inst.HasSeen || now.Sub(inst.LastSeen) > agentInstanceActiveWindow {
-		return false
+	if !ok || !inst.HasSeen {
+		return false, controlRejectNoInstance
+	}
+	if now.Sub(inst.LastSeen) > agentInstanceActiveWindow {
+		return false, controlRejectInactive
 	}
 	s.controls[key] = &pendingControl{
 		ID:         controlID,
@@ -375,7 +394,25 @@ func (s *AgentServer) QueueControl(hostIP, action, controlID string, issuedAt, e
 		IssuedAt:   issuedAt,
 		ExpiresAt:  expiresAt,
 	}
-	return true
+	return true, ""
+}
+
+// ControlRejectionMessage 节点无法入队控制指令时返回显式失败回执（ok=false，产品级原因，无敏感值），
+// 避免控制台在超时后只能显示“已过期，未确认”。
+func ControlRejectionMessage(control *nodev1.AgentControlRequest, reason string, now time.Time) *nodev1.NodeMessage {
+	if control == nil {
+		return nil
+	}
+	return &nodev1.NodeMessage{
+		Body: &nodev1.NodeMessage_AgentControlResult{AgentControlResult: &nodev1.AgentControlResult{
+			ControlId:  control.GetControlId(),
+			Action:     control.GetAction(),
+			Ok:         false,
+			Error:      reason,
+			ExecutedAt: now.Unix(),
+			HostIp:     strings.TrimSpace(control.GetHostIp()),
+		}},
+	}
 }
 
 // PendingControl 返回指定主机的待执行控制指令摘要（供日志/测试观察，不含执行结果）。
@@ -533,6 +570,9 @@ func (s *AgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 			if _, err := s.reporter.Enqueue(msg); err != nil {
 				return status.Errorf(codes.Internal, "enqueue control result: %v", err)
 			}
+			// 回执入队仅记录标识、动作、结果与主机，不输出任何敏感值。
+			log.Printf("agent server: queued control result id=%s action=%s ok=%t host=%s",
+				forward.GetControlId(), forward.GetAction(), forward.GetOk(), forward.GetHostIp())
 		}
 
 		// 1) 主机配置快照与能力上报 -> HostBatch (source=agent)

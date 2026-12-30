@@ -505,6 +505,24 @@ class AgentInstallIT extends IntegrationTestBase {
                 () -> nodeRegistry.accept(node.record(), wrongHostResult));
         assertEquals("completed", call(HttpMethod.GET, controlPath + "/" + controlId, engineer.token(), null)
                 .getBody().path("data").path("status").asText());
+
+        // 节点拒单显式回执（ok=false）：控制台记录 failed 与产品级失败原因，而非一直等待过期。
+        ResponseEntity<JsonNode> rejectedControl = call(HttpMethod.POST, controlPath, engineer.token(),
+                Map.of("hostId", hostId.toString(), "action", "stop"));
+        assertEquals(HttpStatus.OK, rejectedControl.getStatusCode(), String.valueOf(rejectedControl.getBody()));
+        String rejectedId = rejectedControl.getBody().path("data").path("controlId").asText();
+        NodeMessage rejection = NodeMessage.newBuilder().setSeq(101)
+                .setAgentControlResult(AgentControlResult.newBuilder()
+                        .setControlId(rejectedId).setAction("stop").setOk(false).setError("目标主机没有在线的 Agent 实例")
+                        .setHostIp("10.0.1.4").setExecutedAt(java.time.Instant.now().getEpochSecond()))
+                .build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), rejection)));
+        JsonNode rejectedStatus = call(HttpMethod.GET, controlPath + "/" + rejectedId, engineer.token(), null)
+                .getBody().path("data");
+        assertEquals("failed", rejectedStatus.path("status").asText());
+        assertEquals("目标主机没有在线的 Agent 实例", rejectedStatus.path("error").asText());
+
         assertEquals(40401, call(HttpMethod.GET, controlPath + "/" + UUID.randomUUID(), engineer.token(), null)
                 .getBody().path("code").asInt());
 

@@ -29,6 +29,9 @@ public interface NodeRepository {
 
     void updateCertificate(UUID nodeId, UUID tenantId, String serial, Instant expiresAt);
 
+    /** 记录节点在 Hello 中上报的 Agent 接入地址（host:port） */
+    void updateAgentAdvertiseAddr(UUID nodeId, UUID tenantId, String address);
+
     /** 注销节点；已注销时静默忽略 */
     void revoke(UUID nodeId, UUID tenantId, Instant at);
 }

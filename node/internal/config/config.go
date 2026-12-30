@@ -23,6 +23,9 @@ type Config struct {
 	SSHInsecureIgnoreHostKey bool
 	// AgentServerAddr 目标主机可达的采集节点地址 host:8443（Agent 安装后上报地址，T3-02）；空则取 console 主机 + :8443
 	AgentServerAddr string
+	// AgentAdvertiseAddr 供 Agent 接入的可达地址 host:port（内网 VIP / NAT / 公网 IP:8443），握手 Hello 上报给控制台；
+	// 未配置时不上报（控制台保留空值）。配置文件优先，环境变量 CMA_NODE_AGENT_ADVERTISE_ADDR 作为兑底。
+	AgentAdvertiseAddr string
 	// AgentInstallConsole 目标主机可达的控制台地址（Agent 一键安装脚本与二进制下载，T3-02）；空则取 https://<console>
 	AgentInstallConsole string
 	// AgentInstallInsecure 目标主机下载 Agent 时跳过控制台证书校验（仅自签证书私有化部署，T3-02）
@@ -71,6 +74,8 @@ func Load(path string) (*Config, error) {
 			c.SSHInsecureIgnoreHostKey = v == "true" || v == "1" || strings.EqualFold(v, "yes")
 		case "agent_server_addr":
 			c.AgentServerAddr = v
+		case "agent_advertise_addr":
+			c.AgentAdvertiseAddr = v
 		case "agent_install_console":
 			c.AgentInstallConsole = v
 		case "agent_install_insecure":
@@ -82,6 +87,9 @@ func Load(path string) (*Config, error) {
 		case "agent_tls_ca":
 			c.AgentTLSCA = v
 		}
+	}
+	if strings.TrimSpace(c.AgentAdvertiseAddr) == "" {
+		c.AgentAdvertiseAddr = strings.TrimSpace(os.Getenv("CMA_NODE_AGENT_ADVERTISE_ADDR"))
 	}
 	return c, sc.Err()
 }

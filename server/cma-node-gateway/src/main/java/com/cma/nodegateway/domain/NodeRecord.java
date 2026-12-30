@@ -9,7 +9,15 @@ import java.util.UUID;
  */
 public record NodeRecord(UUID id, UUID tenantId, UUID projectId, String mode, String name, String version,
                          String certSerial, Instant certExpiresAt, Instant registeredAt, Instant lastSeen,
-                         long lastSeq, Instant revokedAt) {
+                         long lastSeq, Instant revokedAt, String agentAdvertiseAddr) {
+
+    /** 兼容历史构造：未上报 Agent 接入地址时为空 */
+    public NodeRecord(UUID id, UUID tenantId, UUID projectId, String mode, String name, String version,
+                      String certSerial, Instant certExpiresAt, Instant registeredAt, Instant lastSeen,
+                      long lastSeq, Instant revokedAt) {
+        this(id, tenantId, projectId, mode, name, version, certSerial, certExpiresAt, registeredAt, lastSeen,
+                lastSeq, revokedAt, null);
+    }
 
     public NodeRecord {
         if (id == null || tenantId == null || projectId == null) {
@@ -39,11 +47,11 @@ public record NodeRecord(UUID id, UUID tenantId, UUID projectId, String mode, St
     /** 用新的握手信息与证书更新节点（不可变记录，返回新实例） */
     public NodeRecord withVersion(String newVersion) {
         return new NodeRecord(id, tenantId, projectId, mode, name, newVersion, certSerial, certExpiresAt,
-                registeredAt, lastSeen, lastSeq, revokedAt);
+                registeredAt, lastSeen, lastSeq, revokedAt, agentAdvertiseAddr);
     }
 
     public NodeRecord withCertificate(String serial, Instant expiresAt) {
         return new NodeRecord(id, tenantId, projectId, mode, name, version, serial, expiresAt, registeredAt,
-                lastSeen, lastSeq, revokedAt);
+                lastSeen, lastSeq, revokedAt, agentAdvertiseAddr);
     }
 }

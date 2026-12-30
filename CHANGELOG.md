@@ -4,6 +4,11 @@
 
 ## [未发布]
 
+### 修复（Agent 接入地址按节点上报与远程卸载）
+
+- **Agent 接入地址按节点维度上报与预填**：协议 `Hello` 追加可选字段 `agent_advertise_addr`（编号 6，`host:port`，旧节点未上报兼容）；`cma-node` 新增配置项 `agent_advertise_addr` 与环境变量 `CMA_NODE_AGENT_ADVERTISE_ADDR` 兜底（配置文件优先），显式配置时在握手 Hello 上报，未配置不上报；新增 Flyway `V27__node_agent_advertise_addr.sql` 为 `node` 增加可空列，`cma-node-gateway` 握手时校验格式（非法返回 `40001`）并持久化，空值不报错且保留原值；节点列表/SSE 返回 `agentAdvertiseAddr`。`CMA_AGENT_DEFAULT_SERVER_ADDR` 降级为可选私有化兜底（SaaS 可留空），`CMA_AGENT_DEFAULT_CONSOLE_URL` 保持不变。前端「一键安装命令」切换采集节点时优先预填该节点的 `agentAdvertiseAddr`，无节点值时回退控制台默认地址或留空要求填写，仍可手动覆盖。同步 `docs/protocol/node-v1.md`、`docs/ops/configuration.md`、`docs/database/schema.md`、`docs/database/changelog.md`、`docs/api/endpoints.md` 与 OpenAPI/前端类型。
+- **Windows Agent 远程卸载回执与残留修复**：卸载流程改为先执行服务/目录清理并回传控制回执，再启动延迟清理，最后 `Stop()`（`ControlHandler.Execute` 只登记延迟清理，`RunDeferredCleanup` 由 `Reporter.handleControl` 在回执发送后调用）；`sendControlResult` 单次超时由 5 秒放宽到 15 秒并默认最多 3 次重试（500ms 退避，测试可注入）；节点对 `AgentControlResult` 入队记录不含敏感值的日志；`QueueControl` 拒单（参数无效/已过期/无在线实例/实例未在线）返回产品级原因，节点直接入队 `AgentControlResult(ok=false)` 回执，避免控制台只能显示“已过期，未确认”。Windows 延迟清理改用 `CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB`（移除与 `CREATE_NO_WINDOW` 互斥的 `DETACHED_PROCESS`），Agent 作业增加 `JOB_OBJECT_LIMIT_BREAKAWAY_OK`，清理脚本等待退出后重试删除文件并仅在无其他文件时移除 `.cma-agent` 与空目录（保留客户文件保护）；补 Go 单测（卸载顺序、回执重试/超时、拒单原因与回执、清理脚本与作业标志）与 Windows 交叉编译/vet。需在 Windows 实机复验：卸载状态立即变为 `completed`、`C:\Program Files\CmaAgent` 无 EXE 与 `.cma-agent` 残留、重复卸载返回明确失败原因、重装成功。
+
 ### 修复（产品级文案与原始标识透传）
 
 - **开发过程文字清理**：`sudoers` 片段模板首行移除需求编号；阿里云、华为云、腾讯云、天翼云云 API 缺失项原因改写为产品级描述（移除需求编号、任务编号、FAQ 编号、内部接口名与“待实测/已实测/V1 标记”等），能力声明的说明同步清理；新增 Flyway `V26__supplement_reason_product_text.sql` 按租户回填存量 `cloud_sync_supplement.reason`。四家云能力测试与 sudoers 单测断言不再含过程性标记。

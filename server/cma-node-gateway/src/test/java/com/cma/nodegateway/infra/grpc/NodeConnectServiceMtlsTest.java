@@ -80,6 +80,10 @@ class NodeConnectServiceMtlsTest {
             recordContext();
             return null;
         }).when(nodeRegistry).touch(Mockito.any(), Mockito.anyString());
+        Mockito.doAnswer(inv -> {
+            recordContext();
+            return null;
+        }).when(nodeRegistry).updateAgentAdvertiseAddr(Mockito.any(), Mockito.anyString());
         Mockito.when(nodeRegistry.accept(Mockito.any(), Mockito.any())).thenAnswer(inv -> {
             recordContext();
             return true;
@@ -155,6 +159,35 @@ class NodeConnectServiceMtlsTest {
             hello.addProtocols(protocol);
         }
         return NodeMessage.newBuilder().setHello(hello).build();
+    }
+
+    @Test
+    void reportsAgentAdvertiseAddrFromHelloUnderNodeContext() throws Exception {
+        ClientStream stream = open(newChannel(true));
+        stream.request.onNext(helloWithAddr("node-1", "10.0.0.9:8443", ProtocolNegotiator.V1));
+
+        assertEquals(ProtocolNegotiator.V1, next(stream).getWelcome().getProtocol());
+        Mockito.verify(nodeRegistry).updateAgentAdvertiseAddr(Mockito.any(), Mockito.eq("10.0.0.9:8443"));
+        assertTrue(seenTenants.stream().allMatch(tenantId.toString()::equals));
+        assertTrue(seenUsers.stream().allMatch("node-1"::equals));
+        stream.request.onCompleted();
+        assertTrue(stream.done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void acceptsLegacyHelloWithoutAgentAdvertiseAddr() throws Exception {
+        ClientStream stream = open(newChannel(true));
+        stream.request.onNext(hello("node-1", ProtocolNegotiator.V1));
+
+        assertEquals(ProtocolNegotiator.V1, next(stream).getWelcome().getProtocol());
+        Mockito.verify(nodeRegistry).updateAgentAdvertiseAddr(Mockito.any(), Mockito.eq(""));
+        stream.request.onCompleted();
+        assertTrue(stream.done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    }
+
+    private static NodeMessage helloWithAddr(String nodeId, String addr, String... protocols) {
+        NodeMessage base = hello(nodeId, protocols);
+        return base.toBuilder().setHello(base.getHello().toBuilder().setAgentAdvertiseAddr(addr)).build();
     }
 
     private static NodeMessage heartbeat(long seq, int runningTasks) {

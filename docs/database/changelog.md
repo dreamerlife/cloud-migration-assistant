@@ -27,3 +27,5 @@
 | V23__admin_account_provisioning.sql | 账号开通闭环（平台/租户管理员） | 2026-12-29 | `tenant` 增加 `kind`（`platform`/`customer`，平台保留租户唯一部分索引）；`app_user` 增加 `admin_level`（`PLATFORM_ADMIN`/`TENANT_ADMIN`，可空）与索引；新增 `account_activation` 表（账号激活令牌，SHA-256 摘要、7 天有效、一次性、重发撤销旧令牌、同账号活动令牌唯一部分索引），不启用行级安全（登录前按令牌摘要查询，与 `invitation` 同理）并加入租户插件放行清单；不修改 `invitation` 表与现有业务表 RLS |
 | V24__account_provisioning_guards.sql | 账号开通与成员资格（PJ-01、PJ-03） | 2026-12-29 | 回填客户来源、限制客户管理身份、增加平台及租户管理员唯一索引，邀请增加撤销时间，清理过期用途的激活资格；不修改项目成员关系 |
 | V25__project_member_roles.sql | 项目成员多角色（PJ-03、PJ-04） | 2026-12-30 | member.role 原值转成非空 roles 单元素数组，固定顺序约束允许七种服务方组合或单独客户。保留成员主键、原有授权、强制 RLS 和邀请历史 |
+| V26__supplement_reason_product_text.sql | 缺陷修复 / 产品级文案 | 2026-12-30 | 按租户回填 `cloud_sync_supplement.reason` 为产品级云 API 缺失原因（逐租户设置 `app.tenant_id` 后更新，兼容 FORCE RLS）；不新增表或列 |
+| V27__node_agent_advertise_addr.sql | 缺陷修复 / Agent 接入地址 | 2026-12-30 | `node` 增加可空列 `agent_advertise_addr varchar(255)`（节点在 Hello 上报的 Agent 可达地址 `host:port`，供一键安装命令按节点预填）；不新增表、不改变 RLS |

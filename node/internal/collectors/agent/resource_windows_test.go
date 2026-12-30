@@ -46,6 +46,9 @@ func TestWindowsJobBudget(t *testing.T) {
 	if limits.BasicLimitInformation.LimitFlags&jobObjectLimitWorkingSet == 0 {
 		t.Fatal("working set limit missing")
 	}
+	if limits.BasicLimitInformation.LimitFlags&jobObjectLimitBreakawayOK == 0 {
+		t.Fatal("job must allow breakaway for delayed cleanup helper")
+	}
 	if windows.GetActiveProcessorCount(windows.ALL_PROCESSOR_GROUPS) <= 64 {
 		mask := limits.BasicLimitInformation.Affinity
 		if limits.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_AFFINITY == 0 || mask == 0 || mask&(mask-1) != 0 {

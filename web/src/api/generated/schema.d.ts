@@ -1226,9 +1226,9 @@ export interface components {
             failed?: number;
             /** Format: int32 */
             skipped?: number;
+            status?: string;
             /** Format: int32 */
             total?: number;
-            status?: string;
         };
         TaskResponse: {
             /** Format: uuid */
@@ -1536,6 +1536,7 @@ export interface components {
             /** Format: int64 */
             lastSeq?: number;
             revoked?: boolean;
+            agentAdvertiseAddr?: string;
         };
         ApiResponseRegistrationInfoResponse: {
             /** Format: int32 */

@@ -487,6 +487,7 @@
   const credentialVisible = ref(false)
   const tokenResult = ref<AgentInstallToken | null>(null)
   const deployResult = ref<AgentDeployResult | null>(null)
+  const defaultAgentServerAddr = ref('')
 
   const isDirectMethod = computed(() => form.method === 'ssh' || form.method === 'winrm')
   const isAgentDeploy = computed(() => form.method === 'agent' && form.agentMode === 'deploy')
@@ -538,12 +539,23 @@
     }
   }
 
+  function agentAdvertiseAddr(nodeId: string): string {
+    return props.nodes.find((node) => node.id === nodeId)?.agentAdvertiseAddr ?? ''
+  }
+
+  function prefillAgentServerAddr() {
+    form.agentServerAddr = agentAdvertiseAddr(form.nodeId) || defaultAgentServerAddr.value || ''
+  }
+
   async function loadAgentInstallInfo() {
     if (!props.projectId) return
     try {
       const info = await agentApi.installInfo(props.projectId)
       if (!form.consoleUrl) form.consoleUrl = info.consoleUrl || window.location.origin
-      if (!form.agentServerAddr) form.agentServerAddr = info.serverAddr ?? ''
+      defaultAgentServerAddr.value = info.serverAddr ?? ''
+      if (!form.agentServerAddr) {
+        form.agentServerAddr = agentAdvertiseAddr(form.nodeId) || defaultAgentServerAddr.value
+      }
       form.agentInsecure = info.insecure ?? false
     } catch {
       if (!form.consoleUrl) form.consoleUrl = window.location.origin
@@ -567,6 +579,7 @@
     form.agentServerAddr = ''
     form.consoleUrl = ''
     form.agentInsecure = false
+    defaultAgentServerAddr.value = ''
     form.fallbackToAgentless = true
     form.cloudProvider = 'aliyun'
     form.cloudRegions = []
@@ -613,6 +626,7 @@
         form.credentialAlias = ''
       }
       for (const jump of form.jumpHosts) jump.credentialAlias = ''
+      if (form.method === 'agent' && form.agentMode === 'command') prefillAgentServerAddr()
     }
   )
 
@@ -624,6 +638,7 @@
       deployResult.value = null
       if (method === 'winrm') form.jumpHosts = []
       if (method === 'agent' && form.agentDeployMethod === 'winrm') form.jumpHosts = []
+      if (method === 'agent' && form.agentMode === 'command' && !form.agentServerAddr) prefillAgentServerAddr()
       if (!mainCredentialOptions.value.some((item) => item.alias === form.credentialAlias)) {
         form.credentialAlias = ''
       }
@@ -636,6 +651,7 @@
       fieldErrors.value = {}
       tokenResult.value = null
       deployResult.value = null
+      if (form.agentMode === 'command' && !form.agentServerAddr) prefillAgentServerAddr()
       const selected = selectedCredential(form.credentialAlias)
       if (selected && credentialDisabled(selected)) form.credentialAlias = ''
     }

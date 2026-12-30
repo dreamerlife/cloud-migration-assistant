@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"cma/node/internal/buffer"
+	"cma/node/internal/collectors/agent"
 	"cma/node/internal/config"
+	nodev1 "cma/node/internal/pb/nodev1"
 	"cma/node/internal/perfsampler"
 )
 
@@ -60,5 +62,36 @@ func TestQueuePerfJobStoreRoundTrip(t *testing.T) {
 	loaded, err = store.LoadJobs()
 	if err != nil || len(loaded) != 0 {
 		t.Fatalf("jobs after delete = %+v err=%v", loaded, err)
+	}
+}
+
+// 控制指令被节点拒单（无活跃实例/参数无效等）时必须直接入队 ok=false 的回执，不得静默丢弃。
+func TestRejectedControlEnqueuesExplicitFailureResult(t *testing.T) {
+	queue, err := buffer.Open(t.TempDir(), buffer.Options{})
+	if err != nil {
+		t.Fatalf("open queue: %v", err)
+	}
+	defer func() { _ = queue.Close() }()
+	now := time.Unix(1_800_000_000, 0)
+	control := &nodev1.AgentControlRequest{HostIp: "10.0.0.5", Action: "uninstall",
+		ControlId: "ctl-reject", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Minute).Unix()}
+
+	handleAgentControlRequest(queue, nil, control)
+	handleAgentControlRequest(queue, agent.NewAgentServer(agent.AgentServerOptions{Now: func() time.Time { return now }}), control)
+
+	records, err := queue.Pending(10)
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("queued records = %d, want 2 explicit rejection results", len(records))
+	}
+	if cr := records[0].Body.GetAgentControlResult(); cr == nil || cr.GetOk() ||
+		cr.GetError() != "当前采集节点未启用 Agent 服务" || cr.GetControlId() != "ctl-reject" {
+		t.Fatalf("unexpected rejection result for disabled server: %+v", cr)
+	}
+	if cr := records[1].Body.GetAgentControlResult(); cr == nil || cr.GetOk() ||
+		cr.GetError() != "目标主机没有在线的 Agent 实例" || cr.GetHostIp() != "10.0.0.5" {
+		t.Fatalf("unexpected rejection result for no active instance: %+v", cr)
 	}
 }

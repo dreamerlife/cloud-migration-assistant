@@ -62,6 +62,15 @@ class DatabaseIT extends IntegrationTestBase {
     }
 
     @Test
+    void nodeHasAgentAdvertiseAddrColumn() {
+        List<String> columns = jdbc.queryForList(
+                "select column_name from information_schema.columns where table_name = 'node'", String.class);
+        assertTrue(columns.contains("agent_advertise_addr"), "node.agent_advertise_addr 迁移未生效");
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+                "select success from flyway_schema_history where version = '27'", Boolean.class));
+    }
+
+    @Test
     void uuidv7SortsInInsertionOrder() {
         List<UUID> ids = new ArrayList<>();
         for (int i = 0; i < 50; i++) {

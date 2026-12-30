@@ -177,6 +177,7 @@
 | last_seen | `timestamptz` | — | 最后一次上行消息时间；在线状态由它派生（90 秒未收到即离线） |
 | last_seq | `bigint` | not null default 0 | V5 新增；已处理的最大上报序号 |
 | revoked_at | `timestamptz` | — | V5 新增；注销时间 |
+| agent_advertise_addr | `varchar(255)` | — | V27 新增；节点在 Hello 上报的 Agent 接入地址 `host:port`，供一键安装命令按节点预填；未上报为空 |
 
 索引：`node_project_idx (tenant_id, project_id, last_seen desc)`（V5）。
 

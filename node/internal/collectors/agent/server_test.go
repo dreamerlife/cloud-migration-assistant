@@ -402,6 +402,41 @@ func TestAgentControlLifecycle(t *testing.T) {
 	}
 }
 
+// 拒单返回产品级原因，并可构造显式失败回执（ok=false）避免控制台只能显示过期未确认。
+func TestQueueControlRejectionProducesProductReasonAndResult(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	svc := NewAgentServer(AgentServerOptions{Now: func() time.Time { return now }})
+	host := "10.0.0.5"
+
+	if ok, reason := svc.QueueControlWithReason("", "stop", "ctl-1", now.Unix(), now.Add(time.Minute).Unix()); ok || reason != "控制指令参数无效" {
+		t.Fatalf("invalid host rejected = %v, %q", ok, reason)
+	}
+	if ok, reason := svc.QueueControlWithReason(host, "reboot", "ctl-1", now.Unix(), now.Add(time.Minute).Unix()); ok || reason != "控制指令参数无效" {
+		t.Fatalf("invalid action = %v, %q", ok, reason)
+	}
+	if ok, reason := svc.QueueControlWithReason(host, "stop", "ctl-1", now.Unix(), now.Unix()); ok || reason != "控制指令已过期" {
+		t.Fatalf("expired control = %v, %q", ok, reason)
+	}
+	if ok, reason := svc.QueueControlWithReason(host, "stop", "ctl-1", now.Unix(), now.Add(time.Minute).Unix()); ok || reason != "目标主机没有在线的 Agent 实例" {
+		t.Fatalf("no active instance = %v, %q", ok, reason)
+	}
+	svc.mu.Lock()
+	svc.observeInstanceLocked(host, "inst-A", now)
+	svc.mu.Unlock()
+	now = now.Add(agentInstanceActiveWindow + time.Second)
+	if ok, reason := svc.QueueControlWithReason(host, "stop", "ctl-1", now.Unix(), now.Add(time.Minute).Unix()); ok || reason != "目标主机的 Agent 未在线" {
+		t.Fatalf("inactive instance = %v, %q", ok, reason)
+	}
+
+	msg := ControlRejectionMessage(&nodev1.AgentControlRequest{HostIp: host, Action: "uninstall",
+		ControlId: "ctl-reject"}, "目标主机没有在线的 Agent 实例", now)
+	cr := msg.GetAgentControlResult()
+	if cr == nil || cr.GetOk() || cr.GetError() != "目标主机没有在线的 Agent 实例" ||
+		cr.GetControlId() != "ctl-reject" || cr.GetAction() != "uninstall" || cr.GetHostIp() != host {
+		t.Fatalf("unexpected rejection result: %+v", cr)
+	}
+}
+
 type fakeEnroller struct {
 	mu      sync.Mutex
 	calls   int

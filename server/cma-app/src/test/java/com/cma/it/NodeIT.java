@@ -273,6 +273,8 @@ class NodeIT extends IntegrationTestBase {
         assertFalse(list.get(0).path("online").asBoolean(), "尚未建立长连接，判定离线");
         assertFalse(list.get(0).path("revoked").asBoolean());
         assertNotNull(list.get(0).path("certExpiresAt").asText());
+        JsonNode advertise = list.get(0).path("agentAdvertiseAddr");
+        assertTrue(advertise.isNull() || advertise.isMissingNode(), "旧节点未上报 Agent 接入地址时为空");
 
         assertEquals(0, call(HttpMethod.GET, nodesPath(otherProjectId), engineer.token(), null)
                 .getBody().path("data").size(), "节点按项目隔离");

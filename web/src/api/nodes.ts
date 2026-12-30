@@ -15,6 +15,8 @@ export interface NodeInfo {
   certExpiresAt: string | null
   lastSeq: number
   revoked: boolean
+  /** 节点在 Hello 上报的 Agent 接入地址（host:port）；旧节点或未配置为空 */
+  agentAdvertiseAddr?: string | null
 }
 
 export type NodeMode = 'collect' | 'migrate'
