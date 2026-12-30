@@ -14,6 +14,13 @@ import java.util.UUID;
 @Mapper
 public interface MemberMapper {
 
+    String SERVICE_ELIGIBLE = "u.password_hash is not null and not u.customer_account"
+            + " and (u.admin_level is null or u.admin_level = 'TENANT_ADMIN')";
+
+    @Select("select exists(select 1 from app_user u where u.id = #{userId} and u.tenant_id = #{tenantId}"
+            + " and " + SERVICE_ELIGIBLE + ")")
+    boolean canServe(@Param("tenantId") UUID tenantId, @Param("userId") UUID userId);
+
     @Insert("insert into member (project_id, tenant_id, user_id, role)"
             + " values (#{projectId}, #{tenantId}, #{userId}, #{role})")
     int insertMember(@Param("projectId") UUID projectId, @Param("tenantId") UUID tenantId,
@@ -22,7 +29,7 @@ public interface MemberMapper {
     @Select("select project_id from member where user_id = #{userId}")
     List<UUID> selectProjectIdsByUser(@Param("userId") UUID userId);
 
-    @Select("select m.user_id, m.role, u.email, u.name, u.password_hash"
+    @Select("select m.user_id, m.role, u.email, u.name, u.password_hash, (" + SERVICE_ELIGIBLE + ") as service_eligible"
             + " from member m join app_user u on u.id = m.user_id and u.tenant_id = m.tenant_id"
             + " where m.project_id = #{projectId} order by u.email")
     List<MemberRow> selectMembers(@Param("projectId") UUID projectId);

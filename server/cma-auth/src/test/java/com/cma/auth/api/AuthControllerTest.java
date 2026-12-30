@@ -29,7 +29,7 @@ class AuthControllerTest {
     private static final String PASSWORD = "correct-horse";
     private static final TokenPair TOKENS = new TokenPair("access.jwt", "refresh-token", 900);
     private static final AuthUser USER =
-            new AuthUser(USER_ID, TENANT_ID, EMAIL, "张三", "$2a$10$hash", 0, null, null);
+            new AuthUser(USER_ID, TENANT_ID, EMAIL, "张三", "$2a$10$hash", 0, null, null, false);
 
     @Mock
     private AuthService authService;

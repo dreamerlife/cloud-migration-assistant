@@ -83,9 +83,11 @@ public class InvitationAcceptService {
     private AuthService.LoginResult acceptProjectInvitation(Invitation invitation, String password, Instant now) {
         AuthUser user = accounts.findById(invitation.userId(), invitation.tenantId())
                 .orElseThrow(this::invalidInvitation);
-        String passwordHash = passwordVerifier.encode(password);
-        accounts.setPasswordHash(user.id(), user.tenantId(), passwordHash);
-        invitations.markAccepted(invitation.id(), now);
+        String passwordHash = setFirstPassword(user, password, true);
+        if (invitations.markAccepted(user.tenantId(), user.id(), invitation.id(), now) != 1) {
+            throw invalidInvitation();
+        }
+        revokeOtherLinks(user, now);
         auditService.record(invitation.tenantId(), invitation.userId(), invitation.projectId(),
                 AuditActions.INVITATION_ACCEPTED, invitation.email(), Map.of("role", invitation.role().name()));
         return loginResult(user, passwordHash);
@@ -95,22 +97,36 @@ public class InvitationAcceptService {
                                                             Instant now) {
         AuthUser user = accounts.findById(activation.userId(), activation.tenantId())
                 .orElseThrow(this::invalidInvitation);
-        if (user.passwordHash() != null) {
+        String passwordHash = setFirstPassword(user, password, false);
+        if (activations.markAccepted(user.tenantId(), user.id(), activation.id(), now) != 1) {
             throw invalidInvitation();
         }
-        String passwordHash = passwordVerifier.encode(password);
-        accounts.setPasswordHash(user.id(), user.tenantId(), passwordHash);
-        if (activations.markAccepted(activation.id(), now) == 0) {
-            throw invalidInvitation();
-        }
+        revokeOtherLinks(user, now);
         auditService.record(user.tenantId(), user.id(), null, AuditActions.ACCOUNT_ACTIVATED, user.email(),
                 Map.of("adminLevel", user.adminLevel() == null ? "NONE" : user.adminLevel().name()));
         return loginResult(user, passwordHash);
     }
 
+    // 首次密码条件更新与令牌消费在同一事务内，任何一步失败均回滚。
+    private String setFirstPassword(AuthUser user, String password, boolean customerInvitation) {
+        if (user.customerAccount() != customerInvitation || user.passwordHash() != null) {
+            throw invalidInvitation();
+        }
+        String hash = passwordVerifier.encode(password);
+        if (!accounts.setPasswordHash(user.id(), user.tenantId(), hash)) {
+            throw invalidInvitation();
+        }
+        return hash;
+    }
+
+    private void revokeOtherLinks(AuthUser user, Instant now) {
+        invitations.revokeActive(user.tenantId(), user.id(), now);
+        activations.revokeActive(user.tenantId(), user.id(), now);
+    }
+
     private AuthService.LoginResult loginResult(AuthUser user, String passwordHash) {
         AuthUser activated = new AuthUser(user.id(), user.tenantId(), user.email(), user.name(), passwordHash,
-                0, null, user.adminLevel());
+                0, null, user.adminLevel(), user.customerAccount());
         String accessToken = accessTokens.issue(new CmaPrincipal(activated.id(), activated.tenantId(),
                 activated.email()));
         String refreshToken = refreshTokens.issue(activated.id(), activated.tenantId());

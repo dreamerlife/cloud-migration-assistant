@@ -53,19 +53,21 @@ public class AccountActivationService {
             throw new BizException(ErrorCode.CONFLICT, "激活链接生成冲突，请重试");
         }
         String url = mailProperties.invitationUrl(token);
-        boolean mailSent = sendMail(email, name, url);
+        boolean mailSent = sendMail(tenantId, email, name, url);
         return new Delivery(url, mailSent);
     }
 
-    private boolean sendMail(String email, String name, String url) {
+    private boolean sendMail(UUID tenantId, String email, String name, String url) {
         try {
-            mailSender.send(email, ACTIVATION_SUBJECT, """
-                    您好%s，您的云迁移助手账号已开通，请打开以下链接设置密码并登录（7 天内有效）：
+            if (!url.startsWith("https://") && !url.startsWith("http://")) {
+                return false;
+            }
+            return mailSender.send(email, ACTIVATION_SUBJECT, """
+                    您好%s，您的云迁移助手账号已开通，租户标识为 %s，请打开以下链接设置密码并登录（7 天内有效）：
                     %s
-                    """.formatted(name == null || name.isBlank() ? "" : " " + name, url));
-            return true;
+                    """.formatted(name == null || name.isBlank() ? "" : " " + name, tenantId, url));
         } catch (RuntimeException e) {
-            log.warn("账号激活邮件发送失败，收件人 {}，请由管理员手工转发激活链接", email, e);
+            log.warn("账号激活邮件发送失败，请由管理员手工转发激活链接");
             return false;
         }
     }

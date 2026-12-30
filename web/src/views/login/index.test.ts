@@ -92,6 +92,7 @@ describe('登录页', () => {
   it('平台管理员与租户管理员登录后进入对应管理页', async () => {
     authApi.login.mockResolvedValue(makeTokens({ user: makeUser({ adminLevel: 'PLATFORM_ADMIN' }) }))
     const platform = mountLogin()
+    await platform.router.replace('/login?redirect=/')
     await fill(platform.wrapper, 'platform@example.com', 'secret')
     await platform.wrapper.find('button.el-button--primary').trigger('click')
     await flushPromises()
@@ -100,6 +101,7 @@ describe('登录页', () => {
     setActivePinia(createPinia())
     authApi.login.mockResolvedValue(makeTokens({ user: makeUser({ adminLevel: 'TENANT_ADMIN' }) }))
     const tenant = mountLogin()
+    await tenant.router.replace('/login?redirect=/')
     await fill(tenant.wrapper, 'tenant-admin@example.com', 'secret')
     await tenant.wrapper.find('button.el-button--primary').trigger('click')
     await flushPromises()

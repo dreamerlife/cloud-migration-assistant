@@ -4,8 +4,11 @@ import { ElLoadingDirective } from 'element-plus/es/components/loading/index'
 import { ApiError, ErrorCodes } from '@/api/error'
 import type { PlatformTenant, TenantCreated } from '@/api/admin'
 
+const management = vi.hoisted(() => vi.fn())
+vi.mock('@/api/audit', () => ({ auditApi: { platform: management } }))
 const adminApi = vi.hoisted(() => ({
   listTenants: vi.fn(),
+  assignAdmin: vi.fn(),
   createTenant: vi.fn(),
   resendTenantAdminActivation: vi.fn()
 }))
@@ -48,6 +51,17 @@ function dialogButton(wrapper: VueWrapper, text: string) {
 }
 
 describe('租户管理页', () => {
+  it('管理审计按当前身份查询并隐藏项目导出按钮', async () => {
+    management.mockResolvedValue({ items: [{ action: 'ACCOUNT_CREATE', actor: 'operator' }], total: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    await button(wrapper, '管理审计').trigger('click')
+    await flushPromises()
+    expect(management).toHaveBeenCalledWith(expect.objectContaining({ page: 1, size: 20 }))
+    expect(wrapper.text()).toContain('operator')
+    expect(wrapper.text()).not.toContain('导出 CSV')
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     adminApi.listTenants.mockResolvedValue([makeTenant()])
@@ -61,6 +75,7 @@ describe('租户管理页', () => {
         email: 'b@example.com',
         name: '管理员B',
         adminLevel: 'TENANT_ADMIN',
+        customerAccount: false,
         activated: false,
         createdAt: '2026-12-29T00:00:00Z'
       },
@@ -71,6 +86,33 @@ describe('租户管理页', () => {
       activationUrl: 'https://console/invitations/new',
       mailSent: true
     })
+  })
+
+  it.each([true, false])('存量租户设置管理员，使用已有账号 %s', async existing => {
+    adminApi.listTenants.mockResolvedValue([makeTenant({ adminUserId: null, adminEmail: null })])
+    adminApi.assignAdmin.mockResolvedValue({ activationUrl: existing ? null : '/invitations/fixture', mailSent: false })
+    const wrapper = mountView()
+    await flushPromises()
+    await button(wrapper, '设置管理员').trigger('click')
+    await flushPromises()
+    if (existing) {
+      wrapper.getComponent({ name: 'ElRadioGroup' }).vm.$emit('update:modelValue', true)
+      await flushPromises()
+    }
+    const inputs = wrapper.findAll('.el-dialog input.el-input__inner')
+    if (!existing) await inputs[0].setValue('管理')
+    await inputs[inputs.length - 1].setValue('user@example.com')
+    await dialogButton(wrapper, '确认设置').trigger('click')
+    await flushPromises()
+    expect(adminApi.assignAdmin).toHaveBeenCalledWith('t1', {
+      existing, email: 'user@example.com', name: existing ? undefined : '管理'
+    })
+    if (existing) expect(message.success).toHaveBeenCalledWith('已设置租户管理员')
+    else {
+      expect(wrapper.text()).toContain('邮件未发送')
+      expect(wrapper.get<HTMLInputElement>('.el-dialog input[readonly]').element.value)
+        .toBe(window.location.origin + '/invitations/fixture')
+    }
   })
 
   it('展示租户列表、管理员邮箱与激活状态', async () => {

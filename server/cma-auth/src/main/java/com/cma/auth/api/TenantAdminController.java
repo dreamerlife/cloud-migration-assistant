@@ -4,7 +4,11 @@ import com.cma.auth.app.TenantAdminService;
 import com.cma.auth.domain.CmaPrincipal;
 import com.cma.common.AdminLevel;
 import com.cma.common.ApiResponse;
+import com.cma.common.PageQuery;
+import com.cma.common.PageResult;
 import com.cma.common.RequireAdmin;
+import com.cma.platform.audit.AuditLogEntry;
+import com.cma.platform.audit.AuditQueryService;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,8 +16,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -27,8 +33,10 @@ import java.util.UUID;
 public class TenantAdminController {
 
     private final TenantAdminService tenant;
+    private final AuditQueryService audits;
 
-    public TenantAdminController(TenantAdminService tenant) {
+    public TenantAdminController(AuditQueryService audits, TenantAdminService tenant) {
+        this.audits = audits;
         this.tenant = tenant;
     }
 
@@ -53,5 +61,12 @@ public class TenantAdminController {
             @AuthenticationPrincipal CmaPrincipal principal, @PathVariable UUID userId) {
         return ApiResponse.ok(AdminDtos.ActivationResponse.from(tenant.resendAccountActivation(
                 principal.tenantId(), principal.userId(), userId)));
+    }
+
+    @GetMapping("/audit-logs")
+    public ApiResponse<PageResult<AuditLogEntry>> auditLogs(
+            @RequestParam(required = false) String action, @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to, @Valid PageQuery page) {
+        return ApiResponse.ok(audits.management(action, from, to, page));
     }
 }

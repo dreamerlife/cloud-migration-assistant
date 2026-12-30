@@ -19,7 +19,12 @@ public class AppUserEntity {
     private String passwordHash;
     private int failedAttempts;
     private Instant lockedUntil;
+    private boolean customerAccount;
     private String adminLevel;
+
+    public boolean isCustomerAccount() { return customerAccount; }
+
+    public void setCustomerAccount(boolean customerAccount) { this.customerAccount = customerAccount; }
 
     public UUID getId() { return id; }
 

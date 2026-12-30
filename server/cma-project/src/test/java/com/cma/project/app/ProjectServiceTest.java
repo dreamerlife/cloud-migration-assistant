@@ -76,6 +76,7 @@ class ProjectServiceTest {
 
     @Test
     void createsProjectAndAddsCreatorAsPm() {
+        when(members.canServe(TENANT_ID, USER_ID)).thenReturn(true);
         Project created = service.create(principal, "项目", "客户", List.of("aliyun", "ctyun"), START, END);
 
         assertEquals(TENANT_ID, created.tenantId());
@@ -169,5 +170,13 @@ class ProjectServiceTest {
         assertNull(active.archivedAt());
         verify(projects).update(active);
         verify(taskStopper, never()).stopActiveTasks(any());
+    }
+
+    @Test
+    void customerCannotBecomeManagerByCreatingProject() {
+        BizException error = assertThrows(BizException.class,
+                () -> service.create(principal, "项目", "客户", List.of("aliyun"), START, END));
+        assertEquals(40301, error.code());
+        verify(projects, never()).insert(any());
     }
 }

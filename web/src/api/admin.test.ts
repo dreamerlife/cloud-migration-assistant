@@ -14,6 +14,13 @@ vi.mock('./http', () => ({ http }))
 import { platformAdminApi, tenantAdminApi } from './admin'
 
 describe('平台/租户管理员接口', () => {
+  it('为现有租户设置首个管理员', async () => {
+    const payload = { email: 'user@example.com', existing: true }
+    await platformAdminApi.assignAdmin('t1', payload)
+    expect(http.post).toHaveBeenCalledWith('/platform/tenants/t1/admins', payload)
+  })
+
+
   beforeEach(() => {
     vi.clearAllMocks()
     http.get.mockResolvedValue([])

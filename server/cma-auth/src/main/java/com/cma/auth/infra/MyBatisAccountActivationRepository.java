@@ -35,8 +35,8 @@ public class MyBatisAccountActivationRepository implements AccountActivationRepo
     }
 
     @Override
-    public int markAccepted(UUID activationId, Instant acceptedAt) {
-        return mapper.markAccepted(activationId, acceptedAt);
+    public int markAccepted(UUID tenantId, UUID userId, UUID id, Instant acceptedAt) {
+        return mapper.markAccepted(tenantId, userId, id, acceptedAt);
     }
 
     @Override

@@ -340,6 +340,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/tenants/{tenantId}/admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assignAdmin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/tenants/{tenantId}/admins/{userId}/resend-activation": {
         parameters: {
             query?: never;
@@ -430,6 +446,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["acceptInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenant/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["auditLogs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -820,6 +852,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["auditLogs_1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/me": {
         parameters: {
             query?: never;
@@ -927,6 +975,7 @@ export interface components {
             /** @enum {string} */
             role?: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
             activated?: boolean;
+            serviceEligible?: boolean;
         };
         CreateAccountRequest: {
             /** Format: email */
@@ -950,6 +999,7 @@ export interface components {
             activated?: boolean;
             /** Format: date-time */
             createdAt?: string;
+            customerAccount?: boolean;
         };
         ApiResponseAccountCreatedResponse: {
             /** Format: int32 */
@@ -1339,6 +1389,12 @@ export interface components {
             activationUrl?: string;
             mailSent?: boolean;
         };
+        AssignAdminRequest: {
+            /** Format: email */
+            email: string;
+            name?: string;
+            existing: boolean;
+        };
         NodeRegistrationRequest: {
             token: string;
             name: string;
@@ -1384,6 +1440,7 @@ export interface components {
             name?: string;
             /** @enum {string} */
             adminLevel?: "PLATFORM_ADMIN" | "TENANT_ADMIN";
+            customerAccount?: boolean;
         };
         LogoutRequest: {
             refreshToken: string;
@@ -1403,6 +1460,41 @@ export interface components {
         };
         AcceptInvitationRequest: {
             password: string;
+        };
+        PageQuery: {
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
+            sort?: string;
+        };
+        ApiResponsePageResultAuditLogEntry: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageResultAuditLogEntry"];
+        };
+        AuditLogEntry: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            projectId?: string;
+            actor?: string;
+            action?: string;
+            target?: string;
+            detail?: components["schemas"]["JsonNode"];
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        JsonNode: unknown;
+        PageResultAuditLogEntry: {
+            items?: components["schemas"]["AuditLogEntry"][];
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            size?: number;
         };
         ApiResponseListAccountView: {
             /** Format: int32 */
@@ -1459,13 +1551,6 @@ export interface components {
             code?: number;
             message?: string;
             data?: components["schemas"]["MemberResponse"][];
-        };
-        PageQuery: {
-            /** Format: int32 */
-            page?: number;
-            /** Format: int32 */
-            size?: number;
-            sort?: string;
         };
         ApiResponsePageResultSummaryResponse: {
             /** Format: int32 */
@@ -1699,34 +1784,6 @@ export interface components {
             payloadJson?: string;
             /** Format: date-time */
             syncedAt?: string;
-        };
-        ApiResponsePageResultAuditLogEntry: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["PageResultAuditLogEntry"];
-        };
-        AuditLogEntry: {
-            /** Format: uuid */
-            id?: string;
-            /** Format: uuid */
-            projectId?: string;
-            actor?: string;
-            action?: string;
-            target?: string;
-            detail?: components["schemas"]["JsonNode"];
-            /** Format: date-time */
-            createdAt?: string;
-        };
-        JsonNode: unknown;
-        PageResultAuditLogEntry: {
-            items?: components["schemas"]["AuditLogEntry"][];
-            /** Format: int64 */
-            total?: number;
-            /** Format: int32 */
-            page?: number;
-            /** Format: int32 */
-            size?: number;
         };
         ApiResponseInstallInfoResponse: {
             /** Format: int32 */
@@ -2494,6 +2551,32 @@ export interface operations {
             };
         };
     };
+    assignAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignAdminRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponseActivationResponse"];
+                };
+            };
+        };
+    };
     resendTenantAdminActivation: {
         parameters: {
             query?: never;
@@ -2635,6 +2718,31 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseTokenResponse"];
+                };
+            };
+        };
+    };
+    auditLogs: {
+        parameters: {
+            query: {
+                action?: string;
+                from?: string;
+                to?: string;
+                page: components["schemas"]["PageQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogEntry"];
                 };
             };
         };
@@ -3210,6 +3318,31 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResponseControlStatusResponse"];
+                };
+            };
+        };
+    };
+    auditLogs_1: {
+        parameters: {
+            query: {
+                action?: string;
+                from?: string;
+                to?: string;
+                page: components["schemas"]["PageQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogEntry"];
                 };
             };
         };

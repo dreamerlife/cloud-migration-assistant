@@ -10,6 +10,7 @@ public class MemberRow {
     private String email;
     private String name;
     private String passwordHash;
+    private boolean serviceEligible;
 
     public UUID getUserId() { return userId; }
 
@@ -30,4 +31,8 @@ public class MemberRow {
     public String getPasswordHash() { return passwordHash; }
 
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+
+    public boolean isServiceEligible() { return serviceEligible; }
+
+    public void setServiceEligible(boolean serviceEligible) { this.serviceEligible = serviceEligible; }
 }

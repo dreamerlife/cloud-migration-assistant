@@ -49,6 +49,21 @@ public class MyBatisAdminAccountRepository implements AdminAccountRepository {
         AdminLevel adminLevel = row.getAdminLevel() == null || row.getAdminLevel().isBlank()
                 ? null : AdminLevel.valueOf(row.getAdminLevel());
         return new AdminAccount(row.getId(), row.getTenantId(), row.getEmail(), row.getName(), adminLevel,
-                row.getPasswordHash() != null, row.getCreatedAt());
+                row.getPasswordHash() != null, row.getCreatedAt(), row.isCustomerAccount());
+    }
+
+    @Override
+    public boolean lockCustomerTenant(UUID tenantId) {
+        return mapper.lockCustomerTenant(tenantId) != null;
+    }
+
+    @Override
+    public boolean hasTenantAdmin(UUID tenantId) {
+        return mapper.hasTenantAdmin(tenantId);
+    }
+
+    @Override
+    public boolean grantTenantAdmin(UUID tenantId, UUID userId) {
+        return mapper.grantTenantAdmin(tenantId, userId) == 1;
     }
 }

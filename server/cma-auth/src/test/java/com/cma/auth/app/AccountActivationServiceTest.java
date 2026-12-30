@@ -49,13 +49,14 @@ class AccountActivationServiceTest {
     @BeforeEach
     void setUp() {
         service = new AccountActivationService(activations, mailSender,
-                new MailProperties(false, null, "https://console.example.com"), Clock.fixed(NOW, ZoneOffset.UTC));
+                new MailProperties(true, null, "https://console.example.com"), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
     void issuesHashedSevenDayTokenAndSendsMail() {
         when(activations.insert(any(AccountActivation.class), anyString(), eq(ACTOR))).thenReturn(true);
 
+        when(mailSender.send(eq("e@example.com"), anyString(), anyString())).thenReturn(true);
         AccountActivationService.Delivery delivery = service.issueAndSend(TENANT, USER, "e@example.com", "工程师",
                 ACTOR);
 
@@ -69,7 +70,10 @@ class AccountActivationServiceTest {
         assertFalse(hash.getValue().contains(token), "库中只保存摘要");
         assertTrue(delivery.activationUrl().startsWith("https://console.example.com/invitations/"));
         assertTrue(delivery.mailSent());
-        verify(mailSender).send(eq("e@example.com"), anyString(), anyString());
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(mailSender).send(eq("e@example.com"), anyString(), body.capture());
+        assertTrue(body.getValue().contains(TENANT.toString()));
+        assertTrue(body.getValue().contains(delivery.activationUrl()));
     }
 
     @Test
@@ -92,5 +96,16 @@ class AccountActivationServiceTest {
                 service.issueAndSend(TENANT, USER, "e@example.com", "工程师", ACTOR));
 
         assertEquals(ErrorCode.CONFLICT.code(), e.code());
+    }
+
+    @Test
+    void noPublicBaseDoesNotSendRelativeLink() {
+        when(activations.insert(any(AccountActivation.class), anyString(), eq(ACTOR))).thenReturn(true);
+        var local = new AccountActivationService(activations, mailSender,
+                new MailProperties(true, null, ""), Clock.fixed(NOW, ZoneOffset.UTC));
+        var result = local.issueAndSend(TENANT, USER, "u@example.com", "用户", ACTOR);
+        assertFalse(result.mailSent());
+        assertTrue(result.activationUrl().startsWith("/invitations/"));
+        org.mockito.Mockito.verifyNoInteractions(mailSender);
     }
 }

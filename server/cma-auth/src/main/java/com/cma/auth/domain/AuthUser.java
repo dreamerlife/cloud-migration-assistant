@@ -17,4 +17,5 @@ public record AuthUser(
         String passwordHash,
         int failedAttempts,
         Instant lockedUntil,
-        AdminLevel adminLevel) {}
+        AdminLevel adminLevel,
+        boolean customerAccount) {}

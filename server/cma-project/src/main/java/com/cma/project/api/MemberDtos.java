@@ -20,11 +20,12 @@ public final class MemberDtos {
 
     public record UpdateRoleRequest(@NotNull(message = "不能为空") Role role) {}
 
-    public record MemberResponse(UUID userId, String email, String name, Role role, boolean activated) {
+    public record MemberResponse(UUID userId, String email, String name, Role role, boolean activated,
+                                 boolean serviceEligible) {
 
         public static MemberResponse from(ProjectMember member) {
             return new MemberResponse(member.userId(), member.email(), member.name(), member.role(),
-                    member.activated());
+                    member.activated(), member.serviceEligible());
         }
     }
 

@@ -33,6 +33,7 @@ export interface Member {
   role: Role
   /** 是否已设置密码（未激活的客户账号为 false） */
   activated: boolean
+  serviceEligible: boolean
 }
 
 export interface InviteResult {

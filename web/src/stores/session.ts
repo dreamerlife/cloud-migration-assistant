@@ -33,6 +33,7 @@ export const useSession = defineStore('session', {
     role: '' as Role | '',
     /** 账号级管理身份；与项目角色正交 */
     adminLevel: null as AdminLevel | null,
+    customerAccount: false,
     projectId: '',
     projectName: '',
     archived: false,
@@ -75,6 +76,7 @@ export const useSession = defineStore('session', {
       this.email = user.email
       this.name = user.name
       this.adminLevel = user.adminLevel ?? null
+      this.customerAccount = user.customerAccount
     },
     /** 登录、刷新、接受邀请成功后写入令牌与账号 */
     applyTokens(result: TokenResponse) {
@@ -121,6 +123,7 @@ export const useSession = defineStore('session', {
       this.email = ''
       this.name = ''
       this.adminLevel = null
+      this.customerAccount = false
       this.projects = []
       this.ready = true
       this.resetProject()

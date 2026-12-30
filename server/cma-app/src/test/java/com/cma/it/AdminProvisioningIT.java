@@ -16,6 +16,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -93,7 +95,7 @@ class AdminProvisioningIT extends IntegrationTestBase {
         assertFalse(createdData.path("admin").path("activated").asBoolean());
         String firstUrl = createdData.path("activationUrl").asText();
         assertFalse(firstUrl.isBlank());
-        assertTrue(createdData.path("mailSent").asBoolean(), "未配置 SMTP 时日志邮件通道视为发送成功");
+        assertFalse(createdData.path("mailSent").asBoolean(), "未配置 SMTP 时提示手工转发");
 
         // 租户列表带出管理员邮箱与未激活状态
         ResponseEntity<JsonNode> tenants = call(HttpMethod.GET, "/api/v1/platform/tenants", platformToken, null);
@@ -219,11 +221,55 @@ class AdminProvisioningIT extends IntegrationTestBase {
         assertEquals(40301, call(HttpMethod.GET, "/api/v1/projects/" + projectId, platformToken, null)
                 .getBody().path("code").asInt());
 
+        String accountsPath = "/api/v1/tenant/accounts";
+        String pending = UUID.randomUUID() + "@example.com";
+        assertEquals(0, call(HttpMethod.POST, accountsPath, tenantAdminToken,
+                Map.of("name", "待激活", "email", pending)).getBody().path("code").asInt());
+        String members = "/api/v1/projects/" + projectId + "/members";
+        assertEquals(40001, call(HttpMethod.POST, members, tenantAdminToken,
+                Map.of("email", pending, "role", "PM")).getBody().path("code").asInt());
+        String customer = UUID.randomUUID() + "@example.com";
+        JsonNode invite = call(HttpMethod.POST, members, tenantAdminToken,
+                Map.of("email", customer, "role", "CUSTOMER")).getBody().path("data");
+        String customerId = invite.path("member").path("userId").asText();
+        assertEquals(40401, call(HttpMethod.POST, accountsPath + "/" + customerId + "/resend-activation",
+                tenantAdminToken, null).getBody().path("code").asInt());
+        String link = invite.path("inviteUrl").asText();
+        UUID shadow = UUID.randomUUID();
+        jdbc.update("insert into account_activation(id,tenant_id,user_id,token_hash,expires_at,created_by)"
+                        + " values (?,?,?,?,now() + interval '1 day',?)",
+                shadow, UUID.fromString(tenantId), UUID.fromString(customerId),
+                com.cma.common.TokenDigests.sha256Hex(shadow.toString()), UUID.fromString(adminUserId));
+        assertEquals(40001, accept(shadow.toString(), ACTIVATION_PASSWORD).getBody().path("code").asInt());
+        JsonNode customerLogin = accept(link, ACTIVATION_PASSWORD).getBody().path("data");
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+                "select revoked_at is not null from account_activation where id=?", Boolean.class, shadow));
+        assertTrue(customerLogin.path("user").path("customerAccount").asBoolean());
+        assertEquals(40001, accept(link, "another-password").getBody().path("code").asInt());
+        assertEquals(40301, call(HttpMethod.POST, "/api/v1/projects", customerLogin.path("accessToken").asText(),
+                projectBody).getBody().path("code").asInt());
+        assertEquals(40001, call(HttpMethod.PUT, members + "/" + customerId, tenantAdminToken,
+                Map.of("role", "ENGINEER")).getBody().path("code").asInt());
+
+        String platformLogs = "/api/v1/platform/audit-logs?action=TENANT_CREATE";
+        String tenantLogs = "/api/v1/tenant/audit-logs?action=ACCOUNT_CREATE";
+        assertEquals(40301, call(HttpMethod.GET, platformLogs, tenantAdminToken, null).getBody().path("code").asInt());
+        assertEquals(40301, call(HttpMethod.GET, tenantLogs, platformToken, null).getBody().path("code").asInt());
+        assertEquals(40301, call(HttpMethod.GET, tenantLogs, engineerToken, null).getBody().path("code").asInt());
+        assertEquals(2, call(HttpMethod.GET, tenantLogs, tenantAdminToken, null)
+                .getBody().path("data").path("total").asInt());
+        assertEquals(0, call(HttpMethod.GET, tenantLogs, otherAdminToken, null)
+                .getBody().path("data").path("total").asInt());
+        assertTrue(call(HttpMethod.GET, platformLogs, platformToken, null)
+                .getBody().path("data").path("total").asInt() >= 2);
+        assertEquals(0, call(HttpMethod.GET, "/api/v1/tenant/audit-logs?action=PROJECT_CREATE", tenantAdminToken, null)
+                .getBody().path("data").path("total").asInt());
+
         // 管理员操作审计
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from audit_log where action = 'TENANT_CREATE' and target = ?", Integer.class,
                 tenantId));
-        assertEquals(2, jdbc.queryForObject(
+        assertEquals(3, jdbc.queryForObject(
                 "select count(*) from audit_log where action = 'ACCOUNT_CREATE' and detail ->> 'tenantId' = ?",
                 Integer.class, tenantId));
         assertEquals(1, jdbc.queryForObject(
@@ -237,5 +283,65 @@ class AdminProvisioningIT extends IntegrationTestBase {
                 adminEmail));
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from audit_log where action = 'PLATFORM_ADMIN_BOOTSTRAP'", Integer.class));
+    }
+
+    @Test
+    void assignOnlyFirstAdminToExistingTenant() {
+        String platform = loginOk(PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD).path("accessToken").asText();
+        UUID tenant = UUID.randomUUID();
+        UUID another = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        String email = user + "@example.com";
+        jdbc.update("insert into tenant(id, name) values (?, '存量'), (?, '另一租户')", tenant, another);
+        jdbc.update("insert into app_user(id, tenant_id, email, name, password_hash)"
+                + " select ?, ?, ?, '服务方', password_hash from app_user where admin_level='PLATFORM_ADMIN'",
+                user, tenant, email);
+        String url = "/api/v1/platform/tenants/" + tenant + "/admins";
+        String other = "/api/v1/platform/tenants/" + another + "/admins";
+        Map<String, Object> assign = Map.of("email", email, "existing", true);
+        assertEquals(40001, call(HttpMethod.POST, other, platform, assign).getBody().path("code").asInt());
+        assertEquals(40901, call(HttpMethod.POST, url, platform,
+                Map.of("email", email, "name", "重复", "existing", false)).getBody().path("code").asInt());
+        JsonNode assigned = call(HttpMethod.POST, url, platform, assign).getBody();
+        assertEquals(0, assigned.path("code").asInt());
+        assertFalse(assigned.path("data").path("activationUrl").isTextual());
+        assertEquals("TENANT_ADMIN", loginOk(email, PLATFORM_ADMIN_PASSWORD).path("user").path("adminLevel").asText());
+        assertEquals(40901, call(HttpMethod.POST, url, platform, assign).getBody().path("code").asInt());
+        String newAdmin = another + "@example.com";
+        JsonNode created = call(HttpMethod.POST, other, platform,
+                Map.of("email", newAdmin, "name", "新管理员", "existing", false)).getBody().path("data");
+        assertFalse(created.path("mailSent").asBoolean());
+        JsonNode newUser = accept(created.path("activationUrl").asText(), ACTIVATION_PASSWORD)
+                .getBody().path("data").path("user");
+        assertEquals(another.toString(), newUser.path("tenantId").asText());
+        assertEquals("TENANT_ADMIN", newUser.path("adminLevel").asText());
+        assertEquals(1, jdbc.queryForObject("select count(*) from audit_log where action='TENANT_ADMIN_ASSIGN'"
+                + " and target=?", Integer.class, user.toString()));
+    }
+
+    @Test
+    void databaseRejectsAnotherPlatformAdminWithDifferentEmail() {
+        assertEquals(0, jdbc.update("insert into app_user(id, tenant_id, email, name, admin_level)"
+                + " select ?, id, ?, '重复', 'PLATFORM_ADMIN' from tenant where kind='platform' on conflict do nothing",
+                UUID.randomUUID(), UUID.randomUUID() + "@example.com"));
+    }
+
+    @Test
+    void twoConcurrentFirstAdminAssignmentsAndActivationsHaveOnlyOneWinner() throws Exception {
+        String platform = loginOk(PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_PASSWORD).path("accessToken").asText();
+        UUID tenant = UUID.randomUUID();
+        jdbc.update("insert into tenant(id,name) values (?, '存量并发测试')", tenant);
+        String path = "/api/v1/platform/tenants/" + tenant + "/admins";
+        var requests = List.of("one", "two").stream().map(name -> CompletableFuture.supplyAsync(() ->
+                call(HttpMethod.POST, path, platform, Map.of("email", name + "@example.org",
+                        "name", name, "existing", false)).getBody())).toList();
+        var left = requests.get(0).get(15, TimeUnit.SECONDS);
+        var right = requests.get(1).get(15, TimeUnit.SECONDS);
+        assertEquals(List.of(0, 40901), List.of(left, right).stream().map(r -> r.path("code").asInt()).sorted().toList());
+        String link = (left.path("code").asInt() == 0 ? left : right).path("data").path("activationUrl").asText();
+        var a = CompletableFuture.supplyAsync(() -> accept(link, ACTIVATION_PASSWORD));
+        var b = CompletableFuture.supplyAsync(() -> accept(link, ACTIVATION_PASSWORD));
+        assertEquals(List.of(0, 40001), List.of(a.get(15, TimeUnit.SECONDS), b.get(15, TimeUnit.SECONDS)).stream()
+                .map(r -> r.getBody().path("code").asInt()).sorted().toList());
     }
 }

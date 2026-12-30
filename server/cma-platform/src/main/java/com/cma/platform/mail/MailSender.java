@@ -6,6 +6,6 @@ package com.cma.platform.mail;
  */
 public interface MailSender {
 
-    /** 发送纯文本邮件；发送失败抛出运行时异常，由调用方决定是否降级 */
-    void send(String to, String subject, String body);
+    /** SMTP 接受发送返回 true，未发送返回 false；发送失败抛出运行时异常，由调用方决定是否降级 */
+    boolean send(String to, String subject, String body);
 }

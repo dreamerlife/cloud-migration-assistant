@@ -27,5 +27,11 @@ public interface AdminAccountRepository {
     boolean insert(AdminAccount account, String passwordHash);
 
     record AdminAccount(UUID id, UUID tenantId, String email, String name, AdminLevel adminLevel,
-                        boolean activated, Instant createdAt) {}
+                        boolean activated, Instant createdAt, boolean customerAccount) {}
+
+    boolean lockCustomerTenant(UUID tenantId);
+
+    boolean hasTenantAdmin(UUID tenantId);
+
+    boolean grantTenantAdmin(UUID tenantId, UUID userId);
 }

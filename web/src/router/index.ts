@@ -10,7 +10,7 @@ import AppLayout from '@/layouts/AppLayout.vue'
 import { useSession } from '@/stores/session'
 import { bootstrapSession } from '@/stores/bootstrap'
 import { menuRoutes } from './menu'
-import { landingPath } from './landing'
+import { loginTarget } from './landing'
 import type { AdminLevel, Perm } from '@/types/role'
 
 export { menuRoutes }
@@ -31,14 +31,6 @@ export interface GuardSession {
 
 type GuardTarget = Pick<RouteLocationNormalized, 'meta' | 'fullPath' | 'name' | 'query'>
 
-function safeRedirect(query: GuardTarget['query'], adminLevel?: AdminLevel | null): string {
-  const redirect = query?.redirect
-  if (typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.startsWith('/login')) {
-    return redirect
-  }
-  return landingPath(adminLevel)
-}
-
 /**
  * 未登录跳 /login；已登录访问登录页回到来源页；
  * 无权限菜单不可访问（PRD PJ-04）；需要项目上下文的页面在未选择项目时跳项目列表。
@@ -46,7 +38,7 @@ function safeRedirect(query: GuardTarget['query'], adminLevel?: AdminLevel | nul
 export function authGuard(to: GuardTarget, session: GuardSession) {
   if (to.meta.public) {
     if (to.name === 'login' && session.isAuthenticated) {
-      return { path: safeRedirect(to.query, session.adminLevel) }
+      return { path: loginTarget(to.query.redirect, session.adminLevel) }
     }
     return true
   }

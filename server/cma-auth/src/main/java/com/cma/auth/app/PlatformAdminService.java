@@ -59,7 +59,7 @@ public class PlatformAdminService {
             throw new BizException(ErrorCode.CONFLICT, "租户创建失败");
         }
         AdminAccountRepository.AdminAccount admin = new AdminAccountRepository.AdminAccount(
-                adminId, tenantId, adminEmail, adminName, AdminLevel.TENANT_ADMIN, false, now);
+                adminId, tenantId, adminEmail, adminName, AdminLevel.TENANT_ADMIN, false, now, false);
         if (!accounts.insert(admin, null)) {
             throw new BizException(ErrorCode.CONFLICT, "该邮箱账号已存在");
         }
@@ -71,6 +71,44 @@ public class PlatformAdminService {
                 Map.of("tenantId", tenantId.toString(), "email", adminEmail,
                         "adminLevel", AdminLevel.TENANT_ADMIN.name()));
         return new CreatedTenant(tenant, admin, delivery.activationUrl(), delivery.mailSent());
+    }
+
+    /** 仅补设缺失的首位管理员。按租户串行化，不隐式接管同邮箱账号。 */
+    @Transactional
+    public AccountActivationService.Delivery assignAdmin(UUID actorTenantId, UUID actor, UUID tenantId,
+                                                         String rawEmail, String rawName, boolean existing) {
+        String email = AdminInputs.email(rawEmail, "email");
+        if (!accounts.lockCustomerTenant(tenantId)) {
+            throw new BizException(ErrorCode.NOT_FOUND, "租户不存在");
+        }
+        if (accounts.hasTenantAdmin(tenantId)) {
+            throw new BizException(ErrorCode.CONFLICT, "租户已有管理员");
+        }
+        UUID userId;
+        AccountActivationService.Delivery delivery;
+        if (existing) {
+            userId = accounts.findByEmail(tenantId, email)
+                    .filter(account -> account.adminLevel() == null && account.activated() && !account.customerAccount())
+                    .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "请选择本租户已激活的服务方账号")).id();
+            if (!accounts.grantTenantAdmin(tenantId, userId)) {
+                throw new BizException(ErrorCode.CONFLICT, "账号状态已变化，请刷新");
+            }
+            delivery = new AccountActivationService.Delivery(null, false);
+        } else {
+            String name = AdminInputs.requiredName(rawName, "name", 64);
+            userId = Ids.uuidv7();
+            var admin = new AdminAccountRepository.AdminAccount(userId, tenantId, email, name,
+                    AdminLevel.TENANT_ADMIN, false, clock.instant(), false);
+            if (!accounts.insert(admin, null)) {
+                throw new BizException(ErrorCode.CONFLICT, "该邮箱账号已存在");
+            }
+            delivery = activations.issueAndSend(tenantId, userId, email, name, actor);
+            audit.record(actorTenantId, actor, null, AuditActions.ACCOUNT_CREATE, userId.toString(),
+                    Map.of("tenantId", tenantId.toString(), "email", email, "adminLevel", AdminLevel.TENANT_ADMIN.name()));
+        }
+        audit.record(actorTenantId, actor, null, AuditActions.TENANT_ADMIN_ASSIGN, userId.toString(),
+                Map.of("tenantId", tenantId.toString(), "email", email, "existing", existing));
+        return delivery;
     }
 
     /** 重发租户管理员激活链接：撤销旧令牌，仅未激活的客户租户管理员可重发 */

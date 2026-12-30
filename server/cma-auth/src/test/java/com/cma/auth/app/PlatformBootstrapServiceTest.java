@@ -5,6 +5,7 @@ import com.cma.auth.domain.PasswordVerifier;
 import com.cma.auth.domain.Tenant;
 import com.cma.auth.domain.TenantRepository;
 import com.cma.common.AdminLevel;
+import com.cma.common.BizException;
 import com.cma.platform.audit.AuditActions;
 import com.cma.platform.audit.AuditService;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,7 +56,12 @@ class PlatformBootstrapServiceTest {
 
     private static AdminAccountRepository.AdminAccount platformAdmin() {
         return new AdminAccountRepository.AdminAccount(UUID.randomUUID(), UUID.randomUUID(),
-                "platform@example.com", "平台管理员", AdminLevel.PLATFORM_ADMIN, true, NOW);
+                "platform@example.com", "平台管理员", AdminLevel.PLATFORM_ADMIN, true, NOW, false);
+    }
+
+    @Test
+    void rejectsMalformedAddressEvenWithAtSign() {
+        assertThrows(BizException.class, () -> service.ensurePlatformAdmin("wrong@@example.com", "long-enough", ""));
     }
 
     @Test

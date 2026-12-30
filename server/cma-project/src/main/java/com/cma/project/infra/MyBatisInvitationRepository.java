@@ -35,7 +35,12 @@ public class MyBatisInvitationRepository implements InvitationRepository {
     }
 
     @Override
-    public void markAccepted(UUID invitationId, Instant acceptedAt) {
-        mapper.markAccepted(invitationId, acceptedAt);
+    public int markAccepted(UUID tenantId, UUID userId, UUID id, Instant acceptedAt) {
+        return mapper.markAccepted(tenantId, userId, id, acceptedAt);
+    }
+
+    @Override
+    public int revokeActive(UUID tenantId, UUID userId, Instant revokedAt) {
+        return mapper.revokeActive(tenantId, userId, revokedAt);
     }
 }

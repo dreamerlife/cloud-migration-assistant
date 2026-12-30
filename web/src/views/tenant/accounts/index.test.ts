@@ -4,6 +4,8 @@ import { ElLoadingDirective } from 'element-plus/es/components/loading/index'
 import { ApiError, ErrorCodes } from '@/api/error'
 import type { AdminAccount } from '@/api/admin'
 
+const management = vi.hoisted(() => vi.fn())
+vi.mock('@/api/audit', () => ({ auditApi: { tenant: management } }))
 const adminApi = vi.hoisted(() => ({
   listAccounts: vi.fn(),
   createAccount: vi.fn(),
@@ -23,6 +25,7 @@ function makeAccount(overrides: Partial<AdminAccount> = {}): AdminAccount {
     email: 'engineer@example.com',
     name: '交付工程师',
     adminLevel: null,
+    customerAccount: false,
     activated: false,
     createdAt: '2026-12-29T00:00:00Z',
     ...overrides
@@ -48,6 +51,26 @@ function dialogButton(wrapper: VueWrapper, text: string) {
 }
 
 describe('账号管理页', () => {
+  it('管理审计按当前身份查询并隐藏项目导出按钮', async () => {
+    management.mockResolvedValue({ items: [{ action: 'ACCOUNT_CREATE', actor: 'operator' }], total: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    await button(wrapper, '管理审计').trigger('click')
+    await flushPromises()
+    expect(management).toHaveBeenCalledWith(expect.objectContaining({ page: 1, size: 20 }))
+    expect(wrapper.text()).toContain('operator')
+    expect(wrapper.text()).not.toContain('导出 CSV')
+  })
+
+  it('客户及租户管理员均无服务方重发入口', async () => {
+    adminApi.listAccounts.mockResolvedValue([makeAccount({ customerAccount: true }),
+      makeAccount({ id: 'u2', adminLevel: 'TENANT_ADMIN' })])
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('客户')
+    expect(wrapper.text()).not.toContain('重发激活')
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     adminApi.listAccounts.mockResolvedValue([

@@ -7,6 +7,7 @@ import com.cma.auth.domain.TenantRepository;
 import com.cma.common.AdminLevel;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
@@ -23,16 +24,22 @@ public final class AdminDtos {
             @Size(max = 255, message = "长度不能超过 255 位") String adminEmail,
             @NotBlank(message = "不能为空") @Size(max = 64, message = "长度不能超过 64 位") String adminName) {}
 
+    public record AssignAdminRequest(
+            @NotBlank(message = "不能为空") @Email(message = "格式不正确")
+            @Size(max = 255, message = "长度不能超过 255 位") String email,
+            @Size(max = 64, message = "长度不能超过 64 位") String name,
+            @NotNull(message = "请选择账号来源") Boolean existing) {}
+
     public record CreateAccountRequest(
             @NotBlank(message = "不能为空") @Email(message = "格式不正确")
             @Size(max = 255, message = "长度不能超过 255 位") String email,
             @NotBlank(message = "不能为空") @Size(max = 64, message = "长度不能超过 64 位") String name) {}
 
     public record AccountView(UUID id, UUID tenantId, String email, String name, AdminLevel adminLevel,
-                              boolean activated, Instant createdAt) {
+                              boolean activated, Instant createdAt, boolean customerAccount) {
         static AccountView from(AdminAccountRepository.AdminAccount account) {
             return new AccountView(account.id(), account.tenantId(), account.email(), account.name(),
-                    account.adminLevel(), account.activated(), account.createdAt());
+                    account.adminLevel(), account.activated(), account.createdAt(), account.customerAccount());
         }
     }
 

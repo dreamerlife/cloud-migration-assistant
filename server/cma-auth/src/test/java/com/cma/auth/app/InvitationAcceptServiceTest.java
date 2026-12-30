@@ -78,7 +78,7 @@ class InvitationAcceptServiceTest {
     }
 
     private static AuthUser user() {
-        return new AuthUser(USER_ID, TENANT_ID, "customer@example.com", "customer", null, 0, null, null);
+        return new AuthUser(USER_ID, TENANT_ID, "customer@example.com", "customer", null, 0, null, null, true);
     }
 
     private static AccountActivation activation(Instant expiresAt, Instant acceptedAt, Instant revokedAt) {
@@ -87,7 +87,7 @@ class InvitationAcceptServiceTest {
     }
 
     private static AuthUser serviceAccount() {
-        return new AuthUser(USER_ID, TENANT_ID, "engineer@example.com", "engineer", null, 0, null, null);
+        return new AuthUser(USER_ID, TENANT_ID, "engineer@example.com", "engineer", null, 0, null, null, false);
     }
 
     @Test
@@ -95,7 +95,9 @@ class InvitationAcceptServiceTest {
         when(invitations.findByTokenHash(TokenDigests.sha256Hex(TOKEN)))
                 .thenReturn(Optional.of(invitation(NOW.plusSeconds(3600), null)));
         when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(user()));
+        when(invitations.markAccepted(TENANT_ID, USER_ID, INVITATION_ID, NOW)).thenReturn(1);
         when(passwordVerifier.encode(PASSWORD)).thenReturn("$2a$10$hash");
+        when(accounts.setPasswordHash(USER_ID, TENANT_ID, "$2a$10$hash")).thenReturn(true);
         when(accessTokens.issue(any())).thenReturn("access.jwt");
         when(accessTokens.accessTokenTtlSeconds()).thenReturn(900L);
         when(refreshTokens.issue(USER_ID, TENANT_ID)).thenReturn("refresh-token");
@@ -103,7 +105,7 @@ class InvitationAcceptServiceTest {
         AuthService.LoginResult result = service.accept(TOKEN, PASSWORD);
 
         verify(accounts).setPasswordHash(USER_ID, TENANT_ID, "$2a$10$hash");
-        verify(invitations).markAccepted(INVITATION_ID, NOW);
+        verify(invitations).markAccepted(TENANT_ID, USER_ID, INVITATION_ID, NOW);
         assertEquals("access.jwt", result.tokens().accessToken());
         assertEquals("refresh-token", result.tokens().refreshToken());
         assertEquals(900L, result.tokens().expiresInSeconds());
@@ -164,7 +166,9 @@ class InvitationAcceptServiceTest {
         when(invitations.findByTokenHash(anyString()))
                 .thenReturn(Optional.of(invitation(NOW.plusSeconds(3600), null)));
         when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(user()));
+        when(invitations.markAccepted(TENANT_ID, USER_ID, INVITATION_ID, NOW)).thenReturn(1);
         when(passwordVerifier.encode(PASSWORD)).thenReturn("$2a$10$hash");
+        when(accounts.setPasswordHash(USER_ID, TENANT_ID, "$2a$10$hash")).thenReturn(true);
         when(accessTokens.issue(any())).thenReturn("access.jwt");
         when(accessTokens.accessTokenTtlSeconds()).thenReturn(900L);
         when(refreshTokens.issue(USER_ID, TENANT_ID)).thenReturn("refresh-token");
@@ -181,7 +185,8 @@ class InvitationAcceptServiceTest {
                 .thenReturn(Optional.of(activation(NOW.plusSeconds(3600), null, null)));
         when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(serviceAccount()));
         when(passwordVerifier.encode(PASSWORD)).thenReturn("$2a$10$hash");
-        when(activations.markAccepted(ACTIVATION_ID, NOW)).thenReturn(1);
+        when(accounts.setPasswordHash(USER_ID, TENANT_ID, "$2a$10$hash")).thenReturn(true);
+        when(activations.markAccepted(TENANT_ID, USER_ID, ACTIVATION_ID, NOW)).thenReturn(1);
         when(accessTokens.issue(any())).thenReturn("access.jwt");
         when(accessTokens.accessTokenTtlSeconds()).thenReturn(900L);
         when(refreshTokens.issue(USER_ID, TENANT_ID)).thenReturn("refresh-token");
@@ -189,7 +194,7 @@ class InvitationAcceptServiceTest {
         AuthService.LoginResult result = service.accept(TOKEN, PASSWORD);
 
         verify(accounts).setPasswordHash(USER_ID, TENANT_ID, "$2a$10$hash");
-        verify(activations).markAccepted(ACTIVATION_ID, NOW);
+        verify(activations).markAccepted(TENANT_ID, USER_ID, ACTIVATION_ID, NOW);
         verify(auditService).record(TENANT_ID, USER_ID, null, AuditActions.ACCOUNT_ACTIVATED,
                 "engineer@example.com", java.util.Map.of("adminLevel", "NONE"));
         assertEquals("access.jwt", result.tokens().accessToken());
@@ -203,9 +208,10 @@ class InvitationAcceptServiceTest {
                 .thenReturn(Optional.of(activation(NOW.plusSeconds(3600), null, null)));
         when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(
                 new AuthUser(USER_ID, TENANT_ID, "admin@example.com", "admin", null, 0, null,
-                        AdminLevel.TENANT_ADMIN)));
+                        AdminLevel.TENANT_ADMIN, false)));
         when(passwordVerifier.encode(PASSWORD)).thenReturn("$2a$10$hash");
-        when(activations.markAccepted(ACTIVATION_ID, NOW)).thenReturn(1);
+        when(accounts.setPasswordHash(USER_ID, TENANT_ID, "$2a$10$hash")).thenReturn(true);
+        when(activations.markAccepted(TENANT_ID, USER_ID, ACTIVATION_ID, NOW)).thenReturn(1);
         when(accessTokens.issue(any())).thenReturn("access.jwt");
         when(accessTokens.accessTokenTtlSeconds()).thenReturn(900L);
         when(refreshTokens.issue(USER_ID, TENANT_ID)).thenReturn("refresh-token");
@@ -238,13 +244,27 @@ class InvitationAcceptServiceTest {
         when(activations.findByTokenHash(anyString()))
                 .thenReturn(Optional.of(activation(NOW.plusSeconds(3600), null, null)));
         when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(
-                new AuthUser(USER_ID, TENANT_ID, "engineer@example.com", "engineer", "$2a$10$old", 0, null, null)));
+                new AuthUser(USER_ID, TENANT_ID, "engineer@example.com", "engineer", "$2a$10$old", 0, null, null, false)));
         assertEquals(40001, assertThrows(BizException.class, () -> service.accept(TOKEN, PASSWORD)).code());
         verify(accounts, never()).setPasswordHash(any(), any(), anyString());
 
         when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(serviceAccount()));
         when(passwordVerifier.encode(PASSWORD)).thenReturn("$2a$10$hash");
-        when(activations.markAccepted(ACTIVATION_ID, NOW)).thenReturn(0);
+        when(accounts.setPasswordHash(USER_ID, TENANT_ID, "$2a$10$hash")).thenReturn(true);
+        when(activations.markAccepted(TENANT_ID, USER_ID, ACTIVATION_ID, NOW)).thenReturn(0);
         assertEquals(40001, assertThrows(BizException.class, () -> service.accept(TOKEN, PASSWORD)).code());
+    }
+
+    @Test
+    void concurrentPasswordUpdateOrInvalidSourceCannotIssueTokens() {
+        when(invitations.findByTokenHash(anyString()))
+                .thenReturn(Optional.of(invitation(NOW.plusSeconds(60), null)));
+        when(accounts.findById(USER_ID, TENANT_ID)).thenReturn(Optional.of(serviceAccount())).thenReturn(Optional.of(user()));
+        assertThrows(BizException.class, () -> service.accept(TOKEN, PASSWORD));
+        verify(accounts, never()).setPasswordHash(any(), any(), anyString());
+        when(passwordVerifier.encode(PASSWORD)).thenReturn("hash");
+        when(accounts.setPasswordHash(USER_ID, TENANT_ID, "hash")).thenReturn(false);
+        assertThrows(BizException.class, () -> service.accept(TOKEN, PASSWORD));
+        verify(accessTokens, never()).issue(any());
     }
 }

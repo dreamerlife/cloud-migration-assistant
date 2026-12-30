@@ -42,7 +42,7 @@ class MemberControllerTest {
     }
 
     private static ProjectMember member() {
-        return new ProjectMember(USER_ID, "user@example.com", "user", Role.CUSTOMER, false);
+        return new ProjectMember(USER_ID, "user@example.com", "user", Role.CUSTOMER, false, false);
     }
 
     @Test
@@ -72,7 +72,7 @@ class MemberControllerTest {
     @Test
     void updatesRole() {
         when(memberService.changeRole(PROJECT_ID, USER_ID, Role.ARCHITECT))
-                .thenReturn(new ProjectMember(USER_ID, "user@example.com", "user", Role.ARCHITECT, true));
+                .thenReturn(new ProjectMember(USER_ID, "user@example.com", "user", Role.ARCHITECT, true, true));
 
         var data = controller.updateRole(PROJECT_ID, USER_ID,
                 new MemberDtos.UpdateRoleRequest(Role.ARCHITECT)).data();

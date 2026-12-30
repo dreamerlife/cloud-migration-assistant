@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V23 |
+| 当前版本 | V24 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -80,6 +80,9 @@
 | password_hash | `varchar(100)` | — | BCrypt；为空表示受邀客户尚未设置密码 |
 | locked_until | `timestamptz` | — | 锁定到期时间；到期自动解锁 |
 | failed_attempts | `int` | not null default 0 | 连续登录失败次数，达到 5 次锁定 15 分钟（V2，T1-01） |
+| customer_account | `boolean` | not null default false | V24：由项目客户邀请创建时设置。存量按同租户邀请回填，客户不能拥有管理身份 |
+| （唯一索引） | `app_user_platform_admin_uniq` | 平台管理员全局唯一 | 多副本启动争用由数据库仲裁 |
+| （唯一索引） | `app_user_first_admin_uniq` | 每个租户至多一个租户管理员 | 补设操作另持有目标租户行锁 |
 | admin_level | `varchar(16)` | —，check (`PLATFORM_ADMIN` / `TENANT_ADMIN`) | V23：账号级管理身份，与项目角色正交；普通账号为空 |
 | created_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (tenant_id, email)` | — | 邮箱在租户内唯一，跨租户可重名；登录时命中多个租户须指定 `tenantId` |
@@ -129,6 +132,7 @@
 | token_hash | `varchar(64)` | not null unique | 邀请令牌的 SHA-256 摘要，库中不存明文 |
 | role | `varchar(16)` | not null | 邀请时指定的角色 |
 | expires_at | `timestamptz` | not null | 有效期 7 天 |
+| revoked_at | `timestamptz` | 可空 | V24：同一账号首次密码设置成功后撤销其他未消费邀请 |
 | accepted_at | `timestamptz` | — | 接受时间；令牌一次性有效 |
 | created_by | `uuid` | not null | 邀请人 |
 | created_at | `timestamptz` | not null default now() | — |

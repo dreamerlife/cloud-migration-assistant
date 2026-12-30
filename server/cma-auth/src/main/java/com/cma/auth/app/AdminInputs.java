@@ -3,6 +3,8 @@ package com.cma.auth.app;
 import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
 import com.cma.common.FieldViolation;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
 
 import java.util.List;
 import java.util.Locale;
@@ -17,7 +19,13 @@ final class AdminInputs {
         if (value.isEmpty()) {
             throw invalid(field, "不能为空");
         }
-        if (value.length() > 255 || !value.contains("@")) {
+        try {
+            InternetAddress address = new InternetAddress(value, true);
+            address.validate();
+            if (value.length() > 255 || !address.getAddress().equals(value) || address.isGroup()) {
+                throw invalid(field, "格式不正确");
+            }
+        } catch (AddressException e) {
             throw invalid(field, "格式不正确");
         }
         return value;

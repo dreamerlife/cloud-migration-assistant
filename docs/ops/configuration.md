@@ -79,6 +79,9 @@ chmod 600 "$CA_DIR/ca.key"
 - 首次部署：在部署环境变量（compose `.env` 或 Helm `bootstrap.existingSecret`）配置 `CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL` 与 `CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD`（≥ 8 位）后启动控制台；服务启动时仅在不存在任何平台管理员时创建平台保留租户（`tenant.kind=platform`）与平台管理员账号，幂等跳过重启与多副本并发，日志只记录结果与邮箱，不记录密码。
 - 未配置且不存在平台管理员时启动只输出告警；只配置邮箱或密码之一时输出配置不完整告警；邮箱格式非法或密码过短时启动失败并给出明确原因。
 - **初始化完成后请从部署配置中移除 `CMA_BOOTSTRAP_PLATFORM_ADMIN_*` 变量**：平台管理员已存在时变量不再生效。
+- 标准私有化 Compose、离线包和应用主机 Compose 均向 console 传递上述三个变量。Helm 配置 `bootstrap.platformAdminEmail`、`bootstrap.platformAdminName` 与 `bootstrap.existingSecret`，密码只从 Secret 注入。重复启动不会替换已有管理员，多副本必须使用一致的引导配置。
+- 激活通知邮件需同时配置可用 SMTP 和用户可达的 `CMA_MAIL_BASE_URL`（生产使用 HTTPS）。未配置时，管理员须在自己使用的可达控制台域名下复制完整链接和租户标识，安全转交。不要使用内部地址作为对外链接。邮件成功只表示 SMTP 接受。
+- Web 镜像的访问日志仅记录脱敏路径、请求方法、协议、状态和响应大小等信息，不记原始请求行、查询串及 Referer。外部入口、网关和监控也必须屏蔽 `/invitations/` 与 `/api/v1/auth/invitations/` 后的令牌，不采集邀请响应体。验收使用合成路径，不使用真实令牌。
 - **管理员忘记密码（本期不支持自助重置）**：平台管理员/租户管理员激活后忘记密码时，无自助找回入口；由运维按受控流程处理（例如在数据库使用现有 BCrypt 哈希工具生成新哈希后更新对应 `app_user.password_hash`，并写入运维变更记录），不要通过删除管理员记录重新执行 bootstrap 的方式重置。
 
 认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。凭据下发到节点的确认超时固定为 5 秒（`cma.node-gateway.credential-timeout-ms`，T2-01）。

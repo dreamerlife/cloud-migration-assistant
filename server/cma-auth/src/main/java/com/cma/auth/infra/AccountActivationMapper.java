@@ -31,8 +31,10 @@ public interface AccountActivationMapper {
     List<AccountActivationRow> selectByTokenHash(@Param("tokenHash") String tokenHash);
 
     @Update("update account_activation set accepted_at = #{acceptedAt}"
-            + " where id = #{id} and accepted_at is null and revoked_at is null")
-    int markAccepted(@Param("id") UUID id, @Param("acceptedAt") Instant acceptedAt);
+            + " where id = #{id} and tenant_id = #{tenantId} and user_id = #{userId}"
+            + " and accepted_at is null and revoked_at is null and expires_at > #{acceptedAt}")
+    int markAccepted(@Param("tenantId") UUID tenantId, @Param("userId") UUID userId,
+                     @Param("id") UUID id, @Param("acceptedAt") Instant acceptedAt);
 
     @Update("update account_activation set revoked_at = #{revokedAt}"
             + " where tenant_id = #{tenantId} and user_id = #{userId}"

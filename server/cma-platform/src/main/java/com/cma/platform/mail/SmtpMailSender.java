@@ -19,7 +19,7 @@ public class SmtpMailSender implements MailSender {
     }
 
     @Override
-    public void send(String to, String subject, String body) {
+    public boolean send(String to, String subject, String body) {
         SimpleMailMessage message = new SimpleMailMessage();
         if (properties.from() != null && !properties.from().isBlank()) {
             message.setFrom(properties.from());
@@ -29,5 +29,6 @@ public class SmtpMailSender implements MailSender {
         message.setText(body);
         mailSender.send(message);
         log.info("mail sent to {}", to);
+        return true;
     }
 }

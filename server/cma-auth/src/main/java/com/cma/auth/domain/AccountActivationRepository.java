@@ -17,7 +17,7 @@ public interface AccountActivationRepository {
     Optional<AccountActivation> findByTokenHash(String tokenHash);
 
     /** 标记已接受；已接受或已撤销时返回 0 */
-    int markAccepted(UUID activationId, Instant acceptedAt);
+    int markAccepted(UUID tenantId, UUID userId, UUID activationId, Instant acceptedAt);
 
     /** 撤销该账号全部未消费未撤销的激活令牌，返回撤销数量 */
     int revokeActive(UUID tenantId, UUID userId, Instant revokedAt);

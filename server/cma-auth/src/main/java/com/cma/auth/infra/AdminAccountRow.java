@@ -10,9 +10,14 @@ public class AdminAccountRow {
     private UUID tenantId;
     private String email;
     private String name;
+    private boolean customerAccount;
     private String adminLevel;
     private String passwordHash;
     private Instant createdAt;
+
+    public boolean isCustomerAccount() { return customerAccount; }
+
+    public void setCustomerAccount(boolean customerAccount) { this.customerAccount = customerAccount; }
 
     public UUID getId() { return id; }
 

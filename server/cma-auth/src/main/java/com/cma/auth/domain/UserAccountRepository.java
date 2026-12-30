@@ -23,6 +23,6 @@ public interface UserAccountRepository {
     /** 登录成功：失败次数清零并解除锁定 */
     void resetFailures(UUID userId);
 
-    /** 受邀客户首次设置密码（T1-05）：写入密码哈希并解除锁定 */
-    void setPasswordHash(UUID userId, UUID tenantId, String passwordHash);
+    /** 仅当密码为空时原子设置首次密码并解除锁定，未更新返回 false */
+    boolean setPasswordHash(UUID userId, UUID tenantId, String passwordHash);
 }

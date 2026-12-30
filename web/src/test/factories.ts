@@ -28,12 +28,13 @@ export function makeMember(overrides: Partial<Member> = {}): Member {
     name: '成员',
     role: 'ENGINEER' as Role,
     activated: true,
+    serviceEligible: true,
     ...overrides
   }
 }
 
 export function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
-  return { id: 'u1', tenantId: 't1', email: 'pm@example.com', name: '项目经理', adminLevel: null, ...overrides }
+  return { id: 'u1', tenantId: 't1', email: 'pm@example.com', name: '项目经理', adminLevel: null, customerAccount: false, ...overrides }
 }
 
 export function makeTokens(overrides: Partial<TokenResponse> = {}): TokenResponse {

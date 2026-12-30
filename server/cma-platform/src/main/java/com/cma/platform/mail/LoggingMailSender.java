@@ -12,8 +12,9 @@ public class LoggingMailSender implements MailSender {
     private static final Logger log = LoggerFactory.getLogger(LoggingMailSender.class);
 
     @Override
-    public void send(String to, String subject, String body) {
+    public boolean send(String to, String subject, String body) {
         log.info("邮件未发送（未配置 SMTP）：to={}, subject={}, bodyLength={}", to, subject,
                 body == null ? 0 : body.length());
+        return false;
     }
 }

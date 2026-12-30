@@ -1,4 +1,5 @@
 import { http } from './http'
+import type { components } from './generated/schema'
 import type { AdminLevel } from '@/types/role'
 
 export interface AdminAccount {
@@ -8,6 +9,7 @@ export interface AdminAccount {
   name: string
   adminLevel: AdminLevel | null
   activated: boolean
+  customerAccount: boolean
   createdAt: string
 }
 
@@ -54,6 +56,8 @@ export interface CreateAccountPayload {
 
 /** 平台管理员接口：创建客户租户及首个租户管理员、查看客户租户、重发未激活租户管理员激活链接 */
 export const platformAdminApi = {
+  assignAdmin: (tenantId: string, payload: components['schemas']['AssignAdminRequest']) =>
+    http.post<components['schemas']['ActivationResponse']>(`/platform/tenants/${encodeURIComponent(tenantId)}/admins`, payload),
   listTenants: () => http.get<PlatformTenant[]>('/platform/tenants'),
   createTenant: (payload: CreateTenantPayload) => http.post<TenantCreated>('/platform/tenants', payload),
   resendTenantAdminActivation: (tenantId: string, userId: string) =>

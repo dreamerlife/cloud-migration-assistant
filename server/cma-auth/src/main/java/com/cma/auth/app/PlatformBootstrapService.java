@@ -83,7 +83,7 @@ public class PlatformBootstrapService {
         UUID adminId = Ids.uuidv7();
         String passwordHash = passwordVerifier.encode(rawPassword);
         AdminAccountRepository.AdminAccount admin = new AdminAccountRepository.AdminAccount(
-                adminId, platform.id(), email, name, AdminLevel.PLATFORM_ADMIN, true, now);
+                adminId, platform.id(), email, name, AdminLevel.PLATFORM_ADMIN, true, now, false);
         if (!accounts.insert(admin, passwordHash)) {
             if (accounts.findPlatformAdmin().isPresent()) {
                 return Outcome.EXISTS;

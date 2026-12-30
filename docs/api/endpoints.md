@@ -14,11 +14,13 @@
 | GET | `/auth/me` | 当前登录用户 | 登录即可 | 已实现（T1-01） |
 | POST | `/auth/invitations/{token}/accept` | 设置密码并直接登录：接受项目成员邀请或账号激活令牌（7 天内有效，一次性） | — | 已实现（T1-05） |
 
+登录、刷新、激活与当前账号的用户对象均返回 `customerAccount`，表示账号是否来自客户邀请。账号来源与项目角色分开，既有项目关系不随升级改变。
+
 登录请求体 `{ "email", "password", "tenantId"? }`，返回 `{ accessToken, refreshToken, expiresIn, user }`；`user` 含 `adminLevel`（`PLATFORM_ADMIN` / `TENANT_ADMIN` / `null`）；访问令牌 15 分钟，刷新令牌 7 天且刷新时轮换；连续 5 次密码错误锁定 15 分钟（`40102`），锁定到期自动解锁。
 
 ## 平台管理与账号开通
 
-计划任务：无（平台/租户管理员开通账号闭环）
+对应任务：T1-01、T1-05、T1-06、T1-11（PJ-01、PJ-03、D-11）
 
 平台管理员创建客户租户与首个租户管理员；租户管理员在本租户内开通服务方账号（待激活），两者共用 `/auth/invitations/{token}/accept` 激活设置密码并登录。管理身份每次请求从 `app_user.admin_level` 数据库校验（不信任令牌声明）：平台管理员接口要求 `PLATFORM_ADMIN`，租户管理员接口要求 `TENANT_ADMIN`，无权限返回 `40301`，未登录返回 `40101`。租户管理员接口的租户只取自登录主体，不接受请求参数 `tenantId`。账号激活链接 7 天有效、一次性，重发激活撤销旧链接；自动创建的租户管理员/服务方账号 `password_hash` 为空（待激活）。
 
@@ -26,16 +28,22 @@
 |---|---|---|---|---|
 | GET | `/platform/tenants` | 客户租户列表（含首个租户管理员邮箱与激活状态；平台保留租户不返回） | 平台管理员 | 已实现 |
 | POST | `/platform/tenants` | 创建客户租户及首个租户管理员，返回激活链接与邮件状态 | 平台管理员 | 已实现 |
+| POST | `/platform/tenants/{tenantId}/admins` | 为没有管理员的存量客户租户设置首位管理员 | 平台管理员 | 已实现（T1-05） |
+| GET | `/platform/audit-logs` | 平台管理审计，分页只读 | 平台管理员 | 已实现（T1-06） |
+| GET | `/tenant/audit-logs` | 当前租户管理审计，分页只读 | 租户管理员 | 已实现（T1-06） |
 | POST | `/platform/tenants/{tenantId}/admins/{userId}/resend-activation` | 重发未激活租户管理员激活链接（撤销旧令牌） | 平台管理员 | 已实现 |
 | GET | `/tenant/accounts` | 本租户账号列表（姓名、邮箱、管理身份、激活状态、创建时间） | 租户管理员 | 已实现 |
 | POST | `/tenant/accounts` | 开通服务方账号（不分配项目角色），返回激活链接与邮件状态 | 租户管理员 | 已实现 |
-| POST | `/tenant/accounts/{userId}/resend-activation` | 重发本租户未激活账号激活链接（撤销旧令牌） | 租户管理员 | 已实现 |
+| POST | `/tenant/accounts/{userId}/resend-activation` | 仅重发本租户待激活的普通服务方账号链接（撤销旧令牌） | 租户管理员 | 已实现 |
 
 - 创建租户请求体 `{ "name", "adminEmail", "adminName" }`，返回 `{ tenantId, tenantName, createdAt, admin, activationUrl, mailSent }`；开通服务方账号请求体 `{ "email", "name" }`，返回 `{ account, activationUrl, mailSent }`。`activationUrl` 含明文令牌，只返回给管理员（邮件失败时 `mailSent=false` 可手工转发），不写入日志与审计详情。
 - 重发激活返回 `{ activationUrl, mailSent }`；已激活账号重发返回 `40901`；同租户重复邮箱返回 `40901`；目标不存在或跨租户访问返回 `40401`。
 - 审计动作：`TENANT_CREATE`（创建租户）、`ACCOUNT_CREATE`（创建租户管理员/服务方账号）、`ACTIVATION_RESEND`（重发激活）、`ACCOUNT_ACTIVATED`（账号激活设置密码）、`PLATFORM_ADMIN_BOOTSTRAP`（首次部署 Bootstrap 创建平台管理员）。
-- 项目经理邀请路径不变：本租户已有账号直接加入项目并指定任意项目角色（供服务方成员激活后加入项目）；邮箱无账号且角色为服务方角色返回 `40001`「服务方成员需由管理员先开通账号后再邀请」；客户方新邮箱邀请保持原有项目邀请流程。
-- 服务方成员激活后可被项目经理按邮箱邀请为 `ENGINEER` / `ARCHITECT` / `PM`，随后经项目角色权限访问项目。
+- 补设管理员请求体 `{ "existing": true, "email": "staff@example.org" }` 表示按本租户邮箱选择已激活的普通服务方账号。该模式不重设密码，不发激活信，返回空链接。`existing=false` 必须同时填写姓名 `name`，仅可新建，返回激活链接和 `mailSent`。同一租户串行校验，有管理员时拒绝重复设置（40901）。设置行为记录 `TENANT_ADMIN_ASSIGN`，新增账号另记 `ACCOUNT_CREATE`。
+- 两个管理审计接口只读当前管理身份所在租户、`project_id is null` 的上述六种管理动作，不混入登录及项目审计。支持 `page`、`size`、`action`、`from`、`to`，时间范围左闭右开。平台创建租户和补设行为归平台，租户内开户与激活归本租户。普通项目成员、另一类管理员均无权访问。
+- `mailSent=true` 仅表示 SMTP 已接受。未启用、不可用、发送异常或缺少对外地址而不能寄出有效链接时返回 false。未配置对外地址时接口返回相对路径，控制台按浏览器来源补全后展示和复制。激活通知及结果显示租户标识，同邮箱多租户登录时使用。
+- 管理员账号列表的 `customerAccount` 标识客户来源。客户邀请与服务方激活不可交叉使用，管理员不得向客户签发服务方链接。首次设密、令牌消费及撤销其他未用链接在同一事务内，竞争失败、过期、已设密或来源不符返回 40001。项目邀请不负责密码重置。
+- 项目邀请新邮箱只允许客户角色。已有账号获授 ENGINEER、ARCHITECT 或 PM（含角色变更）须为本租户已激活服务方账号，包含租户管理员，不含平台管理员和客户，违规返回 40001。成员响应的 `serviceEligible` 控制角色选项。创建项目同样校验资格，不符合返回 40301。项目原有成员及角色不自动调整。
 
 ## 项目与成员
 
@@ -44,7 +52,7 @@
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
 | GET | `/projects` | 项目列表（只返回当前用户参与的项目，带出本人在项目中的角色） | 登录即可 | 已实现（T1-04） |
-| POST | `/projects` | 创建项目；创建人自动成为项目经理 | 登录即可 | 已实现（T1-04） |
+| POST | `/projects` | 创建项目；创建人自动成为项目经理 | 已激活服务方账号 | 已实现（T1-04） |
 | GET | `/projects/{projectId}` | 项目详情 | VIEW | 已实现（T1-04） |
 | PUT | `/projects/{projectId}` | 编辑项目 | MEMBER | 已实现（T1-04） |
 | POST | `/projects/{projectId}/archive` | 归档（停止采集任务；归档后写接口返回 `40302`） | MEMBER | 已实现（T1-04） |

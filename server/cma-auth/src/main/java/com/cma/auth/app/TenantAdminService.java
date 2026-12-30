@@ -1,7 +1,6 @@
 package com.cma.auth.app;
 
 import com.cma.auth.domain.AdminAccountRepository;
-import com.cma.common.AdminLevel;
 import com.cma.common.BizException;
 import com.cma.common.ErrorCode;
 import com.cma.common.Ids;
@@ -52,7 +51,7 @@ public class TenantAdminService {
         Instant now = clock.instant();
         UUID userId = Ids.uuidv7();
         AdminAccountRepository.AdminAccount account = new AdminAccountRepository.AdminAccount(
-                userId, tenantId, email, name, null, false, now);
+                userId, tenantId, email, name, null, false, now, false);
         if (!accounts.insert(account, null)) {
             throw new BizException(ErrorCode.CONFLICT, "该邮箱账号已存在");
         }
@@ -63,11 +62,11 @@ public class TenantAdminService {
         return new CreatedAccount(account, delivery.activationUrl(), delivery.mailSent());
     }
 
-    /** 重发服务方账号激活链接：撤销旧令牌，仅本租户未激活且非平台管理员的账号可重发 */
+    /** 重发服务方账号激活链接：撤销旧令牌，仅本租户未激活的普通服务方账号可重发 */
     @Transactional
     public AccountActivationService.Delivery resendAccountActivation(UUID tenantId, UUID actor, UUID userId) {
         AdminAccountRepository.AdminAccount account = accounts.findById(userId, tenantId)
-                .filter(candidate -> candidate.adminLevel() != AdminLevel.PLATFORM_ADMIN)
+                .filter(candidate -> candidate.adminLevel() == null && !candidate.customerAccount())
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "账号不存在"));
         if (account.activated()) {
             throw new BizException(ErrorCode.CONFLICT, "账号已激活，无需重发激活链接");

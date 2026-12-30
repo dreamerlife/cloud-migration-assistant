@@ -94,7 +94,8 @@
                     :disabled="!session.can('MEMBER')"
                     @change="(value: Role) => changeRole(row, value)"
                   >
-                    <el-option v-for="role in ROLES" :key="role" :label="ROLE_NAME[role]" :value="role" />
+                    <el-option v-for="role in ROLES" :key="role" :label="ROLE_NAME[role]" :value="role"
+                      :disabled="role !== 'CUSTOMER' && !row.serviceEligible" />
                   </el-select>
                 </template>
               </el-table-column>
@@ -150,6 +151,11 @@
             <el-option v-for="role in ROLES" :key="role" :label="ROLE_NAME[role]" :value="role" />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="inviteResult?.inviteUrl" label="租户标识">
+          <el-input :model-value="session.tenantId" readonly>
+            <template #append><el-button @click="copy(session.tenantId)">复制</el-button></template>
+          </el-input>
+        </el-form-item>
         <el-form-item v-if="inviteResult?.inviteUrl" label="设置密码链接">
           <el-input :model-value="inviteResult.inviteUrl" readonly>
             <template #append>
@@ -184,6 +190,7 @@
   import AuditPanel from './AuditPanel.vue'
   import IconCheck from '~icons/ri/check-line'
   import { projectApi, type InviteResult, type Member, type ProjectPayload } from '@/api/projects'
+  import { activationLink, copy } from '@/utils/activation'
   import { extractFieldErrors } from '@/api/error'
   import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
@@ -336,25 +343,17 @@
     inviting.value = true
     inviteErrors.value = {}
     try {
-      inviteResult.value = await projectApi.invite(session.projectId, {
+      const result = await projectApi.invite(session.projectId, {
         email: inviteForm.email.trim(),
         role: inviteForm.role
       })
+      inviteResult.value = result.inviteUrl ? { ...result, inviteUrl: activationLink(result.inviteUrl) } : result
       await loadMembers()
     } catch (error) {
       inviteErrors.value = extractFieldErrors(error)
       ElMessage.error(error instanceof Error ? error.message : '邀请失败')
     } finally {
       inviting.value = false
-    }
-  }
-
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard?.writeText(text)
-      ElMessage.success('已复制')
-    } catch {
-      ElMessage.error('复制失败')
     }
   }
 

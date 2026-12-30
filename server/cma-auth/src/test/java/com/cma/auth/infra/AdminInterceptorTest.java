@@ -56,7 +56,7 @@ class AdminInterceptorTest {
     }
 
     private static AuthUser user(AdminLevel level) {
-        return new AuthUser(USER_ID, TENANT_ID, "admin@example.com", "管理员", "hash", 0, null, level);
+        return new AuthUser(USER_ID, TENANT_ID, "admin@example.com", "管理员", "hash", 0, null, level, false);
     }
 
     @AfterEach

@@ -79,7 +79,7 @@ class TenantAdminServiceTest {
 
         when(accounts.findByEmail(TENANT, "dup@example.com")).thenReturn(Optional.of(
                 new AdminAccountRepository.AdminAccount(UUID.randomUUID(), TENANT, "dup@example.com", "已有",
-                        null, true, NOW)));
+                        null, true, NOW, false)));
         BizException duplicate = assertThrows(BizException.class, () ->
                 service.createServiceAccount(TENANT, ACTOR, "dup@example.com", "新账号"));
         assertEquals(ErrorCode.CONFLICT, duplicate.errorCode());
@@ -107,7 +107,7 @@ class TenantAdminServiceTest {
         UUID activatedId = UUID.randomUUID();
         when(accounts.findById(activatedId, TENANT)).thenReturn(Optional.of(
                 new AdminAccountRepository.AdminAccount(activatedId, TENANT, "a@example.com", "已激活",
-                        null, true, NOW)));
+                        null, true, NOW, false)));
         BizException activated = assertThrows(BizException.class, () ->
                 service.resendAccountActivation(TENANT, ACTOR, activatedId));
         assertEquals(ErrorCode.CONFLICT, activated.errorCode());
@@ -115,7 +115,7 @@ class TenantAdminServiceTest {
         UUID platformId = UUID.randomUUID();
         when(accounts.findById(platformId, TENANT)).thenReturn(Optional.of(
                 new AdminAccountRepository.AdminAccount(platformId, TENANT, "p@example.com", "平台",
-                        AdminLevel.PLATFORM_ADMIN, false, NOW)));
+                        AdminLevel.PLATFORM_ADMIN, false, NOW, false)));
         BizException platform = assertThrows(BizException.class, () ->
                 service.resendAccountActivation(TENANT, ACTOR, platformId));
         assertEquals(ErrorCode.NOT_FOUND, platform.errorCode());
@@ -126,7 +126,7 @@ class TenantAdminServiceTest {
         UUID userId = UUID.randomUUID();
         when(accounts.findById(userId, TENANT)).thenReturn(Optional.of(
                 new AdminAccountRepository.AdminAccount(userId, TENANT, "e@example.com", "工程师",
-                        null, false, NOW)));
+                        null, false, NOW, false)));
         when(activations.issueAndSend(TENANT, userId, "e@example.com", "工程师", ACTOR))
                 .thenReturn(new AccountActivationService.Delivery("https://console/invitations/new", true));
 

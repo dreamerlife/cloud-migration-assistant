@@ -141,9 +141,9 @@ class MemberInfraTest {
 
     @Test
     void marksInvitationAccepted() {
-        new MyBatisInvitationRepository(invitationMapper).markAccepted(INVITATION_ID, NOW);
+        new MyBatisInvitationRepository(invitationMapper).markAccepted(TENANT_ID, USER_ID, INVITATION_ID, NOW);
 
-        verify(invitationMapper).markAccepted(INVITATION_ID, NOW);
+        verify(invitationMapper).markAccepted(TENANT_ID, USER_ID, INVITATION_ID, NOW);
     }
 
     @Test

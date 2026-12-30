@@ -9,6 +9,7 @@ export interface AuthUser {
   name: string
   /** 账号级管理身份；普通账号为 null */
   adminLevel: AdminLevel | null
+  customerAccount: boolean
 }
 
 export interface TokenResponse {

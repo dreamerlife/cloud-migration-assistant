@@ -33,7 +33,7 @@
   import { extractFieldErrors } from '@/api/error'
   import { useSession } from '@/stores/session'
   import { loadSession } from '@/stores/bootstrap'
-  import { landingPath } from '@/router/landing'
+  import { loginTarget } from '@/router/landing'
 
   const session = useSession()
   const route = useRoute()
@@ -45,12 +45,6 @@
   const fieldErrors = ref<Record<string, string>>({})
   /** 邮箱存在于多个租户时由后端 40001 的字段错误触发 */
   const needTenant = ref(false)
-
-  function target(): string {
-    const redirect = route.query.redirect
-    if (typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) return redirect
-    return landingPath(session.adminLevel)
-  }
 
   async function submit() {
     if (loading.value) return
@@ -65,7 +59,7 @@
       })
       session.applyTokens(result)
       await loadSession()
-      await router.replace(target())
+      await router.replace(loginTarget(route.query.redirect, session.adminLevel))
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '登录失败'
       fieldErrors.value = extractFieldErrors(error)

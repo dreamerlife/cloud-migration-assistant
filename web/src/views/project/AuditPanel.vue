@@ -5,7 +5,7 @@
     </el-select>
     <el-date-picker v-model="dates" type="daterange" start-placeholder="开始日期" end-placeholder="结束日期" />
     <el-button type="primary" :loading="loading" @click="load(1)">查询</el-button>
-    <el-button :loading="exporting" :disabled="loading || !total" @click="download">导出 CSV</el-button>
+    <el-button v-if="projectId" :loading="exporting" :disabled="loading || !total" @click="download">导出 CSV</el-button>
   </div>
   <el-table v-loading="loading" :data="entries" row-key="id" max-height="480">
     <el-table-column type="expand" width="48">
@@ -35,8 +35,11 @@
   import { auditApi, type AuditEntry, type AuditFilters } from '@/api/audit'
   import { saveBlob } from '@/utils/download'
 
-  const props = defineProps<{ projectId: string }>()
-  const labels: Record<string, string> = {
+  const props = defineProps<{ projectId?: string; management?: 'platform' | 'tenant' }>()
+  const labels: Record<string, string> = props.management ? {
+    TENANT_CREATE: '创建租户', TENANT_ADMIN_ASSIGN: '设置租户管理员', ACCOUNT_CREATE: '开通账号',
+    ACTIVATION_RESEND: '重发激活', ACCOUNT_ACTIVATED: '账号激活', PLATFORM_ADMIN_BOOTSTRAP: '平台管理员初始化'
+  } : {
     LOGIN_SUCCESS: '登录成功', LOGIN_FAILED: '登录失败', INVITATION_ACCEPTED: '接受邀请',
     PROJECT_CREATE: '创建项目', PROJECT_UPDATE: '修改项目', PROJECT_ARCHIVE: '归档项目', PROJECT_UNARCHIVE: '恢复项目',
     MEMBER_INVITE: '邀请成员', MEMBER_ROLE_CHANGE: '变更角色', MEMBER_REMOVE: '移除成员', CREDENTIAL_USE: '使用凭据',
@@ -71,7 +74,10 @@
     loading.value = true
     failed.value = false
     try {
-      const data = await auditApi.list(props.projectId, { ...filters.value, page: next, size })
+      const params = { ...filters.value, page: next, size }
+      const data = props.management === 'platform' ? await auditApi.platform(params)
+        : props.management === 'tenant' ? await auditApi.tenant(params)
+        : await auditApi.list(props.projectId!, params)
       if (id !== request) return
       entries.value = data.items ?? []
       total.value = data.total ?? 0
@@ -87,6 +93,7 @@
   watch(filters, () => void load(1), { immediate: true })
 
   async function download() {
+    if (!props.projectId) return
     exporting.value = true
     try {
       const blob = await auditApi.exportCsv(props.projectId, filters.value)

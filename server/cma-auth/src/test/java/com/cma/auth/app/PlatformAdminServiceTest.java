@@ -112,7 +112,7 @@ class PlatformAdminServiceTest {
                 new Tenant(tenantId, "客户", Tenant.KIND_CUSTOMER, NOW)));
         when(accounts.findById(userId, tenantId)).thenReturn(Optional.of(
                 new AdminAccountRepository.AdminAccount(userId, tenantId, "admin@example.com", "管理员",
-                        AdminLevel.TENANT_ADMIN, false, NOW)));
+                        AdminLevel.TENANT_ADMIN, false, NOW, false)));
         when(activations.issueAndSend(tenantId, userId, "admin@example.com", "管理员", ACTOR))
                 .thenReturn(new AccountActivationService.Delivery("https://console/invitations/new", false));
 
@@ -133,7 +133,7 @@ class PlatformAdminServiceTest {
                 new Tenant(tenantId, "客户", Tenant.KIND_CUSTOMER, NOW)));
         when(accounts.findById(userId, tenantId)).thenReturn(Optional.of(
                 new AdminAccountRepository.AdminAccount(userId, tenantId, "admin@example.com", "管理员",
-                        AdminLevel.TENANT_ADMIN, true, NOW)));
+                        AdminLevel.TENANT_ADMIN, true, NOW, false)));
         BizException activated = assertThrows(BizException.class, () ->
                 service.resendTenantAdminActivation(PLATFORM_TENANT, ACTOR, tenantId, userId));
         assertEquals(ErrorCode.CONFLICT, activated.errorCode());
@@ -148,7 +148,7 @@ class PlatformAdminServiceTest {
         UUID otherUser = UUID.randomUUID();
         when(accounts.findById(otherUser, tenantId)).thenReturn(Optional.of(
                 new AdminAccountRepository.AdminAccount(otherUser, tenantId, "e@example.com", "工程师",
-                        null, false, NOW)));
+                        null, false, NOW, false)));
         BizException nonAdmin = assertThrows(BizException.class, () ->
                 service.resendTenantAdminActivation(PLATFORM_TENANT, ACTOR, tenantId, otherUser));
         assertEquals(ErrorCode.NOT_FOUND, nonAdmin.errorCode());

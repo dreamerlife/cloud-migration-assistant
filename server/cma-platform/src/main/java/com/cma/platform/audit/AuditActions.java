@@ -45,6 +45,8 @@ public final class AuditActions {
     public static final String COLLECT_TASK_RETRY = "COLLECT_TASK_RETRY";
     /** 删除已结束的采集任务（T2-07） */
     public static final String COLLECT_TASK_DELETE = "COLLECT_TASK_DELETE";
+    /** 为存量租户补设首个管理员 */
+    public static final String TENANT_ADMIN_ASSIGN = "TENANT_ADMIN_ASSIGN";
     /** 平台管理员创建客户租户 */
     public static final String TENANT_CREATE = "TENANT_CREATE";
     /** 管理员创建账号（首个租户管理员 / 服务方账号） */
