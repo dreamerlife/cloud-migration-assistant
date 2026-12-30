@@ -218,8 +218,8 @@ public class CollectTaskReportService {
                 continue;
             }
             CleanupResult cleanup = new CleanupResult();
-            reconcileCloudHosts(tenantId, projectId, scope, cleanup);
-            reconcileCloudResources(tenantId, projectId, scope, cleanup);
+            reconcileCloudHosts(tenantId, projectId, scope, cleanup, taskId);
+            reconcileCloudResources(tenantId, projectId, scope, cleanup, taskId);
             recordCleanupAudit(tenantId, projectId, nodeId, taskId, scope, cleanup);
         }
         for (PreparedReport item : prepared) {
@@ -240,9 +240,20 @@ public class CollectTaskReportService {
         }
     }
 
-    /** 清理本次云同步范围内已不存在的云主机，并去除旧版本因 IP 变化产生的重复主机；存在用户保留数据的主机不清理 */
-    private void reconcileCloudHosts(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup) {
+    /**
+     * 清理本次云同步范围内已不存在的云主机，并去除旧版本因 IP 变化产生的重复主机；存在用户保留数据的主机不清理。
+     * 实例采集失败或快照中没有任何实例时跳过清理，避免把空结果当作云上主机已删除。
+     */
+    private void reconcileCloudHosts(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup,
+                                     String taskId) {
         if (scope.failedKinds.contains("instance")) {
+            log.warn("cloud sync host cleanup skipped: instance collection failed provider={} region={} task={}",
+                    scope.provider, scope.region, taskId);
+            return;
+        }
+        if (scope.instanceIps.isEmpty()) {
+            log.warn("cloud sync host cleanup skipped: empty instance snapshot provider={} region={} task={}",
+                    scope.provider, scope.region, taskId);
             return;
         }
         List<HostReportRepository.CloudHostRecord> existing =
@@ -284,19 +295,36 @@ public class CollectTaskReportService {
         }
     }
 
-    private void reconcileCloudResources(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup) {
+    /**
+     * 清理本次同步结果中已不存在的云资源。失败类型不清理；某类型返回空列表时也不清理该类型，
+     * 避免把空结果当作云上资源已全部删除。
+     */
+    private void reconcileCloudResources(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup,
+                                         String taskId) {
         if (cloudSyncService == null) {
             return;
         }
-        scope.resourceIdsByKind.forEach((kind, ids) -> {
-            if (!scope.failedKinds.contains(kind)) {
-                int deleted = cloudSyncService.deleteStaleResources(
-                        tenantId, projectId, scope.provider, scope.region, kind, ids);
-                if (deleted > 0) {
-                    cleanup.deletedResources.put(kind, deleted);
-                }
+        Set<String> skippedEmptyKinds = new LinkedHashSet<>();
+        for (Map.Entry<String, Set<String>> entry : scope.resourceIdsByKind.entrySet()) {
+            String kind = entry.getKey();
+            if (scope.failedKinds.contains(kind)) {
+                continue;
             }
-        });
+            Set<String> ids = entry.getValue();
+            if (ids == null || ids.isEmpty()) {
+                skippedEmptyKinds.add(kind);
+                continue;
+            }
+            int deleted = cloudSyncService.deleteStaleResources(
+                    tenantId, projectId, scope.provider, scope.region, kind, ids);
+            if (deleted > 0) {
+                cleanup.deletedResources.put(kind, deleted);
+            }
+        }
+        if (!skippedEmptyKinds.isEmpty()) {
+            log.warn("cloud sync resource cleanup skipped for empty kind result: provider={} region={} kinds={} task={}",
+                    scope.provider, scope.region, skippedEmptyKinds, taskId);
+        }
     }
 
     private void recordCleanupAudit(UUID tenantId, UUID projectId, UUID nodeId, String taskId,

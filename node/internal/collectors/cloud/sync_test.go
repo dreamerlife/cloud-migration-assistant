@@ -3,6 +3,8 @@ package cloud
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +119,159 @@ func TestSyncCollector_CollectAndRedactLogs(t *testing.T) {
 		if strings.Contains(l, "SUPER-SECRET-SK") {
 			t.Fatalf("secret leaked in log: %s", l)
 		}
+	}
+}
+
+// emptySyncProvider 用于验证空快照/实例失败时的同步失败判定与脱敏日志。
+type emptySyncProvider struct {
+	name      ProviderKind
+	region    string
+	instances []Instance
+	failKind  ResourceKind
+	errMsg    string
+}
+
+func (p *emptySyncProvider) Name() ProviderKind { return p.name }
+func (p *emptySyncProvider) Region() string     { return p.region }
+func (p *emptySyncProvider) Capabilities() Capabilities {
+	return Capabilities{Provider: p.name, Region: p.region}
+}
+func (p *emptySyncProvider) fail(kind ResourceKind) error {
+	if p.failKind == kind {
+		return errors.New(p.errMsg)
+	}
+	return nil
+}
+func (p *emptySyncProvider) ListInstances(context.Context) ([]Instance, error) {
+	if err := p.fail(ResourceInstance); err != nil {
+		return nil, err
+	}
+	return p.instances, nil
+}
+func (p *emptySyncProvider) ListDisks(context.Context) ([]Disk, error) {
+	return []Disk{}, p.fail(ResourceDisk)
+}
+func (p *emptySyncProvider) ListVPCs(context.Context) ([]VPC, error) {
+	return []VPC{}, p.fail(ResourceVPC)
+}
+func (p *emptySyncProvider) ListSubnets(context.Context) ([]Subnet, error) {
+	return []Subnet{}, p.fail(ResourceSubnet)
+}
+func (p *emptySyncProvider) ListSecurityGroups(context.Context) ([]SecurityGroup, error) {
+	return []SecurityGroup{}, p.fail(ResourceSecurityGroup)
+}
+func (p *emptySyncProvider) ListLoadBalancers(context.Context) ([]LoadBalancer, error) {
+	return []LoadBalancer{}, p.fail(ResourceLoadBalancer)
+}
+func (p *emptySyncProvider) ListEIPs(context.Context) ([]EIP, error) {
+	return []EIP{}, p.fail(ResourceEIP)
+}
+func (p *emptySyncProvider) ListBuckets(context.Context) ([]Bucket, error) {
+	return []Bucket{}, p.fail(ResourceBucket)
+}
+func (p *emptySyncProvider) QueryMetrics(context.Context, MetricQuery) ([]MetricSeries, error) {
+	return nil, p.fail("metrics")
+}
+
+func TestSyncCollector_EmptySnapshotWithErrorFailsAndLogsRedactedKind(t *testing.T) {
+	ak := "AK-SECRET-EMPTY-123"
+	sk := "SK-SECRET-EMPTY-456"
+	var logs []string
+	collector := NewSyncCollector(SyncOptions{
+		Credentials: fakeCredLookup{cred: Credential{Type: "cloud_ak_sk", AccessKey: ak, SecretKey: sk}},
+		Factories: map[ProviderKind]ProviderFactory{
+			ProviderCtyun: func(creds Credentials, opts Options) (Provider, error) {
+				return &emptySyncProvider{name: creds.Provider, region: creds.Region, failKind: ResourceBucket,
+					errMsg: "RegionNotOrdered for AK=" + ak + " SK=" + sk}, nil
+			},
+		},
+		Logf: func(format string, args ...any) {
+			logs = append(logs, fmt.Sprintf(format, args...))
+		},
+	})
+	req := executor.Request{Target: "ctyun:200000002401", CredentialAlias: "ct-ro", PerfDays: 14}
+	sess, err := collector.Open(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	res, err := collector.Collect(context.Background(), req, sess, nil)
+	if err == nil {
+		t.Fatal("expected empty snapshot with collection errors to fail")
+	}
+	if !strings.Contains(err.Error(), "empty snapshot") || !strings.Contains(err.Error(), "bucket=") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.Contains(err.Error(), ak) || strings.Contains(err.Error(), sk) {
+		t.Fatalf("credentials leaked in error: %v", err)
+	}
+	if len(res.Hosts) != 1 {
+		t.Fatalf("expected summary host record retained with failed result, got %+v", res.Hosts)
+	}
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "kind=bucket") || !strings.Contains(joined, "RegionNotOrdered") {
+		t.Fatalf("expected per-kind error log, got: %s", joined)
+	}
+	if !strings.Contains(joined, "collected empty snapshot") {
+		t.Fatalf("expected empty snapshot warning log, got: %s", joined)
+	}
+	if strings.Contains(joined, ak) || strings.Contains(joined, sk) {
+		t.Fatalf("credentials leaked in logs: %s", joined)
+	}
+}
+
+func TestSyncCollector_InstanceFailureFailsEvenWithPartialData(t *testing.T) {
+	var logs []string
+	collector := NewSyncCollector(SyncOptions{
+		Credentials: fakeCredLookup{cred: Credential{Type: "cloud_ak_sk", AccessKey: "ak", SecretKey: "sk"}},
+		Factories: map[ProviderKind]ProviderFactory{
+			ProviderAliyun: func(creds Credentials, opts Options) (Provider, error) {
+				return &emptySyncProvider{name: creds.Provider, region: creds.Region, instances: []Instance{{ID: "i-1"}},
+					failKind: ResourceInstance, errMsg: "permission denied"}, nil
+			},
+		},
+		Logf: func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
+	})
+	req := executor.Request{Target: "aliyun:cn-hangzhou", CredentialAlias: "ali-ro", PerfDays: 14}
+	sess, _ := collector.Open(context.Background(), req)
+	defer func() { _ = sess.Close() }()
+
+	_, err := collector.Collect(context.Background(), req, sess, nil)
+	if err == nil || !strings.Contains(err.Error(), "instance collection failed") {
+		t.Fatalf("expected instance failure error, got %v", err)
+	}
+	if !strings.Contains(strings.Join(logs, "\n"), "kind=instance") {
+		t.Fatalf("expected instance error log, got: %v", logs)
+	}
+}
+
+func TestSyncCollector_PartialResourceErrorWithDataStillSucceeds(t *testing.T) {
+	var logs []string
+	collector := NewSyncCollector(SyncOptions{
+		Credentials: fakeCredLookup{cred: Credential{Type: "cloud_ak_sk", AccessKey: "ak", SecretKey: "sk"}},
+		Factories: map[ProviderKind]ProviderFactory{
+			ProviderAliyun: func(creds Credentials, opts Options) (Provider, error) {
+				return &emptySyncProvider{name: creds.Provider, region: creds.Region,
+					instances: []Instance{{ID: "i-1", Name: "web", Region: creds.Region, PrivateIPs: []string{"10.0.0.5"}}},
+					failKind:  ResourceBucket, errMsg: "not supported"}, nil
+			},
+		},
+		Logf: func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
+	})
+	req := executor.Request{Target: "aliyun:cn-hangzhou", CredentialAlias: "ali-ro", PerfDays: 14}
+	sess, _ := collector.Open(context.Background(), req)
+	defer func() { _ = sess.Close() }()
+
+	res, err := collector.Collect(context.Background(), req, sess, nil)
+	if err != nil {
+		t.Fatalf("partial resource error with instance data should not fail sync: %v", err)
+	}
+	if len(res.Hosts) != 1 {
+		t.Fatalf("expected host record, got %+v", res.Hosts)
+	}
+	if !strings.Contains(strings.Join(logs, "\n"), "kind=bucket") {
+		t.Fatalf("expected bucket error log, got: %v", logs)
 	}
 }
 

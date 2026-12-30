@@ -331,7 +331,7 @@ class CollectTaskReportServiceTest {
         verify(hosts).deleteHost(TENANT, PROJECT, duplicateId);
         verify(hosts, never()).deleteHost(TENANT, PROJECT, currentId);
         verify(hosts, never()).deleteHost(TENANT, PROJECT, mixedId);
-        verify(cloudSync).deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "disk", Set.of());
+        verify(cloudSync, never()).deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "disk", Set.of());
         verify(cloudSync).deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "vpc", Set.of("vpc-1"));
         verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.9", "ecs-1", HostSource.CLOUD_API, payload, NOW);
         verify(detection).recompute(TENANT, PROJECT, HOST_ID);
@@ -343,11 +343,11 @@ class CollectTaskReportServiceTest {
         AuditService audit = mock(AuditService.class);
         service.setCloudSyncService(cloudSync);
         service.setAuditService(audit);
-        String payload = "{\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true},"
-                + "\"cloud_resources\":{\"disks\":[]}}";
+        String payload = "{\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-1\"},"
+                + "\"cloud_resources\":{\"disks\":[{\"id\":\"d-1\",\"name\":\"sys\"}]}}";
         when(cloudSync.ingestFromHostPayload(TENANT, PROJECT, payload, NOW)).thenReturn(Optional.of(
-                new CloudSyncService.CloudPayload("aliyun", "cn-hangzhou", null, true, true,
-                        Map.of("disk", Set.of()), Set.of())));
+                new CloudSyncService.CloudPayload("aliyun", "cn-hangzhou", "i-1", false, true,
+                        Map.of("disk", Set.of("d-1")), Set.of())));
         UUID protectedId = UUID.randomUUID();
         UUID staleId = UUID.randomUUID();
         when(hosts.findCloudHosts(TENANT, PROJECT, "aliyun", "cn-hangzhou")).thenReturn(List.of(
@@ -357,11 +357,11 @@ class CollectTaskReportServiceTest {
                         List.of(HostSource.CLOUD_API))));
         when(hosts.hasRetainedHostData(TENANT, PROJECT, protectedId)).thenReturn(true);
         when(hosts.hasRetainedHostData(TENANT, PROJECT, staleId)).thenReturn(false);
-        when(cloudSync.deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "disk", Set.of()))
+        when(cloudSync.deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "disk", Set.of("d-1")))
                 .thenReturn(2);
 
         service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
-                List.of(new HostReport("", "aliyun-cn-hangzhou-summary", "cloud_api", payload, NOW)));
+                List.of(new HostReport("10.0.0.9", "ecs-1", "cloud_api", payload, NOW)));
 
         verify(hosts, never()).deleteHost(TENANT, PROJECT, protectedId);
         verify(hosts).deleteHost(TENANT, PROJECT, staleId);
@@ -372,6 +372,25 @@ class CollectTaskReportServiceTest {
         assertEquals(1, detail.getValue().get("deletedHosts"));
         assertEquals(1, detail.getValue().get("retainedHosts"));
         assertEquals(Map.of("disk", 2), detail.getValue().get("deletedResources"));
+    }
+
+    @Test
+    void cloudBatchSkipsCleanupForEmptySnapshot() {
+        CloudSyncService cloudSync = mock(CloudSyncService.class);
+        service.setCloudSyncService(cloudSync);
+        String payload = "{\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true},"
+                + "\"cloud_resources\":{\"disks\":[],\"vpcs\":[]}}";
+        when(cloudSync.ingestFromHostPayload(TENANT, PROJECT, payload, NOW)).thenReturn(Optional.of(
+                new CloudSyncService.CloudPayload("aliyun", "cn-hangzhou", null, true, true,
+                        Map.of("disk", Set.of(), "vpc", Set.of()), Set.of())));
+
+        service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
+                List.of(new HostReport("", "aliyun-cn-hangzhou-summary", "cloud_api", payload, NOW)));
+
+        verify(hosts, never()).findCloudHosts(any(), any(), any(), any());
+        verify(hosts, never()).deleteHost(any(), any(), any());
+        verify(cloudSync, never()).deleteStaleResources(any(), any(), any(), any(), any(), any());
+        verify(hosts, never()).saveHost(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

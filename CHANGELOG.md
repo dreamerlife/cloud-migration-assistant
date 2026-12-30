@@ -4,6 +4,9 @@
 
 ## [未发布]
 
+### 修复（云 API 同步空快照保护）
+- **云 API 同步空结果不再当作成功或触发清理** 节点 `SyncCollector` 对实例采集失败，或整份快照为空（无实例且各资源集合为空）但存在采集错误时返回失败（失败详情含按资源类型脱敏后的错误摘要），任务状态不再显示 `completed`；同时逐项输出脱敏日志 `cloud sync resource error: ... kind=<kind> error=<reason>` 与 `cloud sync warning: ... collected empty snapshot`，部分资源类型失败但已采到实例/资源时仍保持成功并记录错误日志。控制台对账清理增加保护：实例采集失败或快照无任何实例时跳过陈旧主机清理，某资源类型本次返回空数组或失败时跳过该类型的陈旧资源清理，并输出服务端跳过告警日志；仅非空且无错误的结果参与陈旧数据清理。更新 `CollectTaskReportServiceTest`（新增空快照跳过清理用例）、`CloudSyncIT`（空摘要保留主机/资源、导入资源保留）与 Go `sync_test.go`（空快照带错误失败、实例失败失败、部分资源错误仍成功及脱敏日志断言）；同步 `docs/protocol/node-v1.md`、`docs/api/endpoints.md` 与 `CHANGELOG.md`。
+
 ### 修复（管理员开户与项目成员）
 
 - 补齐私有化和离线部署的平台管理员初始化，支持存量租户补设首位管理员。平台与租户分别提供管理审计查询。
