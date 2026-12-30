@@ -16,5 +16,7 @@ public interface InvitationRepository {
     /** 令牌摘要全库唯一；已过期或已接受的邀请同样返回，由调用方判断 */
     Optional<Invitation> findByTokenHash(String tokenHash);
 
-    void markAccepted(UUID invitationId, Instant acceptedAt);
+    int markAccepted(UUID tenantId, UUID userId, UUID invitationId, Instant acceptedAt);
+
+    int revokeActive(UUID tenantId, UUID userId, Instant revokedAt);
 }

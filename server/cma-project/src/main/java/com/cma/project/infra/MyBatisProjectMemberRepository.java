@@ -32,7 +32,7 @@ public class MyBatisProjectMemberRepository implements ProjectMemberRepository {
     public List<ProjectMember> findByProject(UUID projectId) {
         return mapper.selectMembers(projectId).stream()
                 .map(row -> new ProjectMember(row.getUserId(), row.getEmail(), row.getName(),
-                        Role.valueOf(row.getRole()), row.getPasswordHash() != null))
+                        Role.valueOf(row.getRole()), row.getPasswordHash() != null, row.isServiceEligible()))
                 .toList();
     }
 
@@ -49,5 +49,10 @@ public class MyBatisProjectMemberRepository implements ProjectMemberRepository {
     @Override
     public long countByRole(UUID projectId, Role role) {
         return mapper.countByRole(projectId, role.name());
+    }
+
+    @Override
+    public boolean canServe(UUID tenantId, UUID userId) {
+        return mapper.canServe(tenantId, userId);
     }
 }

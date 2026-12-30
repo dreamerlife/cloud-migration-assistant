@@ -49,11 +49,25 @@ public class AuditQueryService {
     public PageResult<AuditLogEntry> query(UUID projectId, String action, Instant from, Instant to, PageQuery page) {
         List<Object> params = new ArrayList<>();
         String where = where(projectId, action, from, to, params);
+        return readPage(where, params, page);
+    }
+
+    /** 管理身份所在租户的非项目管理动作，不混入项目审计或登录事件。 */
+    public PageResult<AuditLogEntry> management(String action, Instant from, Instant to, PageQuery page) {
+        List<Object> params = new ArrayList<>();
+        String where = tenantWhere(params) + " and project_id is null and action in (?, ?, ?, ?, ?, ?)";
+        params.addAll(List.of(AuditActions.TENANT_CREATE, AuditActions.TENANT_ADMIN_ASSIGN,
+                AuditActions.ACCOUNT_CREATE, AuditActions.ACTIVATION_RESEND,
+                AuditActions.ACCOUNT_ACTIVATED, AuditActions.PLATFORM_ADMIN_BOOTSTRAP));
+        return readPage(filtered(where, action, from, to, params), params, page);
+    }
+
+    private PageResult<AuditLogEntry> readPage(String where, List<Object> params, PageQuery page) {
         long total = jdbc.queryForObject(COUNT + where, Long.class, params.toArray());
         List<Object> pageParams = new ArrayList<>(params);
         pageParams.add(page.size());
         pageParams.add(page.offset());
-        List<AuditLogEntry> items = jdbc.query(SELECT_COLUMNS + where + " order by created_at desc limit ? offset ?",
+        List<AuditLogEntry> items = jdbc.query(SELECT_COLUMNS + where + " order by created_at desc, id desc limit ? offset ?",
                 rowMapper, pageParams.toArray());
         return PageResult.of(items, total, page);
     }
@@ -72,16 +86,25 @@ public class AuditQueryService {
      * 租户取自请求上下文，缺失视为未登录。
      */
     static String where(UUID projectId, String action, Instant from, Instant to, List<Object> params) {
+        String base = tenantWhere(params);
+        if (projectId == null) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "缺少项目标识");
+        }
+        params.add(projectId);
+        return filtered(base + " and project_id = ?", action, from, to, params);
+    }
+
+    private static String tenantWhere(List<Object> params) {
         String tenantId = TenantContext.tenantId();
         if (tenantId == null || tenantId.isBlank()) {
             throw new BizException(ErrorCode.UNAUTHORIZED);
         }
-        if (projectId == null) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "缺少项目标识");
-        }
-        StringBuilder where = new StringBuilder(" where tenant_id = ? and project_id = ?");
         params.add(UUID.fromString(tenantId));
-        params.add(projectId);
+        return " where tenant_id = ?";
+    }
+
+    private static String filtered(String base, String action, Instant from, Instant to, List<Object> params) {
+        StringBuilder where = new StringBuilder(base);
         if (action != null && !action.isBlank()) {
             where.append(" and action = ?");
             params.add(action.trim());

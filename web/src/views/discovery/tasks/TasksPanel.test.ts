@@ -183,6 +183,42 @@ describe('采集任务面板', () => {
     expect(wrapper.text()).toContain('新增任务')
   })
 
+  it('从 WinRM 未开启的失败行转到单机命令', async () => {
+    const task = makeTask({ method: 'winrm', status: 'failed',
+      failures: [{ target: 'win-01', reason: 'winrm_disabled', detail: '' }] })
+    taskApi.list.mockResolvedValue({ items: [task], total: 1 })
+    taskApi.detail.mockResolvedValue(task)
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await button(wrapper, '详情').trigger('click')
+    await flushPromises()
+    await button(wrapper, '改用 Agent').trigger('click')
+    await flushPromises()
+    expect(screenText(wrapper)).toContain('生成命令')
+    expect(screenText(wrapper)).toContain('win-01')
+    expect(taskApi.retry).not.toHaveBeenCalled()
+  })
+
+  it('重试时只提交选中的主机与新凭据', async () => {
+    const task = makeTask({ status: 'failed', failures: ['a', 'b'].map(target =>
+      ({ target, reason: 'credential_invalid', detail: '' })) })
+    taskApi.list.mockResolvedValue({ items: [task], total: 1 })
+    credentialApi.list.mockResolvedValue([{ nodeId: task.nodeId, type: 'ssh_key', alias: 'new' }])
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await button(wrapper, '重试').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.getComponent({ name: 'RetryDialog' })
+    dialog.getComponent({ name: 'ElCheckboxGroup' }).vm.$emit('update:modelValue', ['b'])
+    expect(button(wrapper, '确认重试').attributes('disabled')).toBeDefined()
+    dialog.getComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'new')
+    await flushPromises()
+    expect(button(wrapper, '确认重试').attributes('disabled')).toBeUndefined()
+    await button(wrapper, '确认重试').trigger('click')
+    await flushPromises()
+    expect(taskApi.retry).toHaveBeenCalledWith('p1', task.id, { targets: ['b'], credentialAlias: 'new' })
+  })
+
   it('查看详情展示失败原因并重试失败主机', async () => {
     const failed = makeTask({
       status: 'failed',
@@ -191,6 +227,7 @@ describe('采集任务面板', () => {
     })
     taskApi.list.mockResolvedValue({ items: [failed], total: 1, page: 1, size: 20 })
     taskApi.detail.mockResolvedValue(failed)
+    credentialApi.list.mockResolvedValue([{ alias: 'prod-ssh', nodeId: failed.nodeId, type: 'ssh_password' }])
     const { wrapper } = mountPanel()
     await flushPromises()
 
@@ -207,7 +244,10 @@ describe('采集任务面板', () => {
     await button(wrapper, '重试').trigger('click')
     await flushPromises()
 
-    expect(taskApi.retry).toHaveBeenCalledWith('p1', 't1')
+    expect(taskApi.retry).not.toHaveBeenCalled()
+    await button(wrapper, '确认重试').trigger('click')
+    await flushPromises()
+    expect(taskApi.retry).toHaveBeenCalledWith('p1', 't1', { targets: ['10.0.0.2'], credentialAlias: 'prod-ssh' })
     expect(message.success).toHaveBeenCalledWith('已创建重试任务')
     expect(taskApi.list).toHaveBeenCalledTimes(1)
   })

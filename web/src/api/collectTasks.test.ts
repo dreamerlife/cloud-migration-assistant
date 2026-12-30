@@ -43,8 +43,9 @@ describe('采集任务接口', () => {
   })
 
   it('重试失败主机与取消任务', async () => {
-    await taskApi.retry('p1', 't1')
-    expect(http.post).toHaveBeenCalledWith('/projects/p1/collect-tasks/t1/retry')
+    const payload = { targets: ['web-01'], credentialAlias: 'replacement' }
+    await taskApi.retry('p1', 't1', payload)
+    expect(http.post).toHaveBeenCalledWith('/projects/p1/collect-tasks/t1/retry', payload)
 
     await taskApi.cancel('p1', 't1')
     expect(http.post).toHaveBeenLastCalledWith('/projects/p1/collect-tasks/t1/cancel')

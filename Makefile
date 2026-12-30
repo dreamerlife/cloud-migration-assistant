@@ -31,6 +31,7 @@ lint: proto
 
 test-scripts:
 	@bash scripts/test/dev-check_test.sh
+	@bash scripts/test/provisioning-compose_test.sh
 	@python3 -m unittest discover -s deploy/testlab/tests -p 'test_*.py'
 
 infra:

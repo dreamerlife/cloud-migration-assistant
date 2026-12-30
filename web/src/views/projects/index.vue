@@ -4,7 +4,7 @@
     <el-card shadow="never" class="art-table-card">
       <div class="flex-cb mb-3">
         <h3 class="m-0 text-base font-600">项目列表</h3>
-        <el-button type="primary" @click="openCreate">新建项目</el-button>
+        <el-button v-if="!session.customerAccount && session.adminLevel !== 'PLATFORM_ADMIN'" type="primary" @click="openCreate">新建项目</el-button>
       </div>
 
       <el-table v-loading="loading" :data="session.projects" @row-click="enter">

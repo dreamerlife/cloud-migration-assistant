@@ -4,6 +4,24 @@
 
 ## [未发布]
 
+### 修复（云 API 同步空快照保护）
+- **云 API 同步空结果不再当作成功或触发清理** 节点 `SyncCollector` 对实例采集失败，或整份快照为空（无实例且各资源集合为空）但存在采集错误时返回失败（失败详情含按资源类型脱敏后的错误摘要），任务状态不再显示 `completed`；同时逐项输出脱敏日志 `cloud sync resource error: ... kind=<kind> error=<reason>` 与 `cloud sync warning: ... collected empty snapshot`，部分资源类型失败但已采到实例/资源时仍保持成功并记录错误日志。控制台对账清理增加保护：实例采集失败或快照无任何实例时跳过陈旧主机清理，某资源类型本次返回空数组或失败时跳过该类型的陈旧资源清理，并输出服务端跳过告警日志；仅非空且无错误的结果参与陈旧数据清理。更新 `CollectTaskReportServiceTest`（新增空快照跳过清理用例）、`CloudSyncIT`（空摘要保留主机/资源、导入资源保留）与 Go `sync_test.go`（空快照带错误失败、实例失败失败、部分资源错误仍成功及脱敏日志断言）；同步 `docs/protocol/node-v1.md`、`docs/api/endpoints.md` 与 `CHANGELOG.md`。
+
+### 修复（管理员开户与项目成员）
+
+- 补齐私有化和离线部署的平台管理员初始化，支持存量租户补设首位管理员。平台与租户分别提供管理审计查询。
+- 首次设密仅可成功一次，隔离项目邀请和账号激活。客户账号只允许授予客户角色，保留已有项目成员关系。仅激活后的服务方账号可以获得新的服务方角色或创建项目。
+- 修正管理员首页跳转、邮件发送状态、激活链接及复制提示，支持复制租户标识，保护邀请路径日志。
+
+### 新增（平台/租户管理员开通账号闭环）
+- **平台管理员、租户管理员与服务方账号开通** 新增账号级管理身份 `app_user.admin_level`（`PLATFORM_ADMIN` / `TENANT_ADMIN`，与项目角色正交）与 `tenant.kind`（`platform` 平台保留租户 / `customer` 客户租户，平台租户唯一）；新增独立 `account_activation` 表（SHA-256 摘要、7 天有效、一次性、重发撤销旧令牌，不启用 RLS 并加入租户插件放行清单，不改造 `invitation`）；Flyway `V23__admin_account_provisioning.sql`。新增 `@RequireAdmin` 与 `AdminInterceptor`（每次请求按 `principal.userId + principal.tenantId` 从数据库校验管理身份）。平台管理员接口：查看客户租户列表、创建租户及首个租户管理员、重发未激活租户管理员激活链接；租户管理员接口（租户只取自登录主体）：查看本租户账号、开通服务方账号、重发未激活账号激活链接；两类账号统一复用 `POST /api/v1/auth/invitations/{token}/accept` 设置密码并直接登录，返回 `UserResponse.adminLevel`；`MemberService` 拒绝按邮箱直接邀请新服务方成员的提示改为产品级文案「服务方成员需由管理员先开通账号后再邀请」。首次部署支持环境变量幂等 Bootstrap 创建平台管理员（存在平台管理员即跳过，弱密码/非法邮箱启动失败，日志不输出密码；compose/Helm/配置文档同步）；管理操作写审计 `TENANT_CREATE`、`ACCOUNT_CREATE`、`ACTIVATION_RESEND`、`ACCOUNT_ACTIVATED`、`PLATFORM_ADMIN_BOOTSTRAP`。前端新增「租户管理」与「账号管理」页面、管理员菜单/路由守卫与登录/激活后按管理身份跳转、激活结果展示与复制激活链接；同步 OpenAPI、数据库与配置文档、`CHANGELOG.md`。本期不包含已激活账号密码找回（运维处置见配置文档）。
+
+### 修复（控制台功能入口）
+
+- 资源清单与主机详情支持停止或卸载 Agent 及查看回执，性能曲线显示采样失败次数和停止原因。新增云资源页签，覆盖云盘、VPC、子网、安全组、负载均衡和弹性公网 IP。
+- 项目设置可查看数据保留期，按操作和日期查询审计日志、展开详情及导出 CSV。
+- 采集任务允许选择失败目标和替换凭据后重试，管理凭据可直接新增。WinRM 未开启时可切换到 Agent 一键安装，可修改控制台地址，批量下发后可直接查看安装或回退任务。
+
 ### 修复（Windows Agent 批量安装兼容）
 - **Windows Agent 批量安装摘要校验兼容 PowerShell 4.0（T3-02、B-06、D-03）** 节点 `agentinstall` 的 Windows 安装命令改为先把安装脚本写入临时文件再用 `Get-FileHash -Algorithm SHA256 -LiteralPath` 校验摘要，响应头 `X-Content-SHA256` 为数组时取首值，`finally` 清理临时文件；不再使用 `Get-FileHash -InputStream` 与直接比较响应头数组，避免 Windows Server 2012 R2 等 PowerShell 4.0 环境摘要校验失败导致安装退出码 1，与 Java 生成的一键安装命令保持一致；补充 Go 命令构造断言。
 

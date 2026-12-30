@@ -1,5 +1,7 @@
 // PRD 2.1，权限码与后端 com.cma.common.Permission 一致
 export type Role = 'ENGINEER' | 'ARCHITECT' | 'PM' | 'CUSTOMER'
+/** 账号级管理身份（与项目角色正交） */
+export type AdminLevel = 'PLATFORM_ADMIN' | 'TENANT_ADMIN'
 export type Perm = 'TASK' | 'MIGRATION' | 'VIEW' | 'ADJUST' | 'FREEZE' | 'SURVEY' | 'MEMBER' | 'WORKBENCH'
 
 export const ROLES: Role[] = ['ENGINEER', 'ARCHITECT', 'PM', 'CUSTOMER']

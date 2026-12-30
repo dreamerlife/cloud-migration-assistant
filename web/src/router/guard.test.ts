@@ -72,6 +72,34 @@ describe('路由守卫', () => {
     expect(router.currentRoute.value.name).toBe('help')
   })
 
+  it('管理员路由按账号管理身份放行，其他身份跳转使用说明', async () => {
+    const session = signIn()
+    session.adminLevel = 'PLATFORM_ADMIN'
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/platform/tenants')
+    expect(router.currentRoute.value.name).toBe('platform-tenants')
+    await router.push('/tenant/accounts')
+    expect(router.currentRoute.value.name).toBe('help')
+
+    session.adminLevel = 'TENANT_ADMIN'
+    await router.push('/tenant/accounts')
+    expect(router.currentRoute.value.name).toBe('tenant-accounts')
+    await router.push('/platform/tenants')
+    expect(router.currentRoute.value.name).toBe('help')
+
+    session.adminLevel = null
+    await router.push('/platform/tenants')
+    expect(router.currentRoute.value.name).toBe('help')
+  })
+
+  it('已登录平台管理员访问登录页跳转租户管理', async () => {
+    const session = signIn()
+    session.adminLevel = 'PLATFORM_ADMIN'
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/login')
+    expect(router.currentRoute.value.fullPath).toBe('/platform/tenants')
+  })
+
   it('beforeGuard 在权限判断前执行', async () => {
     const session = useSession()
     session.setToken('t')

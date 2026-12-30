@@ -209,8 +209,8 @@ export const taskApi = {
     http.get<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}`),
   create: (projectId: string, payload: CollectTaskPayload) =>
     http.post<CollectTask>(`/projects/${projectId}/collect-tasks`, payload),
-  retry: (projectId: string, taskId: string) =>
-    http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/retry`),
+  retry: (projectId: string, taskId: string, payload: components['schemas']['RetryRequest']) =>
+    http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/retry`, payload),
   cancel: (projectId: string, taskId: string) =>
     http.post<CollectTask>(`/projects/${projectId}/collect-tasks/${taskId}/cancel`),
   remove: (projectId: string, taskId: string) =>

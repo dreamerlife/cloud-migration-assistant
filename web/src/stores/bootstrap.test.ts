@@ -34,6 +34,14 @@ describe('会话加载与退出', () => {
     expect(session.role).toBe('PM')
   })
 
+  it('loadSession 写入账号管理身份', async () => {
+    authApi.me.mockResolvedValue(makeUser({ adminLevel: 'TENANT_ADMIN' }))
+    const session = useSession()
+    await loadSession()
+    expect(session.adminLevel).toBe('TENANT_ADMIN')
+    expect(session.isTenantAdmin).toBe(true)
+  })
+
   it('loadSession 失败时不抛出，保持原状态', async () => {
     authApi.me.mockRejectedValue(new Error('未登录'))
     const session = useSession()

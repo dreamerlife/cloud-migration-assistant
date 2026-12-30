@@ -13,7 +13,8 @@ function menuNames(role: Role | '', options: { archived?: boolean; frozen?: bool
     session.hasFrozenVersion = !!options.frozen
   }
   return visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), {
-    hasProject: !!session.projectId
+    hasProject: !!session.projectId,
+    adminLevel: session.adminLevel
   }).map((route) => String(route.name))
 }
 
@@ -71,6 +72,22 @@ describe('菜单按角色过滤（PRD 2.1、PJ-04）', () => {
 
   it('未选择项目时只保留项目列表与使用说明', () => {
     expect(menuNames('')).toEqual(['projects', 'help'])
+  })
+
+  it('平台管理员只看到租户管理，租户管理员只看到账号管理', () => {
+    const session = useSession()
+    session.setToken('t')
+    session.adminLevel = 'PLATFORM_ADMIN'
+    expect(visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), {
+      hasProject: false,
+      adminLevel: session.adminLevel
+    }).map((route) => String(route.name))).toEqual(['platform-tenants', 'projects', 'help'])
+
+    session.adminLevel = 'TENANT_ADMIN'
+    expect(visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), {
+      hasProject: false,
+      adminLevel: session.adminLevel
+    }).map((route) => String(route.name))).toEqual(['tenant-accounts', 'projects', 'help'])
   })
 
   it('isHide 菜单始终隐藏，子菜单全部被过滤时父菜单不保留', () => {

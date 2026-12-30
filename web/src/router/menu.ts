@@ -1,5 +1,5 @@
 import type { RouteRecordRaw } from 'vue-router'
-import type { Perm } from '@/types/role'
+import type { AdminLevel, Perm } from '@/types/role'
 
 export type CanFn = (perm: Perm) => boolean
 
@@ -8,6 +8,8 @@ export type CanFn = (perm: Perm) => boolean
  * meta.icon 为 Iconify Remix 图标名（ri:*），由布局外壳渲染。
  */
 export const menuRoutes: RouteRecordRaw[] = [
+  { path: 'platform/tenants', name: 'platform-tenants', component: () => import('@/views/platform/tenants/index.vue'), meta: { title: '租户管理', icon: 'ri:building-2-line', admin: 'PLATFORM_ADMIN' } },
+  { path: 'tenant/accounts', name: 'tenant-accounts', component: () => import('@/views/tenant/accounts/index.vue'), meta: { title: '账号管理', icon: 'ri:user-add-line', admin: 'TENANT_ADMIN' } },
   { path: '', name: 'dashboard', component: () => import('@/views/dashboard/index.vue'), meta: { title: '工作台', icon: 'ri:dashboard-line', perm: 'WORKBENCH', requiresProject: true } },
   { path: 'discovery-tasks', name: 'discovery-tasks', component: () => import('@/views/discovery/tasks/index.vue'), meta: { title: '采集任务', icon: 'ri:radar-line', perm: 'WORKBENCH', requiresProject: true } },
   { path: 'discovery-inventory', name: 'discovery-inventory', component: () => import('@/views/discovery/inventory/index.vue'), meta: { title: '资源清单', icon: 'ri:server-line', perm: 'VIEW', requiresProject: true } },
@@ -28,12 +30,14 @@ export const menuRoutes: RouteRecordRaw[] = [
 export function visibleMenus(
   routes: RouteRecordRaw[],
   can: CanFn,
-  options: { hasProject?: boolean } = {}
+  options: { hasProject?: boolean; adminLevel?: AdminLevel | null } = {}
 ): RouteRecordRaw[] {
   const result: RouteRecordRaw[] = []
   for (const route of routes) {
     if (route.meta?.isHide) continue
     if (route.meta?.requiresProject && options.hasProject === false) continue
+    const admin = route.meta?.admin as AdminLevel | undefined
+    if (admin && options.adminLevel !== admin) continue
     const perm = route.meta?.perm as Perm | undefined
     if (perm && !can(perm)) continue
     if (route.children?.length) {

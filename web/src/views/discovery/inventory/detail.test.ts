@@ -129,6 +129,19 @@ describe('资源详情页', () => {
     })
   })
 
+  it('Agent 主机展示控制入口和采样异常信息', async () => {
+    hostApi.detail.mockResolvedValue({ ...makeDetail(), sampling: {
+      status: 'stopped', method: 'winrm', failureCount: 3, failureReason: 'connect_timeout', stopReason: 'agent_takeover'
+    } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Agent 控制')
+    await openTab(wrapper, '性能曲线')
+    expect(wrapper.text()).toContain('连接超时')
+    expect(wrapper.text()).toContain('Agent 接管')
+    expect(wrapper.text()).toContain('失败次数')
+  })
+
   it('按路由参数加载主机详情并展示概览、字段来源与页签', async () => {
     const { wrapper } = mountView()
     await flushPromises()

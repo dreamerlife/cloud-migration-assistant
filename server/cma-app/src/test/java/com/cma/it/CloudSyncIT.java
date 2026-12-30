@@ -520,15 +520,18 @@ class CloudSyncIT extends IntegrationTestBase {
                         + " and resource_id = 'vpc-1'", String.class, projectUuid));
         assertEquals("new-vpc", vpcName);
 
-        // 云上实例与资源均已不存在：地域摘要空集合触发清理
+        // 空快照（无实例、空资源集合）不再触发清理：保留现有主机、快照与云资源
         String empty = "{"
                 + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true},"
                 + "\"cloud_resources\":{\"disks\":[],\"vpcs\":[]}}";
         sendHostBatch(node, 3, cloudRecord("", "aliyun-cn-hangzhou-summary", empty));
 
-        assertEquals(0, countRows("host", "project_id = ?", projectUuid));
-        assertEquals(0, countRows("host_snapshot", "tenant_id = ? and host_id = ?", manager.tenantId(), hostId));
-        assertEquals(0, countRows("cloud_resource", "project_id = ? and provider = 'aliyun'", projectUuid));
+        assertEquals(1, countRows("host", "project_id = ?", projectUuid));
+        assertEquals(2, countRows("host_snapshot", "tenant_id = ? and host_id = ?", manager.tenantId(), hostId));
+        assertEquals(1, countRows("cloud_resource",
+                "project_id = ? and resource_kind = 'disk' and resource_id = 'd-new'", projectUuid));
+        assertEquals(1, countRows("cloud_resource",
+                "project_id = ? and resource_kind = 'vpc' and resource_id = 'vpc-1'", projectUuid));
     }
 
     @Test
@@ -560,15 +563,20 @@ class CloudSyncIT extends IntegrationTestBase {
             return null;
         });
 
-        String empty = "{\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"summary\":true},"
-                + "\"cloud_resources\":{\"disks\":[],\"buckets\":[]}}";
-        sendHostBatch(node, 2, cloudRecord("", "aliyun-cn-hangzhou-summary", empty));
+        String second = "{"
+                + "\"system\":{\"hostname\":\"ecs-keep\"},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-keep\"},"
+                + "\"cloud_resources\":{\"disks\":[{\"id\":\"d-new\",\"name\":\"new\"}],"
+                + "\"buckets\":[{\"name\":\"cloud-bucket\"}]}}";
+        sendHostBatch(node, 2, cloudRecord("10.0.3.5", "ecs-keep", second));
 
         assertEquals(1, countRows("host", "project_id = ?", projectUuid));
         assertEquals(1, countRows("assessment_override", "tenant_id = ? and host_id = ?",
                 manager.tenantId(), hostId));
-        assertEquals(1, countRows("cloud_resource", "project_id = ? and resource_kind = 'bucket'", projectUuid));
-        assertEquals(0, countRows("cloud_resource", "project_id = ? and resource_kind = 'disk'", projectUuid));
+        assertEquals(1, countRows("cloud_resource", "project_id = ? and resource_id = 'imported-bucket'", projectUuid));
+        assertEquals(1, countRows("cloud_resource", "project_id = ? and resource_id = 'cloud-bucket'", projectUuid));
+        assertEquals(0, countRows("cloud_resource", "project_id = ? and resource_id = 'd-1'", projectUuid));
+        assertEquals(1, countRows("cloud_resource", "project_id = ? and resource_id = 'd-new'", projectUuid));
         assertEquals(1, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC_RECONCILE'", projectUuid));
     }
 

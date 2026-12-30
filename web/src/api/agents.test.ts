@@ -19,6 +19,15 @@ describe('Agent 安装接口', () => {
     http.post.mockResolvedValue({ id: 'token-1' })
   })
 
+  it('停止、卸载并按控制指令查询回执', async () => {
+    for (const action of ['stop', 'uninstall'] as const) {
+      await agentApi.control('p', 'h', action)
+      expect(http.post).toHaveBeenCalledWith('/projects/p/agents/control', { hostId: 'h', action })
+    }
+    await agentApi.controlStatus('p', 'c')
+    expect(http.get).toHaveBeenCalledWith('/projects/p/agents/control/c')
+  })
+
   it('生成 7 天安装令牌与一键安装命令', async () => {
     const payload = { nodeId: 'n1', maxUses: 20 }
     await agentApi.createInstallToken('p1', payload)

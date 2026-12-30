@@ -200,6 +200,8 @@
   import IconFolderTransfer from '~icons/ri/folder-transfer-line'
   import IconFolder from '~icons/ri/folder-3-line'
   import IconQuestion from '~icons/ri/question-line'
+  import IconBuilding from '~icons/ri/building-2-line'
+  import IconUserAdd from '~icons/ri/user-add-line'
   import {
     TAB_ACTION_ORDER,
     closeWorkTabs,
@@ -220,7 +222,9 @@
     'ri:folder-transfer-line': IconFolderTransfer,
     'ri:settings-3-line': IconSetting,
     'ri:folder-3-line': IconFolder,
-    'ri:question-line': IconQuestion
+    'ri:question-line': IconQuestion,
+    'ri:building-2-line': IconBuilding,
+    'ri:user-add-line': IconUserAdd
   }
 
   const props = withDefaults(

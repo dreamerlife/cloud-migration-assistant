@@ -19,6 +19,12 @@ public class AppUserEntity {
     private String passwordHash;
     private int failedAttempts;
     private Instant lockedUntil;
+    private boolean customerAccount;
+    private String adminLevel;
+
+    public boolean isCustomerAccount() { return customerAccount; }
+
+    public void setCustomerAccount(boolean customerAccount) { this.customerAccount = customerAccount; }
 
     public UUID getId() { return id; }
 
@@ -47,4 +53,8 @@ public class AppUserEntity {
     public Instant getLockedUntil() { return lockedUntil; }
 
     public void setLockedUntil(Instant lockedUntil) { this.lockedUntil = lockedUntil; }
+
+    public String getAdminLevel() { return adminLevel; }
+
+    public void setAdminLevel(String adminLevel) { this.adminLevel = adminLevel; }
 }

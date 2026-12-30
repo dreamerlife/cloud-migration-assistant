@@ -128,11 +128,11 @@ class CollectTaskControllerTest {
     @Test
     void detailRetryAndCancelDelegate() {
         when(service.get(TENANT, PROJECT, TASK)).thenReturn(task());
-        when(service.retry(TENANT, PROJECT, USER, TASK)).thenReturn(task());
+        when(service.retry(TENANT, PROJECT, USER, TASK, null)).thenReturn(task());
         when(service.cancel(TENANT, PROJECT, USER, TASK)).thenReturn(task());
 
         assertEquals(TASK, controller.detail(principal, PROJECT, TASK).data().id());
-        assertEquals(TASK, controller.retry(principal, PROJECT, TASK).data().id());
+        assertEquals(TASK, controller.retry(principal, PROJECT, TASK, null).data().id());
         assertEquals(TASK, controller.cancel(principal, PROJECT, TASK).data().id());
     }
 

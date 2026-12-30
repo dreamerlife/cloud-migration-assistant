@@ -7,6 +7,9 @@
 | `CMA_PROFILE` | `dev` | Spring 配置环境：`dev` / `test` / `it` / `prod`。**部署时必须设为 `prod`**：`dev` / `test` / `it` 下 `/v3/api-docs` 免认证公开全部接口清单（`SecurityConfig.OPENAPI_PROFILES`），且 `prod` 关闭 OpenAPI 描述（`application-prod.yml`）。compose 与 Helm 已默认 `prod`；未设置时默认 `dev`，等于把接口清单公开暴露 |
 | `CMA_DEPLOY_MODE` | `saas` | 部署形态：`saas` / `private` |
 | `CMA_JWT_SECRET` | （无） | 访问令牌 HS256 签名密钥，至少 32 字节；**必填**，缺失或过短时控制台启动失败（T1-01） |
+| `CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL` | （空） | 首次部署平台管理员引导邮箱；仅当配置了邮箱与密码且数据库中不存在任何平台管理员时创建，存在平台管理员时跳过（平台/租户管理员开通闭环） |
+| `CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD` | （空） | 首次部署平台管理员引导密码，至少 8 位；只经环境变量传入并立即 BCrypt 编码，不写日志、不落库明文；**初始化完成后必须移除该变量**；Helm 通过 `bootstrap.existingSecret` 的 `platform-admin-password` 键注入 |
+| `CMA_BOOTSTRAP_PLATFORM_ADMIN_NAME` | `平台管理员` | 平台管理员姓名（可选） |
 | `DB_HOST` | `localhost` | PostgreSQL 地址 |
 | `DB_PORT` | `5432` | PostgreSQL 端口 |
 | `DB_NAME` | `cma` | 数据库名 |
@@ -43,7 +46,7 @@
 | `CMA_NODE_CA_DIR` | `./data/ca` | 未显式配置 CA 时自动生成的存放目录（`ca.crt` / `ca.key`） |
 | `CMA_NODE_CA_AUTO_GENERATE` | `true`（`prod` 环境为 `false`） | 未显式配置 CA 时是否自动生成自签 CA（EC P-256，有效期 10 年）。`application-prod.yml` 已设为 `false`：生产环境缺失 CA 即启动失败，把「备份 CA 私钥」变成部署前置条件；环境变量优先级高于该文件，可显式覆盖 |
 | `CMA_AGENT_DEFAULT_SERVER_ADDR` | （空） | Agent 一键安装命令的默认采集节点地址 `host:8443`（目标主机可达；未配置时页面要求工程师填写，T3-02，compose/Helm 已同步） |
-| `CMA_AGENT_DEFAULT_CONSOLE_URL` | （空） | Agent 一键安装命令的默认控制台地址（目标主机可达；页面优先传当前访问地址，未配置时 API 调用方必须显式传入，T3-02，compose/Helm 已同步） |
+| `CMA_AGENT_DEFAULT_CONSOLE_URL` | （空） | Agent 一键安装命令的默认控制台地址（目标主机可达；页面优先预填此地址，留空时使用当前访问地址，未配置时 API 调用方必须显式传入，T3-02，compose/Helm 已同步） |
 | `CMA_AGENT_DEFAULT_INSECURE` | `false` | 生成一键安装命令时是否默认附带 `curl -k` 与 `--insecure`（仅自签证书私有化部署开启，T3-02，compose/Helm 已同步） |
 | `CMA_AGENT_DIST_DIR` | 沿用 `node-dist` | Agent 二进制目录（默认随控制台镜像 `/app/node-dist`，一般无需覆盖，T3-02） |
 
@@ -70,6 +73,16 @@ chmod 600 "$CA_DIR/ca.key"
 ```
 
 固定配置（不经环境变量）：HTTP 端口 8080、gRPC 端口 9090（经负载均衡对外 443）、健康检查 `/actuator/health`（含 `db`、`redis`、`minio` 组件）、OpenAPI 描述 `/v3/api-docs`（`dev`/`test`/`it` 环境免认证；`prod` 环境由 `application-prod.yml` 关闭 `springdoc.api-docs.enabled=false`）、节点心跳间隔 30 秒（`cma.node-gateway.heartbeat-seconds`，经 `Welcome` 下发）、节点离线判定 90 秒、节点注册令牌有效期 24 小时且单次使用、证书续签窗口 30 天、上报序号账本保留 14 天（每日 03:20 清理）。
+
+### 平台管理员初始化（Bootstrap）与管理员锁死处置
+
+- 首次部署：在部署环境变量（compose `.env` 或 Helm `bootstrap.existingSecret`）配置 `CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL` 与 `CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD`（≥ 8 位）后启动控制台；服务启动时仅在不存在任何平台管理员时创建平台保留租户（`tenant.kind=platform`）与平台管理员账号，幂等跳过重启与多副本并发，日志只记录结果与邮箱，不记录密码。
+- 未配置且不存在平台管理员时启动只输出告警；只配置邮箱或密码之一时输出配置不完整告警；邮箱格式非法或密码过短时启动失败并给出明确原因。
+- **初始化完成后请从部署配置中移除 `CMA_BOOTSTRAP_PLATFORM_ADMIN_*` 变量**：平台管理员已存在时变量不再生效。
+- 标准私有化 Compose、离线包和应用主机 Compose 均向 console 传递上述三个变量。Helm 配置 `bootstrap.platformAdminEmail`、`bootstrap.platformAdminName` 与 `bootstrap.existingSecret`，密码只从 Secret 注入。重复启动不会替换已有管理员，多副本必须使用一致的引导配置。
+- 激活通知邮件需同时配置可用 SMTP 和用户可达的 `CMA_MAIL_BASE_URL`（生产使用 HTTPS）。未配置时，管理员须在自己使用的可达控制台域名下复制完整链接和租户标识，安全转交。不要使用内部地址作为对外链接。邮件成功只表示 SMTP 接受。
+- Web 镜像的访问日志仅记录脱敏路径、请求方法、协议、状态和响应大小等信息，不记原始请求行、查询串及 Referer。外部入口、网关和监控也必须屏蔽 `/invitations/` 与 `/api/v1/auth/invitations/` 后的令牌，不采集邀请响应体。验收使用合成路径，不使用真实令牌。
+- **管理员忘记密码（本期不支持自助重置）**：平台管理员/租户管理员激活后忘记密码时，无自助找回入口；由运维按受控流程处理（例如在数据库使用现有 BCrypt 哈希工具生成新哈希后更新对应 `app_user.password_hash`，并写入运维变更记录），不要通过删除管理员记录重新执行 bootstrap 的方式重置。
 
 认证固定配置（T1-01）：访问令牌有效期 15 分钟（`cma.auth.access-token-ttl`）、刷新令牌有效期 7 天（`cma.auth.refresh-token-ttl`，存 Redis，键前缀 `cma:refresh:`，刷新时轮换）、连续登录失败 5 次锁定 15 分钟（`app_user.failed_attempts` 与 `locked_until`）。凭据下发到节点的确认超时固定为 5 秒（`cma.node-gateway.credential-timeout-ms`，T2-01）。
 
@@ -317,7 +330,7 @@ WantedBy=multi-user.target
 
 Agent 安装与分发（T3-02）：
 
-- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认空）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认空）用于生成一键安装命令的默认值，`cma.agent.default-insecure`（`CMA_AGENT_DEFAULT_INSECURE`，默认 `false`）仅控制 Linux 是否默认附带 `curl -k` 与 `--insecure`，compose 与 Helm 已同步；页面生成命令时始终以当前 `window.location.origin` 作为控制台地址并可在表单确认/修改「Agent 接入地址」，控制台未配置任一地址时不会回退到 `127.0.0.1` 而是要求填写（`40001`）。`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`，镜像内为 `/app/node-dist`）为 Agent 二进制目录。AWS 部署示例：`CMA_AGENT_DEFAULT_SERVER_ADDR=<采集节点可达地址>:8443`、`CMA_AGENT_DEFAULT_CONSOLE_URL=https://<控制台公网域名>`、自签控制台设置 `CMA_AGENT_DEFAULT_INSECURE=true`。
+- 控制台配置：`cma.agent.default-server-addr`（`CMA_AGENT_DEFAULT_SERVER_ADDR`，默认空）与 `cma.agent.default-console-url`（`CMA_AGENT_DEFAULT_CONSOLE_URL`，默认空）用于生成一键安装命令的默认值，`cma.agent.default-insecure`（`CMA_AGENT_DEFAULT_INSECURE`，默认 `false`）仅控制 Linux 是否默认附带 `curl -k` 与 `--insecure`，compose 与 Helm 已同步；页面优先使用配置的控制台地址，留空时以当前 `window.location.origin` 预填，可在表单中修改控制台地址与 Agent 接入地址，控制台未配置任一地址时不会回退到 `127.0.0.1` 而是要求填写（`40001`）。`cma.agent.agent-dist-dir`（`CMA_AGENT_DIST_DIR`，默认沿用 `cma.node-gateway.node-dist-dir`，镜像内为 `/app/node-dist`）为 Agent 二进制目录。AWS 部署示例：`CMA_AGENT_DEFAULT_SERVER_ADDR=<采集节点可达地址>:8443`、`CMA_AGENT_DEFAULT_CONSOLE_URL=https://<控制台公网域名>`、自签控制台设置 `CMA_AGENT_DEFAULT_INSECURE=true`。
 - 一键安装脚本 `GET /api/v1/public/agents/install.sh` 参数：`--token <安装令牌>`（必填，7 天有效）、`--server <采集节点 host:8443>`（必填）、`--console <控制台地址>`（必填）、`--host-ip <主机 IP>`（可选，缺省自动探测 `hostname -I` / `ip -4 addr` 首个全局 IP，探测失败要求显式指定）、`--work-dir`（默认 `/var/lib/cma-agent`）、`--config-dir`（默认 `/etc/cma-agent`）、`--proxy`、`--insecure`。脚本下载 `cma-agent-linux-<arch>` 并校验 SHA-256，安装到 `/usr/local/bin/cma-agent`，写入 `/etc/cma-agent/token`（0600）、`/etc/cma-agent/ca.crt`（控制台 CA，0644）与 `cma-agent.service`（`--collector`、`--tls --tls-ca /etc/cma-agent/ca.crt --tls-cert /etc/cma-agent/agent.crt --tls-key /etc/cma-agent/agent.key`、`--host-ip`、`--token-file`、`--work-dir`、`--config-dir`、`--service-unit`，`Restart=on-failure`）。
 - Windows 一键命令直接粘贴到管理员 x64 Windows PowerShell。要求目标信任控制台 HTTPS 证书，私有 CA 需预先纳入系统信任。HTTP 控制台只返回 Linux 命令。Windows 拒绝 `-Insecure`，不会绕过校验。脚本与 CA 依赖原样保留的 `X-Content-SHA256`，反向代理不得改写正文或过滤该响应头。EXE 仍按 `.sha256` 校验。所有下载禁止重定向。
 - `GET /api/v1/public/agents/install.ps1` 参数为 `-Token`、`-Server`、`-Console`，可选 `-HostIP`、`-Proxy`、`-ConfigDir`、`-WorkDir`。默认程序目录 `%ProgramFiles%\CmaAgent`，配置目录 `%ProgramData%\CmaAgent`，工作目录位于配置目录下的 `work`。仅允许本机专属绝对路径，拒绝根、重解析点、未标记的已有目录及不匹配的服务。目录 DACL 限定为 SYSTEM、Administrators，验证后才写入令牌、CA 和私钥。自定义 Linux 工作和配置目录也须由安装器创建并持有归属标记。

@@ -16,7 +16,7 @@ public interface InvitedAccountMapper {
             + " where tenant_id = #{tenantId} and email = #{email}")
     List<AccountRow> selectByEmail(@Param("tenantId") UUID tenantId, @Param("email") String email);
 
-    @Insert("insert into app_user (id, tenant_id, email, name) values (#{id}, #{tenantId}, #{email}, #{name})")
+    @Insert("insert into app_user (id, tenant_id, email, name, customer_account) values (#{id}, #{tenantId}, #{email}, #{name}, true)")
     int insertAccount(@Param("id") UUID id, @Param("tenantId") UUID tenantId,
                       @Param("email") String email, @Param("name") String name);
 }

@@ -77,7 +77,7 @@ class MemberServiceTest {
     }
 
     private static ProjectMember member(Role role, boolean activated) {
-        return new ProjectMember(USER_ID, "user@example.com", "user", role, activated);
+        return new ProjectMember(USER_ID, "user@example.com", "user", role, activated, activated);
     }
 
     @Test
@@ -92,12 +92,14 @@ class MemberServiceTest {
 
     @Test
     void invitesExistingAccountWithoutInvitationToken() {
+        when(members.canServe(TENANT_ID, USER_ID)).thenReturn(true);
         when(accounts.findByEmail(TENANT_ID, "user@example.com"))
                 .thenReturn(Optional.of(new InvitedAccountRepository.InvitedAccount(USER_ID, "user@example.com",
                         "user", true)));
         when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(Optional.empty());
         when(members.findByProject(PROJECT_ID)).thenReturn(List.of(member(Role.ENGINEER, true)));
 
+        when(mailSender.send(eq("user@example.com"), anyString(), anyString())).thenReturn(true);
         MemberService.InviteResult result = service.invite(PROJECT_ID, " User@Example.com ", Role.ENGINEER, inviter);
 
         verify(members).add(PROJECT_ID, TENANT_ID, USER_ID, Role.ENGINEER);
@@ -235,5 +237,21 @@ class MemberServiceTest {
 
         assertEquals(40901, e.code());
         verify(members, never()).remove(any(), any());
+    }
+
+    @Test
+    void cannotInviteOrPromoteCustomerToServiceRole() {
+        when(accounts.findByEmail(TENANT_ID, "user@example.com"))
+                .thenReturn(Optional.of(new InvitedAccountRepository.InvitedAccount(USER_ID, "user@example.com",
+                        "user", true)));
+        for (Role role : List.of(Role.ENGINEER, Role.ARCHITECT, Role.PM)) {
+            assertThrows(BizException.class, () -> service.invite(PROJECT_ID, "user@example.com", role, inviter));
+        }
+        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(Optional.of(Role.CUSTOMER));
+        when(members.findByProject(PROJECT_ID)).thenReturn(List.of(
+                new ProjectMember(USER_ID, "user@example.com", "客户", Role.CUSTOMER, true, false)));
+        assertThrows(BizException.class, () -> service.changeRole(PROJECT_ID, USER_ID, Role.PM));
+        verify(members, never()).add(any(), any(), any(), any());
+        verify(members, never()).updateRole(any(), any(), any());
     }
 }

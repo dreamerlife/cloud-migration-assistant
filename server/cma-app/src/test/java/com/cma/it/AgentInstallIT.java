@@ -564,11 +564,19 @@ class AgentInstallIT extends IntegrationTestBase {
                 .build();
         assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
                 () -> nodeRegistry.accept(node.record(), failed)));
-        ResponseEntity<JsonNode> retried = call(HttpMethod.POST, "/api/v1/projects/" + projectId
-                + "/collect-tasks/" + deployTaskId + "/retry", engineer.token(), null);
+        String retryPath = "/api/v1/projects/" + projectId + "/collect-tasks/" + deployTaskId + "/retry";
+        // 回退冲突后原凭据仍为自动删除型，重试也不能绕过安装凭据约束。
+        assertEquals(40001, call(HttpMethod.POST, retryPath, engineer.token(), null).getBody().path("code").asInt());
+        assertEquals(1, node.receivedTasks.size());
+        saveCredential(projectId, engineer, nodeId, "ssh-retry");
+        ResponseEntity<JsonNode> retried = call(HttpMethod.POST, retryPath, engineer.token(),
+                Map.of("targets", List.of("10.0.1.9"), "credentialAlias", "ssh-retry"));
         assertEquals(HttpStatus.OK, retried.getStatusCode(), String.valueOf(retried.getBody()));
         JsonNode retryData = retried.getBody().path("data");
         assertEquals("agent", retryData.path("method").asText());
+        assertEquals("ssh-retry", retryData.path("options").path("credentialAlias").asText());
+        assertEquals(1, countRows("audit_log", "project_id = ? and action = 'COLLECT_TASK_RETRY'"
+                + " and detail->>'credentialChanged' = 'true'", projectUuid));
         assertEquals(deployTaskId, retryData.path("retryOf").asText());
         assertEquals(List.of("10.0.1.9"), textList(retryData.path("targets")));
         assertEquals(2, node.receivedTasks.size());

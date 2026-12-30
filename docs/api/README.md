@@ -31,6 +31,8 @@
 
 ## 3. OpenAPI 与前端类型
 
+前端 `npm run test` 中的 `src/api/coverage.test.ts` 按方法和规范化路径比对 OpenAPI 与生产调用。节点和安装脚本专用操作、等效入口按具体操作登记原因。该检查不能判断菜单可达性、权限、动作分支或数据类型覆盖，每项用户功能还需组件测试及真实菜单验收。
+
 - 控制台服务 `cma-app` 使用 springdoc-openapi 2.8.x 自动扫描 `@RestController` 生成 `/v3/api-docs`，元数据见 `OpenApiConfig`；安全放行规则见 `SecurityConfig`（仅 `dev`、`test`、`it` 环境免认证）；`prod` 环境由 `application-prod.yml` 设置 `springdoc.api-docs.enabled=false` 关闭 `/v3/api-docs`。技术决策见 ADR-16。
 - 后端接口变化后，在仓库根目录执行一条命令同时刷新 OpenAPI 与前端类型：
 

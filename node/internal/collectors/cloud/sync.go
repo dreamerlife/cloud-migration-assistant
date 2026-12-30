@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"time"
 
@@ -150,7 +151,76 @@ func (c *SyncCollector) Collect(ctx context.Context, req executor.Request, _ exe
 	c.logf("cloud sync completed: provider=%s region=%s instances=%d disks=%d vpcs=%d buckets=%d supplements=%d metrics=%d errors=%d",
 		providerKind, region, len(snap.Instances), len(snap.Disks), len(snap.VPCs),
 		len(snap.Buckets), len(snap.Capabilities.Supplements), len(metrics), len(snap.Errors))
+	errorKinds := sortedErrorKinds(snap.Errors)
+	for _, kind := range errorKinds {
+		c.logf("cloud sync resource error: provider=%s region=%s kind=%s error=%s",
+			providerKind, region, kind,
+			sanitizeLogText(snap.Errors[ResourceKind(kind)], creds.AccessKey, creds.SecretKey))
+	}
+	empty := snapshotEmpty(snap)
+	if empty {
+		c.logf("cloud sync warning: provider=%s region=%s collected empty snapshot (errors=%d)",
+			providerKind, region, len(snap.Errors))
+	}
+	// 实例采集失败，或整份快照为空却伴随采集错误时，不再把本次同步当作成功；
+	// 已采集到的部分结果仍随结果返回，由执行器上报后保留采集证据。
+	if snap.Errors[ResourceInstance] != "" || (empty && len(snap.Errors) > 0) {
+		reason := "empty snapshot with collection errors"
+		if snap.Errors[ResourceInstance] != "" {
+			reason = "instance collection failed"
+		}
+		summary := formatSnapshotErrors(snap.Errors, creds.AccessKey, creds.SecretKey)
+		err := fmt.Errorf("cloud sync %s for %s/%s: %s", reason, providerKind, region, summary)
+		c.logf("cloud sync failed: %s", Redact(err.Error(), creds.AccessKey, creds.SecretKey))
+		return executor.CollectResult{Hosts: hosts, Metrics: metrics}, err
+	}
 	return executor.CollectResult{Hosts: hosts, Metrics: metrics}, nil
+}
+
+// snapshotEmpty 判断本次快照是否没有采集到任何主机或资源数据。
+func snapshotEmpty(snap *Snapshot) bool {
+	if snap == nil {
+		return true
+	}
+	return len(snap.Instances) == 0 && len(snap.Disks) == 0 && len(snap.VPCs) == 0 && len(snap.Subnets) == 0 &&
+		len(snap.SecurityGroups) == 0 && len(snap.LoadBalancers) == 0 && len(snap.EIPs) == 0 &&
+		len(snap.Buckets) == 0 && len(snap.Metrics) == 0
+}
+
+func sortedErrorKinds(errs map[ResourceKind]string) []string {
+	if len(errs) == 0 {
+		return nil
+	}
+	kinds := make([]string, 0, len(errs))
+	for kind := range errs {
+		kinds = append(kinds, string(kind))
+	}
+	sort.Strings(kinds)
+	return kinds
+}
+
+// formatSnapshotErrors 汇总按资源类型脱敏后的失败原因，供任务失败详情与日志使用。
+func formatSnapshotErrors(errs map[ResourceKind]string, secrets ...string) string {
+	if len(errs) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(errs))
+	for _, kind := range sortedErrorKinds(errs) {
+		parts = append(parts, kind+"="+sanitizeLogText(errs[ResourceKind(kind)], secrets...))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// sanitizeLogText 替换换行/制表符并截断过长错误文本，同时按凭据脱敏。
+func sanitizeLogText(text string, secrets ...string) string {
+	out := Redact(text, secrets...)
+	out = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(out)
+	out = strings.TrimSpace(out)
+	const maxRunes = 160
+	if len([]rune(out)) <= maxRunes {
+		return out
+	}
+	return string([]rune(out)[:maxRunes]) + "…"
 }
 
 // resourceItems 对成功采集但为空的资源集合输出空数组（而非 null），

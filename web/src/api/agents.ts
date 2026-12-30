@@ -9,7 +9,14 @@ export type AgentDeployPayload = components['schemas']['DeployRequest']
 export type AgentDeployResult = components['schemas']['DeployResponse']
 export type AgentSkippedHost = components['schemas']['SkippedHost']
 
+export type ControlAction = 'stop' | 'uninstall'
+export type ControlResult = components['schemas']['ControlStatusResponse']
+
 export const agentApi = {
+  control: (projectId: string, hostId: string, action: ControlAction) =>
+    http.post<components['schemas']['ControlResponse']>(`/projects/${projectId}/agents/control`, { hostId, action }),
+  controlStatus: (projectId: string, controlId: string) =>
+    http.get<ControlResult>(`/projects/${projectId}/agents/control/${controlId}`),
   installInfo: (projectId: string) =>
     http.get<AgentInstallInfo>(`/projects/${projectId}/agents/install-info`),
   createInstallToken: (projectId: string, payload: AgentInstallTokenPayload) =>

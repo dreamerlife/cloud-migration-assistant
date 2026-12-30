@@ -146,6 +146,77 @@
         }
       }
     },
+    "/api/v1/tenant/accounts" : {
+      "get" : {
+        "tags" : [ "tenant-admin-controller" ],
+        "operationId" : "listAccounts",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseListAccountView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "tenant-admin-controller" ],
+        "operationId" : "createAccount",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CreateAccountRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseAccountCreatedResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenant/accounts/{userId}/resend-activation" : {
+      "post" : {
+        "tags" : [ "tenant-admin-controller" ],
+        "operationId" : "resendAccountActivation",
+        "parameters" : [ {
+          "name" : "userId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseActivationResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects" : {
       "get" : {
         "tags" : [ "project-controller" ],
@@ -590,6 +661,15 @@
             "format" : "uuid"
           }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RetryRequest"
+              }
+            }
+          }
+        },
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -813,6 +893,122 @@
         }
       }
     },
+    "/api/v1/platform/tenants" : {
+      "get" : {
+        "tags" : [ "platform-admin-controller" ],
+        "operationId" : "listTenants",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseListTenantView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "platform-admin-controller" ],
+        "operationId" : "createTenant",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CreateTenantRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseTenantCreatedResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/tenants/{tenantId}/admins" : {
+      "post" : {
+        "tags" : [ "platform-admin-controller" ],
+        "operationId" : "assignAdmin",
+        "parameters" : [ {
+          "name" : "tenantId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AssignAdminRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseActivationResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/tenants/{tenantId}/admins/{userId}/resend-activation" : {
+      "post" : {
+        "tags" : [ "platform-admin-controller" ],
+        "operationId" : "resendTenantAdminActivation",
+        "parameters" : [ {
+          "name" : "tenantId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        }, {
+          "name" : "userId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "format" : "uuid"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseActivationResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nodes/register" : {
       "post" : {
         "tags" : [ "node-registration-controller" ],
@@ -954,6 +1150,55 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResponseTokenResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenant/audit-logs" : {
+      "get" : {
+        "tags" : [ "tenant-admin-controller" ],
+        "operationId" : "auditLogs",
+        "parameters" : [ {
+          "name" : "action",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "from",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "name" : "to",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/PageQuery"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogEntry"
                 }
               }
             }
@@ -1790,6 +2035,55 @@
         }
       }
     },
+    "/api/v1/platform/audit-logs" : {
+      "get" : {
+        "tags" : [ "platform-admin-controller" ],
+        "operationId" : "auditLogs_1",
+        "parameters" : [ {
+          "name" : "action",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "from",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "name" : "to",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "$ref" : "#/components/schemas/PageQuery"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogEntry"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/me" : {
       "get" : {
         "tags" : [ "auth-controller" ],
@@ -2021,6 +2315,114 @@
           },
           "activated" : {
             "type" : "boolean"
+          },
+          "serviceEligible" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "CreateAccountRequest" : {
+        "type" : "object",
+        "properties" : {
+          "email" : {
+            "type" : "string",
+            "format" : "email",
+            "maxLength" : 255,
+            "minLength" : 0
+          },
+          "name" : {
+            "type" : "string",
+            "maxLength" : 64,
+            "minLength" : 0
+          }
+        },
+        "required" : [ "email", "name" ]
+      },
+      "AccountCreatedResponse" : {
+        "type" : "object",
+        "properties" : {
+          "account" : {
+            "$ref" : "#/components/schemas/AccountView"
+          },
+          "activationUrl" : {
+            "type" : "string"
+          },
+          "mailSent" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "AccountView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "tenantId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "email" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "adminLevel" : {
+            "type" : "string",
+            "enum" : [ "PLATFORM_ADMIN", "TENANT_ADMIN" ]
+          },
+          "activated" : {
+            "type" : "boolean"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "customerAccount" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "ApiResponseAccountCreatedResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/AccountCreatedResponse"
+          }
+        }
+      },
+      "ActivationResponse" : {
+        "type" : "object",
+        "properties" : {
+          "activationUrl" : {
+            "type" : "string"
+          },
+          "mailSent" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "ApiResponseActivationResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ActivationResponse"
           }
         }
       },
@@ -2623,12 +3025,12 @@
             "type" : "integer",
             "format" : "int32"
           },
+          "status" : {
+            "type" : "string"
+          },
           "total" : {
             "type" : "integer",
             "format" : "int32"
-          },
-          "status" : {
-            "type" : "string"
           }
         }
       },
@@ -2703,6 +3105,27 @@
             "$ref" : "#/components/schemas/SamplingSummary"
           }
         }
+      },
+      "RetryRequest" : {
+        "type" : "object",
+        "properties" : {
+          "targets" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "maxLength" : 253,
+              "minLength" : 1
+            },
+            "maxItems" : 500,
+            "minItems" : 1
+          },
+          "credentialAlias" : {
+            "type" : "string",
+            "maxLength" : 64,
+            "minLength" : 0
+          }
+        },
+        "required" : [ "targets" ]
       },
       "TriggerRequest" : {
         "type" : "object",
@@ -2972,6 +3395,88 @@
           }
         }
       },
+      "CreateTenantRequest" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string",
+            "maxLength" : 128,
+            "minLength" : 0
+          },
+          "adminEmail" : {
+            "type" : "string",
+            "format" : "email",
+            "maxLength" : 255,
+            "minLength" : 0
+          },
+          "adminName" : {
+            "type" : "string",
+            "maxLength" : 64,
+            "minLength" : 0
+          }
+        },
+        "required" : [ "adminEmail", "adminName", "name" ]
+      },
+      "ApiResponseTenantCreatedResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/TenantCreatedResponse"
+          }
+        }
+      },
+      "TenantCreatedResponse" : {
+        "type" : "object",
+        "properties" : {
+          "tenantId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "tenantName" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "admin" : {
+            "$ref" : "#/components/schemas/AccountView"
+          },
+          "activationUrl" : {
+            "type" : "string"
+          },
+          "mailSent" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "AssignAdminRequest" : {
+        "type" : "object",
+        "properties" : {
+          "email" : {
+            "type" : "string",
+            "format" : "email",
+            "maxLength" : 255,
+            "minLength" : 0
+          },
+          "name" : {
+            "type" : "string",
+            "maxLength" : 64,
+            "minLength" : 0
+          },
+          "existing" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "email", "existing" ]
+      },
       "NodeRegistrationRequest" : {
         "type" : "object",
         "properties" : {
@@ -3087,6 +3592,13 @@
           },
           "name" : {
             "type" : "string"
+          },
+          "adminLevel" : {
+            "type" : "string",
+            "enum" : [ "PLATFORM_ADMIN", "TENANT_ADMIN" ]
+          },
+          "customerAccount" : {
+            "type" : "boolean"
           }
         }
       },
@@ -3141,6 +3653,112 @@
           }
         },
         "required" : [ "password" ]
+      },
+      "PageQuery" : {
+        "type" : "object",
+        "properties" : {
+          "page" : {
+            "type" : "integer",
+            "format" : "int32",
+            "minimum" : 1
+          },
+          "size" : {
+            "type" : "integer",
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1
+          },
+          "sort" : {
+            "type" : "string",
+            "pattern" : "^[A-Za-z][A-Za-z0-9_]{0,63}(,(asc|desc|ASC|DESC))?$"
+          }
+        }
+      },
+      "ApiResponsePageResultAuditLogEntry" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageResultAuditLogEntry"
+          }
+        }
+      },
+      "AuditLogEntry" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "projectId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "actor" : {
+            "type" : "string"
+          },
+          "action" : {
+            "type" : "string"
+          },
+          "target" : {
+            "type" : "string"
+          },
+          "detail" : {
+            "$ref" : "#/components/schemas/JsonNode"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "JsonNode" : { },
+      "PageResultAuditLogEntry" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AuditLogEntry"
+            }
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "size" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResponseListAccountView" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AccountView"
+            }
+          }
+        }
       },
       "SseEmitter" : {
         "type" : "object",
@@ -3269,26 +3887,6 @@
             "items" : {
               "$ref" : "#/components/schemas/MemberResponse"
             }
-          }
-        }
-      },
-      "PageQuery" : {
-        "type" : "object",
-        "properties" : {
-          "page" : {
-            "type" : "integer",
-            "format" : "int32",
-            "minimum" : 1
-          },
-          "size" : {
-            "type" : "integer",
-            "format" : "int32",
-            "maximum" : 100,
-            "minimum" : 1
-          },
-          "sort" : {
-            "type" : "string",
-            "pattern" : "^[A-Za-z][A-Za-z0-9_]{0,63}(,(asc|desc|ASC|DESC))?$"
           }
         }
       },
@@ -3918,74 +4516,6 @@
           }
         }
       },
-      "ApiResponsePageResultAuditLogEntry" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/PageResultAuditLogEntry"
-          }
-        }
-      },
-      "AuditLogEntry" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string",
-            "format" : "uuid"
-          },
-          "projectId" : {
-            "type" : "string",
-            "format" : "uuid"
-          },
-          "actor" : {
-            "type" : "string"
-          },
-          "action" : {
-            "type" : "string"
-          },
-          "target" : {
-            "type" : "string"
-          },
-          "detail" : {
-            "$ref" : "#/components/schemas/JsonNode"
-          },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "JsonNode" : { },
-      "PageResultAuditLogEntry" : {
-        "type" : "object",
-        "properties" : {
-          "items" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/AuditLogEntry"
-            }
-          },
-          "total" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "page" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "size" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        }
-      },
       "ApiResponseInstallInfoResponse" : {
         "type" : "object",
         "properties" : {
@@ -4063,6 +4593,53 @@
           "completedAt" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "ApiResponseListTenantView" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/TenantView"
+            }
+          }
+        }
+      },
+      "TenantView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "adminUserId" : {
+            "type" : "string",
+            "format" : "uuid"
+          },
+          "adminName" : {
+            "type" : "string"
+          },
+          "adminEmail" : {
+            "type" : "string"
+          },
+          "adminActivated" : {
+            "type" : "boolean"
           }
         }
       },

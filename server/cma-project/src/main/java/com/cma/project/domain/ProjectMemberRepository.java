@@ -25,4 +25,7 @@ public interface ProjectMemberRepository {
 
     /** 项目中担任指定角色的人数 */
     long countByRole(UUID projectId, Role role);
+
+    /** 仅已设置密码的服务方账号能获得新的服务方角色。 */
+    boolean canServe(UUID tenantId, UUID userId);
 }

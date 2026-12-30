@@ -25,6 +25,9 @@
 
     <template #user-menu>
       <el-dropdown-item disabled>{{ session.name || session.email }}</el-dropdown-item>
+      <el-dropdown-item v-if="session.tenantId" @click="copy(session.tenantId)">
+        租户标识 · {{ session.tenantId }}
+      </el-dropdown-item>
       <el-dropdown-item divided @click="onLogout">{{ t('common.logout') }}</el-dropdown-item>
     </template>
   </LayoutShell>
@@ -37,6 +40,7 @@
   import LayoutShell from './LayoutShell.vue'
   import { menuRoutes, visibleMenus } from '@/router/menu'
   import { useSession } from '@/stores/session'
+  import { copy } from '@/utils/activation'
   import { logoutSession } from '@/stores/bootstrap'
   import { ROLE_NAME, type Perm } from '@/types/role'
 
@@ -46,7 +50,10 @@
   const { t } = useI18n()
 
   const menus = computed(() =>
-    visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), { hasProject: !!session.projectId })
+    visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), {
+      hasProject: !!session.projectId,
+      adminLevel: session.adminLevel
+    })
   )
   const roleName = computed(() => (session.role ? ROLE_NAME[session.role] : ''))
 

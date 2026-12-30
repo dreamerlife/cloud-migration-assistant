@@ -18,6 +18,14 @@ spec:
             - { name: CMA_PROFILE, value: "{{ .Values.profile }}" }
             - name: CMA_JWT_SECRET
               valueFrom: { secretKeyRef: { name: "{{ .Values.auth.existingSecret }}", key: jwt-secret } }
+            {{- if .Values.bootstrap.platformAdminEmail }}
+            - { name: CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL, value: "{{ .Values.bootstrap.platformAdminEmail }}" }
+            - { name: CMA_BOOTSTRAP_PLATFORM_ADMIN_NAME, value: "{{ .Values.bootstrap.platformAdminName }}" }
+            {{- if .Values.bootstrap.existingSecret }}
+            - name: CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: "{{ .Values.bootstrap.existingSecret }}", key: platform-admin-password } }
+            {{- end }}
+            {{- end }}
             - { name: DB_HOST, value: "{{ .Values.externalPostgres.host }}" }
             - { name: REDIS_HOST, value: "{{ .Values.externalRedis.host }}" }
             - { name: MINIO_ENDPOINT, value: "{{ .Values.objectStorage.endpoint }}" }

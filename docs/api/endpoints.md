@@ -12,9 +12,38 @@
 | POST | `/auth/refresh` | 刷新令牌；旧刷新令牌一次性失效 | — | 已实现（T1-01） |
 | POST | `/auth/logout` | 退出，吊销刷新令牌 | — | 已实现（T1-01） |
 | GET | `/auth/me` | 当前登录用户 | 登录即可 | 已实现（T1-01） |
-| POST | `/auth/invitations/{token}/accept` | 接受邀请并设置密码，直接返回令牌（7 天内有效，一次性） | — | 已实现（T1-05） |
+| POST | `/auth/invitations/{token}/accept` | 设置密码并直接登录：接受项目成员邀请或账号激活令牌（7 天内有效，一次性） | — | 已实现（T1-05） |
 
-登录请求体 `{ "email", "password", "tenantId"? }`，返回 `{ accessToken, refreshToken, expiresIn, user }`；访问令牌 15 分钟，刷新令牌 7 天且刷新时轮换；连续 5 次密码错误锁定 15 分钟（`40102`），锁定到期自动解锁。
+登录、刷新、激活与当前账号的用户对象均返回 `customerAccount`，表示账号是否来自客户邀请。账号来源与项目角色分开，既有项目关系不随升级改变。
+
+登录请求体 `{ "email", "password", "tenantId"? }`，返回 `{ accessToken, refreshToken, expiresIn, user }`；`user` 含 `adminLevel`（`PLATFORM_ADMIN` / `TENANT_ADMIN` / `null`）；访问令牌 15 分钟，刷新令牌 7 天且刷新时轮换；连续 5 次密码错误锁定 15 分钟（`40102`），锁定到期自动解锁。
+
+## 平台管理与账号开通
+
+对应任务：T1-01、T1-05、T1-06、T1-11（PJ-01、PJ-03、D-11）
+
+平台管理员创建客户租户与首个租户管理员；租户管理员在本租户内开通服务方账号（待激活），两者共用 `/auth/invitations/{token}/accept` 激活设置密码并登录。管理身份每次请求从 `app_user.admin_level` 数据库校验（不信任令牌声明）：平台管理员接口要求 `PLATFORM_ADMIN`，租户管理员接口要求 `TENANT_ADMIN`，无权限返回 `40301`，未登录返回 `40101`。租户管理员接口的租户只取自登录主体，不接受请求参数 `tenantId`。账号激活链接 7 天有效、一次性，重发激活撤销旧链接；自动创建的租户管理员/服务方账号 `password_hash` 为空（待激活）。
+
+| 方法 | 路径 | 说明 | 权限 | 状态 |
+|---|---|---|---|---|
+| GET | `/platform/tenants` | 客户租户列表（含首个租户管理员邮箱与激活状态；平台保留租户不返回） | 平台管理员 | 已实现 |
+| POST | `/platform/tenants` | 创建客户租户及首个租户管理员，返回激活链接与邮件状态 | 平台管理员 | 已实现 |
+| POST | `/platform/tenants/{tenantId}/admins` | 为没有管理员的存量客户租户设置首位管理员 | 平台管理员 | 已实现（T1-05） |
+| GET | `/platform/audit-logs` | 平台管理审计，分页只读 | 平台管理员 | 已实现（T1-06） |
+| GET | `/tenant/audit-logs` | 当前租户管理审计，分页只读 | 租户管理员 | 已实现（T1-06） |
+| POST | `/platform/tenants/{tenantId}/admins/{userId}/resend-activation` | 重发未激活租户管理员激活链接（撤销旧令牌） | 平台管理员 | 已实现 |
+| GET | `/tenant/accounts` | 本租户账号列表（姓名、邮箱、管理身份、激活状态、创建时间） | 租户管理员 | 已实现 |
+| POST | `/tenant/accounts` | 开通服务方账号（不分配项目角色），返回激活链接与邮件状态 | 租户管理员 | 已实现 |
+| POST | `/tenant/accounts/{userId}/resend-activation` | 仅重发本租户待激活的普通服务方账号链接（撤销旧令牌） | 租户管理员 | 已实现 |
+
+- 创建租户请求体 `{ "name", "adminEmail", "adminName" }`，返回 `{ tenantId, tenantName, createdAt, admin, activationUrl, mailSent }`；开通服务方账号请求体 `{ "email", "name" }`，返回 `{ account, activationUrl, mailSent }`。`activationUrl` 含明文令牌，只返回给管理员（邮件失败时 `mailSent=false` 可手工转发），不写入日志与审计详情。
+- 重发激活返回 `{ activationUrl, mailSent }`；已激活账号重发返回 `40901`；同租户重复邮箱返回 `40901`；目标不存在或跨租户访问返回 `40401`。
+- 审计动作：`TENANT_CREATE`（创建租户）、`ACCOUNT_CREATE`（创建租户管理员/服务方账号）、`ACTIVATION_RESEND`（重发激活）、`ACCOUNT_ACTIVATED`（账号激活设置密码）、`PLATFORM_ADMIN_BOOTSTRAP`（首次部署 Bootstrap 创建平台管理员）。
+- 补设管理员请求体 `{ "existing": true, "email": "staff@example.org" }` 表示按本租户邮箱选择已激活的普通服务方账号。该模式不重设密码，不发激活信，返回空链接。`existing=false` 必须同时填写姓名 `name`，仅可新建，返回激活链接和 `mailSent`。同一租户串行校验，有管理员时拒绝重复设置（40901）。设置行为记录 `TENANT_ADMIN_ASSIGN`，新增账号另记 `ACCOUNT_CREATE`。
+- 两个管理审计接口只读当前管理身份所在租户、`project_id is null` 的上述六种管理动作，不混入登录及项目审计。支持 `page`、`size`、`action`、`from`、`to`，时间范围左闭右开。平台创建租户和补设行为归平台，租户内开户与激活归本租户。普通项目成员、另一类管理员均无权访问。
+- `mailSent=true` 仅表示 SMTP 已接受。未启用、不可用、发送异常或缺少对外地址而不能寄出有效链接时返回 false。未配置对外地址时接口返回相对路径，控制台按浏览器来源补全后展示和复制。激活通知及结果显示租户标识，同邮箱多租户登录时使用。
+- 管理员账号列表的 `customerAccount` 标识客户来源。客户邀请与服务方激活不可交叉使用，管理员不得向客户签发服务方链接。首次设密、令牌消费及撤销其他未用链接在同一事务内，竞争失败、过期、已设密或来源不符返回 40001。项目邀请不负责密码重置。
+- 项目邀请新邮箱只允许客户角色。已有账号获授 ENGINEER、ARCHITECT 或 PM（含角色变更）须为本租户已激活服务方账号，包含租户管理员，不含平台管理员和客户，违规返回 40001。成员响应的 `serviceEligible` 控制角色选项。创建项目同样校验资格，不符合返回 40301。项目原有成员及角色不自动调整。
 
 ## 项目与成员
 
@@ -23,7 +52,7 @@
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
 | GET | `/projects` | 项目列表（只返回当前用户参与的项目，带出本人在项目中的角色） | 登录即可 | 已实现（T1-04） |
-| POST | `/projects` | 创建项目；创建人自动成为项目经理 | 登录即可 | 已实现（T1-04） |
+| POST | `/projects` | 创建项目；创建人自动成为项目经理 | 已激活服务方账号 | 已实现（T1-04） |
 | GET | `/projects/{projectId}` | 项目详情 | VIEW | 已实现（T1-04） |
 | PUT | `/projects/{projectId}` | 编辑项目 | MEMBER | 已实现（T1-04） |
 | POST | `/projects/{projectId}/archive` | 归档（停止采集任务；归档后写接口返回 `40302`） | MEMBER | 已实现（T1-04） |
@@ -88,9 +117,11 @@ PRD 2.1 权限表中与之最接近的是「管理采集任务与凭据」。
 
 查询参数：`action`（动作过滤）、`from` / `to`（ISO-8601 UTC 时间，`to` 为不含的上界）、`page` / `size` / `sort`（通用分页）。返回 `{ items, total, page, size }`，条目为 `{ id, projectId, actor, action, target, detail, createdAt }`，`detail` 为 JSON 对象（可能为 null）。
 
+项目设置 → 审计日志可按操作、日期查询，导出使用相同条件。日期按本地时区转换为起始日零时至结束日次日零时的左闭右开区间。
+
 导出返回 `text/csv`（UTF-8 带 BOM）附件 `audit-logs.csv`，表头为「时间,操作人,动作,对象,详情」；导出动作本身写入一条 `EXPORT` 审计。归档项目仍可查询与导出。
 
-已登记动作：登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`、凭据使用 `CREDENTIAL_USE`（T2-01）、采集命令 `COLLECT_COMMAND`（T2-02）、Agent 安装令牌 `AGENT_INSTALL_TOKEN`（T3-02）、Agent 批量下发 `AGENT_DEPLOY`（T3-02）、Agent 远程控制 `AGENT_CONTROL`（T3-01、T3-03）、云 API 同步 `CLOUD_SYNC`（T3-04）、资产清单导入 `INVENTORY_IMPORT` / `INVENTORY_IMPORT_APPLY`（T3-09）、无代理采样 `SAMPLING_START` / `SAMPLING_RENEW` / `SAMPLING_STOP` / `SAMPLING_FAILED` / `SAMPLING_TAKEOVER`（A-04）；人工调整、定版、模型调用在对应任务落地时接入（`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
+已登记动作：采集重试 `COLLECT_TASK_RETRY`、登录 `LOGIN_SUCCESS` / `LOGIN_FAILED`、接受邀请 `INVITATION_ACCEPTED`、项目 `PROJECT_CREATE` / `PROJECT_UPDATE` / `PROJECT_ARCHIVE` / `PROJECT_UNARCHIVE`、成员 `MEMBER_INVITE` / `MEMBER_ROLE_CHANGE` / `MEMBER_REMOVE`、导出 `EXPORT`、凭据使用 `CREDENTIAL_USE`（T2-01）、采集命令 `COLLECT_COMMAND`（T2-02）、Agent 安装令牌 `AGENT_INSTALL_TOKEN`（T3-02）、Agent 批量下发 `AGENT_DEPLOY`（T3-02）、Agent 远程控制 `AGENT_CONTROL`（T3-01、T3-03）、云 API 同步 `CLOUD_SYNC`（T3-04）、资产清单导入 `INVENTORY_IMPORT` / `INVENTORY_IMPORT_APPLY`（T3-09）、无代理采样 `SAMPLING_START` / `SAMPLING_RENEW` / `SAMPLING_STOP` / `SAMPLING_FAILED` / `SAMPLING_TAKEOVER`（A-04）；人工调整、定版、模型调用在对应任务落地时接入（`ADJUST`、`FREEZE`、`MODEL_CALL`）。日志保留不少于 180 天。
 
 ## 采集任务
 
@@ -102,7 +133,7 @@ A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要；A-03 �
 | POST | `/projects/{projectId}/collect-tasks` | 创建任务并下发到在线采集节点 | TASK | 已实现（T2-07、A-00） |
 | GET | `/projects/{projectId}/collect-tasks/{taskId}` | 任务详情与失败明细 | WORKBENCH | 已实现（T2-07、A-00） |
 | GET | `/projects/{projectId}/collect-tasks/{taskId}/sampling` | 任务下逐主机采样作业分页与跳过原因 | WORKBENCH | 已实现（A-04） |
-| POST | `/projects/{projectId}/collect-tasks/{taskId}/retry` | 重试失败主机（仅失败目标创建新任务） | TASK | 已实现（T2-07、A-00） |
+| POST | `/projects/{projectId}/collect-tasks/{taskId}/retry` | 重试失败主机（可选目标、替换主凭据） | TASK | 已实现（T2-07、T2-10、A-00） |
 | POST | `/projects/{projectId}/collect-tasks/{taskId}/cancel` | 取消（下发 `TaskControl`） | TASK | 已实现（T2-07、A-00） |
 | DELETE | `/projects/{projectId}/collect-tasks/{taskId}` | 删除已结束任务及其失败明细（未结束或采样仍在进行返回 `40901`） | TASK | 已实现（T2-07） |
 | GET | `/stream/projects/{projectId}/collect-tasks` | 进度推送（SSE），含采样摘要 | WORKBENCH | 已实现（T2-07、A-00） |
@@ -121,7 +152,7 @@ A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要；A-03 �
 - 列表为通用分页（`page` / `size`，按 `createdAt` 倒序）；列表、详情、创建、重试、取消与 SSE 条目同构：`{ id, projectId, nodeId, name, method, targets, options: { credentialAlias, jumpHosts, items, perfDays, concurrency, samplingEnabled }, sampling, status, percent, failures: [{ target, reason, detail }], createdBy, retryOf, createdAt, updatedAt, startedAt, finishedAt }`。
 - `sampling` 返回 `enabled`、`days`、`startedAt`、`expiresAt`、`status`、`total`、`pending`、`running`、`degraded`、`stopping`、`completed`、`stopped`、`failed`、`skipped`。总数只统计实际作业，跳过另计。无作业时无采样状态和时间，单次模式无采样天数。停止中优先，其次是异常（含失败与活动作业并存）、运行、待启动、失败、停止和到期。配置进度及失败明细保持独立。
 - 状态词表（`collect_task.status`）：`pending` / `running` / `completed` / `failed` / `cancelled` / `stopped`，终态为 `completed` / `failed` / `cancelled` / `stopped`。节点 `TaskEvent` 仅上报 `running` / `completed` / `failed` / `cancelled`（部分主机失败时状态仍为 `completed`，失败主机见 `failures`）；项目归档把未结束的 `pending` / `running` 置为 `stopped`。
-- 重试失败主机：仅允许终态且 `failures` 非空的任务（`pending` / `running` / `stopped` 或无失败主机返回 `40901`），按 `failures` 中不重复的 `target` 创建新任务（新 `id`、`retryOf` 为原任务、沿用原任务选项），再下发到原节点；成功主机不重复采集。`method=agent` 的重试任务会重新签发安装令牌（7 天有效，可用次数为失败主机数）并随任务下发；原凭据被自动删除时需先重新录入凭据。
+- 重试失败主机：仅允许终态且 `failures` 非空的任务（`pending` / `running` / `stopped` 或无失败主机返回 `40901`），不传请求体时重试全部失败目标。传入 `{ "targets": ["web-01"], "credentialAlias": "ssh-new" }` 时，`targets` 为原任务失败目标的非空不重复子集（最多 500），可省略主凭据别名沿用原值。校验节点、凭据类型、清理状态及采样或安装保留要求，沿用跳板与其他选项。新任务下发到原节点，`retryOf` 指向原任务，下发后记录 `COLLECT_TASK_RETRY`。`method=agent` 的重试任务会重新签发安装令牌（7 天有效，可用次数为本次选择的失败主机数）并随任务下发；原凭据被自动删除时可改选同节点可用凭据。
 - 取消：仅允许 `pending` / `running` 任务（已结束返回 `40901`），向节点下发 `TaskControl{ task_id, action: "cancel" }` 成功后任务置为 `cancelled`；节点离线返回 `50301`。
 - 删除：仅允许终态任务（`pending` / `running` 返回 `40901`），删除任务记录、失败明细与已结束的 `perf_sampling` 作业（`perf_sampling_binding` 级联清理）；该任务仍有活动采样作业（`pending` / `running` / `degraded` / `stopping`）时返回 `40901`，需先停止采样；重试任务保留并解除 `retryOf` 引用；主机、指标与审计记录不受影响。
 - 单次任务首次进入 `completed`（含部分失败）且事务提交后，仅按绑定版本异步清理 `autoDelete=true` 的主凭据。失败、取消、归档停止和重复上报不清理。独立跳板凭据不随主凭据删除。缺少版本绑定的历史任务不能按别名清理新凭据。持续采样结束只释放使用关系。
@@ -212,8 +243,9 @@ A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要；A-03 �
 | GET | `/public/agents/ca.crt` | 控制台 CA 证书（PEM，仅公钥证书，T3-03） | 免认证 | 已实现（T3-03） |
 
 - 安装默认参数 `GET /projects/{projectId}/agents/install-info` 返回 `{ serverAddr, consoleUrl, insecure }`：取控制台配置 `CMA_AGENT_DEFAULT_SERVER_ADDR` / `CMA_AGENT_DEFAULT_CONSOLE_URL` / `CMA_AGENT_DEFAULT_INSECURE`，未配置时为空字符串与 `false`，页面据此预填「Agent 接入地址」与「跳过校验」，不再内置 `127.0.0.1` 默认值。
-- 生成安装令牌请求体 `{ "nodeId"?, "maxUses"?, "serverAddr"?, "consoleUrl"?, "insecure"? }`（`maxUses` 1~1000，默认 100；`serverAddr` / `consoleUrl` 至少由请求提供或控制台配置提供，缺失返回 `40001`；页面始终传当前 `window.location.origin` 作为 `consoleUrl`），返回 `{ id, token, expiresAt, maxUses, serverAddr, installCommand, installCommandWindows }`；令牌明文只返回一次，仓储只保存 SHA-256 摘要，有效期 7 天；`installCommand` 形如 `curl -fsSL [-k] <console>/api/v1/public/agents/install.sh | sudo bash -s -- --token <令牌> --server <采集节点地址> --console <console> [--insecure]`；当 `consoleUrl` 使用 HTTPS 时，`installCommandWindows` 为直接粘贴至管理员 PowerShell 的命令，验证 TLS 和脚本内容摘要后执行。HTTP 下此字段为空串，Linux 命令仍可用。`insecure` 仅作用于 Linux。
+- 生成安装令牌请求体 `{ "nodeId"?, "maxUses"?, "serverAddr"?, "consoleUrl"?, "insecure"? }`（`maxUses` 1~1000，默认 100；`serverAddr` / `consoleUrl` 至少由请求提供或控制台配置提供，缺失返回 `40001`；优先预填已配置的 `consoleUrl`，为空时使用 `window.location.origin`，允许修改为目标主机可达的地址），返回 `{ id, token, expiresAt, maxUses, serverAddr, installCommand, installCommandWindows }`；令牌明文只返回一次，仓储只保存 SHA-256 摘要，有效期 7 天；`installCommand` 形如 `curl -fsSL [-k] <console>/api/v1/public/agents/install.sh | sudo bash -s -- --token <令牌> --server <采集节点地址> --console <console> [--insecure]`；当 `consoleUrl` 使用 HTTPS 时，`installCommandWindows` 为直接粘贴至管理员 PowerShell 的命令，验证 TLS 和脚本内容摘要后执行。HTTP 下此字段为空串，Linux 命令仍可用。`insecure` 仅作用于 Linux。
 - 批量下发请求体 `{ "nodeId", "method": "ssh"|"winrm", "targets", "credentialAlias", "jumpHosts"?, "concurrency"?, "fallbackToAgentless"? }`，返回 `{ deployTaskId, agentlessTaskId, tokenId, tokenExpiresAt, supportedTargets, unsupportedSkipped, unsupportedSkippedCount, agentlessFallbackCount, ebpfFallbackCount }`：已采集过的目标按 `host` 表 OS 信息预筛选 PRD 3.2.2 不支持系统（CentOS 6 及更早、RHEL 6 及更早、Windows Server 2008 R2 及更早、32 位），跳过安装并为这些目标创建无代理采集任务（`method = 请求 method`）；支持的目标创建 `method = agent` 任务并随 `CollectTask.install_token` 下发安装令牌。节点侧探测到的不支持系统经 `AgentInstallBatch` 上报后自动创建无代理回退任务；主凭据与 SSH 跳板凭据均须为保留型凭据（`autoDelete=false`），使用自动删除型凭据返回 `40001`（字段 `credentialAlias` / `jumpHosts[i].credentialAlias`）；运行时回退任务在独立事务中创建，创建失败时写 `AGENT_DEPLOY` 失败审计（`detail.result=failed`）并记录告警，不回滚上报事务、不关闭节点上报流；受支持的 Windows 主机经 WinRM 执行 `install.ps1`，取得新进程首个上报确认并校验 `cma-agent.exe --capabilities` 后上报 `installed` 与能力回退状态。节点重启/重连后控制台不会自动重发 `pending/running` 任务，被打断的任务需人工取消后重新下发。
+- 资源清单的主机操作与资源详情提供 Agent 控制。来源仅说明采集历史，执行状态按回执显示。当前浏览器会话按用户、项目和主机保留最近的控制 ID，重新打开可查询结果。WinRM 未开启时，任务详情可带入目标与节点生成单次安装命令。批量下发可打开安装或回退任务。
 - 远程控制请求体 `{ "hostId", "action": "stop"|"uninstall" }`，返回 `{ hostId, hostIp, action, controlId, status, issuedAt, expiresAt }`：按主机当前 IP 经项目内在线的采集节点下发 `ConsoleMessage.agent_control_request`（携带 `controlId` 与签发/到期时间），无在线采集节点返回 `50301`，主机不存在或缺少 IP 返回 `40401`，参数非法 `40001`；写审计 `AGENT_CONTROL`（记录 hostId/hostIp/action/controlId/expiresAt）。`status` 固定为 `issued`，只表示指令已下发等待 Agent 确认，不代表执行成功；采集节点只对当前活跃（90 秒内有上报）的 Agent 安装实例绑定指令，实例变化（重新安装）、过期或被新指令覆盖时旧指令失效。执行结果由 Agent 经采集节点回传（`AgentReport.control_result` → `NodeMessage.agent_control_result`），`GET /projects/{projectId}/agents/control/{controlId}` 返回 `{ hostId, hostIp, action, controlId, status, error, issuedAt, expiresAt, completedAt }`：`completed`/`failed` 为 Agent 回执，超过 `expiresAt` 仍未确认返回 `expired`；指令不存在或跨项目返回 `40401`。
 - 归档项目写操作返回 `40302`；仅交付工程师（`TASK`）可调用；跨项目不可用（`40301`/`40401`）。
 - 安装包分发为免认证接口：`GET /public/agents/install.sh` 返回 Linux 一键安装脚本（`text/x-shellscript`）；`GET /public/agents/install.ps1` 返回 Windows 一键安装脚本（`text/plain;charset=UTF-8`，B-05）；`GET /public/agents/bin/cma-agent-linux-{amd64,arm64}` 与 `cma-agent-windows-amd64.exe` 返回二进制，`.sha256` 后缀返回 `<hex>  cma-agent` 校验和；`GET /public/agents/ca.crt` 返回 CA 证书（PEM，安装脚本写入配置目录供 Agent 校验节点证书链，T3-03）。安装脚本按平台分别检查所需产物，Linux 检查两种架构，Windows 仅检查 x64 EXE。对应产物缺失返回 `50305`，未知文件名返回 `40401`。`install.ps1` 与 `ca.crt` 通过响应头 `X-Content-SHA256` 提供响应体的 SHA-256 十六进制摘要。
@@ -328,5 +360,6 @@ A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要；A-03 �
 
 - 触发同步请求体 `{ "nodeId", "provider": "aliyun"|"huawei"|"tencent"|"ctyun", "regions": ["cn-hangzhou", ...], "credentialAlias", "perfDays"?: 7|14|30 }`（`perfDays` 默认 14）：`credentialAlias` 必须是绑定在该 `nodeId` 上的 `cloud_ak_sk` 凭据（AK/SK 只经内存与节点 mTLS 流进入节点 vault，控制台只存别名与元数据，不落库、不写日志/审计）；创建 `CollectTask(method=cloud_api, targets=[provider:region], items=[cloud_resources, metrics], perfDays)` 并下发到节点，返回任务；节点离线返回 `50301` 且回滚任务；写审计 `CLOUD_SYNC`（只记 provider/nodeId/regions/perfDays）。
 - 权限与归档：触发 `TASK`、查询 `VIEW`（客户角色未定版读取云资源/缺失项返回 `40303`）；非项目成员 `40301`，归档项目触发同步 `40302`；参数非法返回 `40001`。
+- 资源清单 → 云资源按类型查询云盘、VPC、子网、安全组、负载均衡与弹性公网 IP，支持厂商、地域与名称或 ID 筛选。对象存储保留独立页签。
 - 查询返回：`cloud-resources` 为 `{id, provider, region, resourceKind, resourceId, name, payloadJson, syncedAt}`（`resourceKind` 取 `disk`/`vpc`/`subnet`/`security_group`/`load_balancer`/`eip`/`bucket`）；`cloud-supplements` 为 `{id, provider, region, item, reason, fallback, updatedAt}`（`fallback` 取 `host_collect`/`customer_import`/`monitor_api`/`none`）。
-- 入库路径：节点执行 `cloud_api` 任务，实例经 `HostBatch(source=cloud_api)` 走多来源合并（优先级 `agent > ssh/winrm > cloud_api > import`，同步触发中间件识别）；云 API 主机优先按 payload `cloud.provider + cloud.region + cloud.instance_id` 匹配已有主机并刷新 IP、主机名、OS、规格等字段，未命中再按 IP 回退（目标 IP 已被项目内其他主机占用时保留原 IP 并记录告警，避免唯一约束冲突导致整批回滚）；首条实例记录或无实例时 `cloud.summary=true` 的地域摘要记录携带 `cloud_resources` 与 `supplements`，控制台入库 `cloud_resource`/`cloud_sync_supplement`（摘要记录不创建主机），并视为该厂商+地域的完整快照：删除云上已不存在的云资源及来源仅为 `cloud_api` 的陈旧主机（失败项 `cloud_errors`/`cloud.errors` 标记的资源类型与 `instance` 不清理，混合来源主机保留；`payload.source=customer_import` 的客户导入补齐资源与存在评估/调整/风险/采样数据的主机不自动清理；自动清理写入审计动作 `CLOUD_SYNC_RECONCILE`）；桶的 `object_count`/`size_bytes` 未采集时 payload 省略对应字段（页面显示缺失，不把未知当 0）；近 14 天监控经 `MetricBatch` 上报并由控制台 `MetricBatchHandler` 入库 `metric_1m`（T3-12）。华为云（T3-05）：`project_id` 按凭据 AK 经 IAM 自动解析，EIP 走 VPC 终端节点，OBS `GetBucketStorage` 缺失与 Telescope 未安装的内存/磁盘指标以 `supplements`（`host_collect`/`none`）上报。腾讯云（T3-06）：CPU 使用免组件 `BaseCpuUsage`，内存/磁盘依赖监控组件（`host_collect`），COS 桶对象数/容量/存储类型缺失以 `customer_import` 上报供 T3-09 导入补齐。天翼云（T3-07）：`region` 为资源池 `RegionID`，监控维度键 `uuid`；ZOS 未开通（`RegionNotOrdered`）或桶统计缺失记入 `cloud_errors` 与 `customer_import` 缺失项且不中断其他资源，UVP VMTools 未安装时内存/磁盘指标以 `host_collect` 上报。
+- 入库路径：节点执行 `cloud_api` 任务，实例经 `HostBatch(source=cloud_api)` 走多来源合并（优先级 `agent > ssh/winrm > cloud_api > import`，同步触发中间件识别）；云 API 主机优先按 payload `cloud.provider + cloud.region + cloud.instance_id` 匹配已有主机并刷新 IP、主机名、OS、规格等字段，未命中再按 IP 回退（目标 IP 已被项目内其他主机占用时保留原 IP 并记录告警，避免唯一约束冲突导致整批回滚）；首条实例记录或无实例时 `cloud.summary=true` 的地域摘要记录携带 `cloud_resources` 与 `supplements`，控制台入库 `cloud_resource`/`cloud_sync_supplement`（摘要记录不创建主机），并视为该厂商+地域的完整快照：删除云上已不存在的云资源及来源仅为 `cloud_api` 的陈旧主机（失败项 `cloud_errors`/`cloud.errors` 标记的资源类型与 `instance` 不清理，混合来源主机保留；某资源类型本次为空数组/采集失败或快照中没有任何实例时跳过对应陈旧清理并在服务端日志输出 skipped 原因；`payload.source=customer_import` 的客户导入补齐资源与存在评估/调整/风险/采样数据的主机不自动清理；自动清理写入审计动作 `CLOUD_SYNC_RECONCILE`）；节点对实例采集失败或“整份快照为空且存在采集错误”按同步失败上报，并在节点日志输出按资源类型脱敏的失败原因；桶的 `object_count`/`size_bytes` 未采集时 payload 省略对应字段（页面显示缺失，不把未知当 0）；近 14 天监控经 `MetricBatch` 上报并由控制台 `MetricBatchHandler` 入库 `metric_1m`（T3-12）。华为云（T3-05）：`project_id` 按凭据 AK 经 IAM 自动解析，EIP 走 VPC 终端节点，OBS `GetBucketStorage` 缺失与 Telescope 未安装的内存/磁盘指标以 `supplements`（`host_collect`/`none`）上报。腾讯云（T3-06）：CPU 使用免组件 `BaseCpuUsage`，内存/磁盘依赖监控组件（`host_collect`），COS 桶对象数/容量/存储类型缺失以 `customer_import` 上报供 T3-09 导入补齐。天翼云（T3-07）：`region` 为资源池 `RegionID`，监控维度键 `uuid`；ZOS 未开通（`RegionNotOrdered`）或桶统计缺失记入 `cloud_errors` 与 `customer_import` 缺失项且不中断其他资源，UVP VMTools 未安装时内存/磁盘指标以 `host_collect` 上报。

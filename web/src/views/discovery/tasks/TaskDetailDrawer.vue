@@ -55,7 +55,13 @@
                 <el-tag type="danger" size="small" :title="row.reason">{{ reasonLabel(row.reason) }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="detail" label="详情" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="detail" label="详情" min-width="110" show-overflow-tooltip />
+            <el-table-column v-if="winrmFallback" label="操作" width="108">
+              <template #default="{ row }">
+                <el-button v-if="row.reason === 'winrm_disabled'" link type="primary"
+                  @click="task && emit('use-agent', { nodeId: task.nodeId, target: row.target })">改用 Agent</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </template>
 
@@ -170,6 +176,7 @@
   const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void
     (e: 'retry', task: CollectTask): void
+    (e: 'use-agent', target: { nodeId: string; target: string }): void
     (e: 'cancel', task: CollectTask): void
     (e: 'stop-sampling', task: CollectTask): void
   }>()
@@ -181,6 +188,8 @@
     set: (value: boolean) => emit('update:modelValue', value)
   })
 
+  const winrmFallback = computed(() => session.can('TASK') && props.task?.method === 'winrm' &&
+    props.task.failures.some(item => item.reason === 'winrm_disabled'))
   const canRetry = computed(
     () =>
       !!props.task &&

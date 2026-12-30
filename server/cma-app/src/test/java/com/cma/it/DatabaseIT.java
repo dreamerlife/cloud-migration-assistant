@@ -54,6 +54,9 @@ class DatabaseIT extends IntegrationTestBase {
         assertEquals(Boolean.FALSE, jdbc.queryForObject(
                 "select relrowsecurity from pg_class where relname = 'node_directory'", Boolean.class),
                 "node_directory 不启用行级安全，供握手前解析租户");
+        assertEquals(Boolean.FALSE, jdbc.queryForObject(
+                "select relrowsecurity from pg_class where relname = 'account_activation'", Boolean.class),
+                "account_activation 不启用行级安全，供登录前按令牌摘要查询");
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from flyway_schema_history where version = '6' and success = true", Integer.class));
     }

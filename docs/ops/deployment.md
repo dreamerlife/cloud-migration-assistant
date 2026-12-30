@@ -53,6 +53,16 @@ docker compose exec -T postgres sh /docker-entrypoint-initdb.d/01-app-role.sh
 - **本地开发**：`deploy/compose/docker-compose.infra.yml` 同步创建 `cma_app`（密码 `cma`），控制台默认 `DB_USER=cma_app`；旧本地 `pgdata` 卷需执行同一脚本或删除卷重建。
 - **SaaS / 托管数据库**：由 DBA 预置非超级用户表属主账号（不授予 `SUPERUSER` / `BYPASSRLS`），迁移与备份使用独立高权限账号；`.env.example` 已增加 `DB_APP_USER`、`DB_APP_PASSWORD`。
 
+## 2.4.1 平台管理员初始化与账号开通
+
+首次部署需创建首个平台管理员：在 `.env`（或 Helm `bootstrap.existingSecret`）临时配置 `CMA_BOOTSTRAP_PLATFORM_ADMIN_EMAIL`、`CMA_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD`（≥ 8 位）与可选 `CMA_BOOTSTRAP_PLATFORM_ADMIN_NAME`，启动控制台后由启动引导幂等创建（已存在平台管理员则跳过）。初始化完成后移除这两个环境变量；详见 [configuration.md](configuration.md) 的「平台管理员初始化（Bootstrap）与管理员锁死处置」。
+
+升级前检查重复平台管理员、同租户多个管理员、客户邀请账号与管理身份重叠的记录。如有冲突，先由负责人确认处置，迁移不会自动删号或选任管理员。V24 依据本租户历史邀请标记客户来源，保留全部项目关系。已有客户账号若从外部导入且没有邀请记录，升级前须核实来源，不能仅依赖当前项目角色判断。
+
+存量租户没有管理员时，由平台管理员进入「租户管理 → 设置管理员」，新建账号或按邮箱指定本租户已激活的普通服务方账号。后者保留原密码，重新登录后进入账号管理。管理员从头像菜单可复制本人的租户标识，平台管理员也可在租户列表中复制目标租户标识。平台和租户管理员分别从租户管理、账号管理进入「管理审计」，读取各自范围内的开户、重发、设置及激活事件。
+
+平台管理员登录后创建客户租户与首个租户管理员；租户管理员在「账号管理」开通服务方账号，项目经理在项目设置中按邮箱邀请已激活的服务方成员并指定项目角色。账号激活链接有效期为 7 天、一次性，重发激活会撤销旧链接。本期不包含已激活账号的密码找回，管理员锁死时按 configuration.md 的运维处置说明处理。
+
 ## 2.5 AWS 双主机自动部署（GitHub OIDC + SSM）
 
 应用与中间件分机部署，适用于开发/演示环境（详见 `deploy/aws/README.md`）：

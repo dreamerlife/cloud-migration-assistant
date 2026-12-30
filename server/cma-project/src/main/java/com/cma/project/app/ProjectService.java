@@ -65,6 +65,9 @@ public class ProjectService {
         Instant now = clock.instant();
         Project project = Project.create(Ids.uuidv7(), creator.tenantId(), name, customer,
                 toClouds(cloudCodes), startDate, endDate, now);
+        if (!members.canServe(creator.tenantId(), creator.userId())) {
+            throw new BizException(ErrorCode.FORBIDDEN, "仅已激活的服务方账号可创建项目");
+        }
         projects.insert(project);
         members.add(project.id(), project.tenantId(), creator.userId(), Role.PM);
         auditService.record(project.id(), AuditActions.PROJECT_CREATE, project.name(),

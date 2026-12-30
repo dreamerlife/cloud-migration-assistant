@@ -26,6 +26,7 @@ class MailConfigTest {
         MailSender sender = new MailConfig().mailSender(provider(mock(JavaMailSender.class)), properties);
 
         assertInstanceOf(SmtpMailSender.class, sender);
+        org.junit.jupiter.api.Assertions.assertTrue(sender.send("u@example.com", "subject", "body"));
     }
 
     @Test
@@ -35,6 +36,7 @@ class MailConfigTest {
         MailSender sender = new MailConfig().mailSender(provider(mock(JavaMailSender.class)), properties);
 
         assertInstanceOf(LoggingMailSender.class, sender);
+        org.junit.jupiter.api.Assertions.assertFalse(sender.send("u@example.com", "subject", "body"));
     }
 
     @Test
@@ -44,6 +46,7 @@ class MailConfigTest {
         MailSender sender = new MailConfig().mailSender(provider(null), properties);
 
         assertInstanceOf(LoggingMailSender.class, sender);
+        org.junit.jupiter.api.Assertions.assertFalse(sender.send("u@example.com", "subject", "body"));
     }
 
     @Test

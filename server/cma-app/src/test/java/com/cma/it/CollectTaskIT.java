@@ -543,9 +543,14 @@ class CollectTaskIT extends IntegrationTestBase {
         assertEquals("authentication failed", completed.path("failures").get(0).path("detail").asText());
         assertEquals(1, countRows("credential", "project_id = ? and alias = 'prod-ssh'", UUID.fromString(projectId)));
 
+        String retryPath = tasksPath(projectId) + "/" + taskId + "/retry";
+        assertEquals(40001, call(HttpMethod.POST, retryPath, engineer.token(),
+                Map.of("targets", List.of("10.0.0.2"))).getBody().path("code").asInt());
+        assertEquals(40001, call(HttpMethod.POST, retryPath, engineer.token(),
+                Map.of("targets", List.of())).getBody().path("code").asInt());
         // 重试只针对失败主机：创建新任务并下发 CollectTask，目标只含 10.0.0.3
-        ResponseEntity<JsonNode> retried = call(HttpMethod.POST, tasksPath(projectId) + "/" + taskId + "/retry",
-                engineer.token(), null);
+        ResponseEntity<JsonNode> retried = call(HttpMethod.POST, retryPath, engineer.token(),
+                Map.of("targets", List.of("10.0.0.3"), "credentialAlias", "prod-ssh"));
         assertEquals(HttpStatus.OK, retried.getStatusCode(), String.valueOf(retried.getBody()));
         JsonNode retryData = retried.getBody().path("data");
         String retryTaskId = retryData.path("id").asText();

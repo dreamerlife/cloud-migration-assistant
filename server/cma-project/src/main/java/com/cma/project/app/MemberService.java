@@ -87,7 +87,7 @@ public class MemberService {
         boolean newAccount = existing.isEmpty();
         if (newAccount) {
             if (role != Role.CUSTOMER) {
-                throw new BizException(ErrorCode.BAD_REQUEST, "按邮箱邀请仅用于客户方成员，服务方成员请先开通账号");
+                throw new BizException(ErrorCode.BAD_REQUEST, "服务方成员需由管理员先开通账号后再邀请");
             }
             userId = accounts.create(tenantId, normalized, normalized.substring(0, normalized.indexOf('@')));
         } else {
@@ -95,6 +95,9 @@ public class MemberService {
         }
         if (roleResolver.resolve(projectId, userId).isPresent()) {
             throw new BizException(ErrorCode.CONFLICT, "该用户已是项目成员");
+        }
+        if (role != Role.CUSTOMER && !members.canServe(tenantId, userId)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "服务方角色仅可分配给已激活的服务方账号");
         }
         members.add(projectId, tenantId, userId, role);
         auditService.record(projectId, AuditActions.MEMBER_INVITE, normalized,
@@ -108,10 +111,10 @@ public class MemberService {
         invitations.insert(new Invitation(Ids.uuidv7(), tenantId, projectId, userId, normalized, role,
                 now.plus(INVITATION_TTL), null), TokenDigests.sha256Hex(token));
         String url = mailProperties.invitationUrl(token);
-        boolean mailSent = sendMail(normalized, """
-                您已被邀请加入云迁移助手项目，请打开以下链接设置密码后登录（7 天内有效）：
+        boolean mailSent = (url.startsWith("https://") || url.startsWith("http://")) && sendMail(normalized, """
+                您已被邀请加入云迁移助手项目，租户标识为 %s，请打开以下链接设置密码后登录（7 天内有效）：
                 %s
-                """.formatted(url));
+                """.formatted(tenantId, url));
         return new InviteResult(memberOf(projectId, userId), url, mailSent);
     }
 
@@ -123,6 +126,9 @@ public class MemberService {
         }
         Role current = requireMember(projectId, userId);
         MemberRules.requireProjectManagerRemains(current, role, members.countByRole(projectId, Role.PM));
+        if (role != Role.CUSTOMER && !memberOf(projectId, userId).serviceEligible()) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "服务方角色仅可分配给已激活的服务方账号");
+        }
         members.updateRole(projectId, userId, role);
         auditService.record(projectId, AuditActions.MEMBER_ROLE_CHANGE, userId.toString(),
                 Map.of("from", current.name(), "to", role.name()));
@@ -153,10 +159,9 @@ public class MemberService {
 
     private boolean sendMail(String to, String body) {
         try {
-            mailSender.send(to, INVITATION_SUBJECT, body);
-            return true;
+            return mailSender.send(to, INVITATION_SUBJECT, body);
         } catch (RuntimeException e) {
-            log.warn("邀请邮件发送失败，to={}，请把邀请链接手工转发", to, e);
+            log.warn("邀请邮件发送失败，请把邀请链接手工转发");
             return false;
         }
     }

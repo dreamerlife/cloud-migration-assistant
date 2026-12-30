@@ -118,6 +118,7 @@
         </el-form-item>
 
         <template v-if="form.agentMode === 'command'">
+          <el-form-item v-if="agentTarget" label="目标主机">{{ agentTarget.target }}</el-form-item>
           <el-form-item label="采集节点" :error="fieldErrors.nodeId">
             <el-select
               v-model="form.nodeId"
@@ -138,6 +139,9 @@
               placeholder="caiji-01:8443"
               :disabled="!!tokenResult"
             />
+          </el-form-item>
+          <el-form-item label="控制台地址" :error="fieldErrors.consoleUrl">
+            <el-input v-model="form.consoleUrl" placeholder="https://console.example.com" :disabled="!!tokenResult" />
           </el-form-item>
           <el-form-item label="控制台证书">
             <el-checkbox v-model="form.agentInsecure" :disabled="!!tokenResult">Linux 跳过校验</el-checkbox>
@@ -270,6 +274,10 @@
             <el-switch v-model="form.fallbackToAgentless" :disabled="!!deployResult" />
           </el-form-item>
           <div v-if="deployResult" class="result-panel">
+            <el-button v-if="deployResult.deployTaskId" link type="primary"
+              @click="emit('open-task', deployResult.deployTaskId)">查看安装任务</el-button>
+            <el-button v-if="deployResult.agentlessTaskId" link type="primary"
+              @click="emit('open-task', deployResult.agentlessTaskId)">查看回退任务</el-button>
             <div class="stat-row">
               <div class="stat">
                 <b>{{ deployResult.supportedTargets?.length ?? 0 }}</b>
@@ -431,12 +439,14 @@
     modelValue: boolean
     projectId: string
     nodes: NodeInfo[]
+    agentTarget?: { nodeId: string; target: string }
   }>()
 
   const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void
     (e: 'created', task?: CollectTask): void
     (e: 'cloud-synced'): void
+    (e: 'open-task', id: string): void
   }>()
 
   const visible = computed({
@@ -464,6 +474,7 @@
     agentDeployMethod: 'ssh' as CollectTaskCreateMethod,
     maxUses: 100,
     agentServerAddr: '',
+    consoleUrl: '',
     agentInsecure: false,
     fallbackToAgentless: true,
     cloudProvider: 'aliyun' as CloudProvider,
@@ -531,10 +542,11 @@
     if (!props.projectId) return
     try {
       const info = await agentApi.installInfo(props.projectId)
+      if (!form.consoleUrl) form.consoleUrl = info.consoleUrl || window.location.origin
       if (!form.agentServerAddr) form.agentServerAddr = info.serverAddr ?? ''
       form.agentInsecure = info.insecure ?? false
     } catch {
-      // 读取失败时保留默认值，由工程师手工填写接入地址
+      if (!form.consoleUrl) form.consoleUrl = window.location.origin
     }
   }
 
@@ -553,6 +565,7 @@
     form.agentDeployMethod = 'ssh'
     form.maxUses = 100
     form.agentServerAddr = ''
+    form.consoleUrl = ''
     form.agentInsecure = false
     form.fallbackToAgentless = true
     form.cloudProvider = 'aliyun'
@@ -580,6 +593,13 @@
         return
       }
       resetForm()
+      if (props.agentTarget) {
+        form.method = 'agent'
+        form.nodeId = props.agentTarget.nodeId
+        form.targetsText = props.agentTarget.target
+        form.agentDeployMethod = 'winrm'
+        form.maxUses = 1
+      }
       void loadCredentials()
       void loadAgentInstallInfo()
     },
@@ -721,6 +741,7 @@
     }
     if (form.method === 'agent' && form.agentMode === 'command') {
       if (!form.maxUses || form.maxUses < 1 || form.maxUses > 1000) errors.maxUses = '范围为 1 ~ 1000'
+      if (!form.consoleUrl.trim()) errors.consoleUrl = '请填写控制台地址'
       if (!form.agentServerAddr.trim()) errors.agentServerAddr = '请填写 Agent 接入地址'
       return errors
     }
@@ -787,7 +808,7 @@
         visible.value = false
         emit('created', created)
       } else if (form.method === 'agent' && form.agentMode === 'command') {
-        const consoleUrl = typeof window === 'undefined' ? '' : window.location.origin
+        const consoleUrl = form.consoleUrl.trim()
         tokenResult.value = await agentApi.createInstallToken(props.projectId, {
           ...(form.nodeId ? { nodeId: form.nodeId } : {}),
           maxUses: form.maxUses,
