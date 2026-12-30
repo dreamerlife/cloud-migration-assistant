@@ -69,7 +69,7 @@ public class ProjectService {
             throw new BizException(ErrorCode.FORBIDDEN, "仅已激活的服务方账号可创建项目");
         }
         projects.insert(project);
-        members.add(project.id(), project.tenantId(), creator.userId(), Role.PM);
+        members.add(project.id(), project.tenantId(), creator.userId(), List.of(Role.PM));
         auditService.record(project.id(), AuditActions.PROJECT_CREATE, project.name(),
                 Map.of("customer", project.customer(), "clouds", codesOf(cloudCodes)));
         return project;
@@ -83,7 +83,7 @@ public class ProjectService {
         }
         return projects.findByIds(projectIds).stream()
                 .map(project -> new ProjectMembership(project,
-                        roleResolver.resolve(project.id(), user.userId()).orElse(null)))
+                        roleResolver.resolve(project.id(), user.userId())))
                 .toList();
     }
 
@@ -140,5 +140,5 @@ public class ProjectService {
     }
 
     /** 项目与当前用户在其中的角色 */
-    public record ProjectMembership(Project project, Role role) {}
+    public record ProjectMembership(Project project, List<Role> roles) {}
 }

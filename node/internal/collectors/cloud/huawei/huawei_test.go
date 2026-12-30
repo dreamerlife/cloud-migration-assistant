@@ -436,4 +436,11 @@ func TestCapabilitiesAndRateLimits(t *testing.T) {
 			t.Errorf("rate limiter missing %s", api)
 		}
 	}
+	for _, sup := range caps.Supplements {
+		for _, banned := range []string{"PRD", "D-0", "T3-", "待实测", "已实测", "FAQ", "V1 标记"} {
+			if strings.Contains(sup.Reason, banned) {
+				t.Errorf("supplement %q reason contains development marker %q: %q", sup.Item, banned, sup.Reason)
+			}
+		}
+	}
 }

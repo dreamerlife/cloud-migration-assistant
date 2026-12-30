@@ -21,25 +21,29 @@ public interface MemberMapper {
             + " and " + SERVICE_ELIGIBLE + ")")
     boolean canServe(@Param("tenantId") UUID tenantId, @Param("userId") UUID userId);
 
-    @Insert("insert into member (project_id, tenant_id, user_id, role)"
-            + " values (#{projectId}, #{tenantId}, #{userId}, #{role})")
+    @Insert("insert into member (project_id, tenant_id, user_id, roles)"
+            + " values (#{projectId}, #{tenantId}, #{userId}, #{roles,typeHandler=com.cma.platform.persistence.StringArrayTypeHandler})")
     int insertMember(@Param("projectId") UUID projectId, @Param("tenantId") UUID tenantId,
-                     @Param("userId") UUID userId, @Param("role") String role);
+                     @Param("userId") UUID userId, @Param("roles") String[] roles);
 
     @Select("select project_id from member where user_id = #{userId}")
     List<UUID> selectProjectIdsByUser(@Param("userId") UUID userId);
 
-    @Select("select m.user_id, m.role, u.email, u.name, u.password_hash, (" + SERVICE_ELIGIBLE + ") as service_eligible"
+    @Select("select m.user_id, m.roles, u.email, u.name, u.password_hash, (" + SERVICE_ELIGIBLE + ") as service_eligible"
             + " from member m join app_user u on u.id = m.user_id and u.tenant_id = m.tenant_id"
             + " where m.project_id = #{projectId} order by u.email")
     List<MemberRow> selectMembers(@Param("projectId") UUID projectId);
 
-    @Update("update member set role = #{role} where project_id = #{projectId} and user_id = #{userId}")
-    int updateRole(@Param("projectId") UUID projectId, @Param("userId") UUID userId, @Param("role") String role);
+    @Update("update member set roles = #{roles,typeHandler=com.cma.platform.persistence.StringArrayTypeHandler}"
+            + " where project_id = #{projectId} and user_id = #{userId}")
+    int updateRoles(@Param("projectId") UUID projectId, @Param("userId") UUID userId, @Param("roles") String[] roles);
 
     @Delete("delete from member where project_id = #{projectId} and user_id = #{userId}")
     int deleteMember(@Param("projectId") UUID projectId, @Param("userId") UUID userId);
 
-    @Select("select count(*) from member where project_id = #{projectId} and role = #{role}")
+    @Select("select count(*) from member where project_id = #{projectId} and array_position(roles, cast(#{role} as varchar)) is not null")
     long countByRole(@Param("projectId") UUID projectId, @Param("role") String role);
+
+    @Select("select id from project where id = #{projectId} for update")
+    UUID lockProject(@Param("projectId") UUID projectId);
 }

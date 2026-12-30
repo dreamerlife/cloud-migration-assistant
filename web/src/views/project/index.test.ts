@@ -19,7 +19,7 @@ const projectApi = vi.hoisted(() => ({
   unarchive: vi.fn(),
   members: vi.fn(),
   invite: vi.fn(),
-  updateRole: vi.fn(),
+  updateRoles: vi.fn(),
   removeMember: vi.fn()
 }))
 const message = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -35,7 +35,7 @@ import { useSession } from '@/stores/session'
 function mountProject(role: Role, overrides: Parameters<typeof makeProject>[0] = {}) {
   setActivePinia(createPinia())
   const session = useSession()
-  session.setProjects([makeProject({ role, ...overrides })])
+  session.setProjects([makeProject({ roles: [role], ...overrides })])
   const wrapper = mount(ProjectView, {
     global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
   })
@@ -58,10 +58,10 @@ async function openTab(wrapper: VueWrapper, title: string) {
 describe('项目设置页的按钮与页签权限（PRD 2.1、PJ-04）', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    projectApi.members.mockResolvedValue([makeMember({ userId: 'u1', role: 'ENGINEER' })])
-    projectApi.update.mockResolvedValue(makeProject({ role: 'PM' }))
-    projectApi.archive.mockResolvedValue(makeProject({ role: 'PM', status: 'archived' }))
-    projectApi.unarchive.mockResolvedValue(makeProject({ role: 'PM' }))
+    projectApi.members.mockResolvedValue([makeMember({ userId: 'u1', roles: ['ENGINEER'] })])
+    projectApi.update.mockResolvedValue(makeProject({ roles: ['PM'] }))
+    projectApi.archive.mockResolvedValue(makeProject({ roles: ['PM'], status: 'archived' }))
+    projectApi.unarchive.mockResolvedValue(makeProject({ roles: ['PM'] }))
     projectApi.invite.mockResolvedValue({ member: makeMember(), inviteUrl: null, mailSent: true })
     projectApi.removeMember.mockResolvedValue(undefined)
     confirm.mockResolvedValue({})
@@ -70,7 +70,14 @@ describe('项目设置页的按钮与页签权限（PRD 2.1、PJ-04）', () => {
   it('归档项目可按操作和日期查审计并导出同范围数据，客户不可见', async () => {
     const { wrapper } = mountProject('PM', { status: 'archived', retentionDays: 180 })
     expect(wrapper.text()).toContain('180 天')
-    auditApi.list.mockResolvedValue({ items: [{ action: 'AGENT_CONTROL', actor: 'operator' }], total: 24 })
+    auditApi.list.mockResolvedValue({
+      items: [{
+        id: 'a1', createdAt: '2026-12-16T01:02:03Z', action: 'AGENT_CONTROL', actionLabel: '控制 Agent',
+        actor: 'u-1', actorLabel: '张三', target: 'host-1', targetLabel: '主机 app-01',
+        detailSummary: '操作：停止采集；主机 IP：10.0.0.5'
+      }],
+      total: 24
+    })
     const blob = new Blob(['csv'])
     auditApi.exportCsv.mockResolvedValue(blob)
     await openTab(wrapper, '审计日志')
@@ -80,7 +87,12 @@ describe('项目设置页的按钮与页签权限（PRD 2.1、PJ-04）', () => {
     await flushPromises()
     const filters = { action: 'AGENT_CONTROL', from: new Date(2026, 1, 1).toISOString(), to: new Date(2026, 1, 3).toISOString() }
     expect(auditApi.list).toHaveBeenLastCalledWith('p1', { ...filters, page: 1, size: 20 })
-    expect(panel.text()).toContain('operator')
+    expect(panel.text()).toContain('张三')
+    expect(panel.text()).toContain('控制 Agent')
+    expect(panel.text()).toContain('主机 app-01')
+    expect(panel.text()).toContain('操作：停止采集；主机 IP：10.0.0.5')
+    expect(panel.text()).not.toContain('host-1')
+    expect(panel.text()).not.toContain('u-1')
     await button(wrapper, '导出 CSV').trigger('click')
     await flushPromises()
     expect(auditApi.exportCsv).toHaveBeenCalledWith('p1', filters)
@@ -193,13 +205,75 @@ describe('项目设置页的按钮与页签权限（PRD 2.1、PJ-04）', () => {
     await inviteButton?.trigger('click')
     await flushPromises()
 
-    expect(projectApi.invite).toHaveBeenCalledWith('p1', { email: 'new@example.com', role: 'CUSTOMER' })
+    expect(projectApi.invite).toHaveBeenCalledWith('p1', { email: 'new@example.com', roles: ['CUSTOMER'] })
     const link = wrapper
       .findAll('input')
       .map((item) => (item.element as HTMLInputElement).value)
       .find((value) => value === 'https://console/invitations/tok')
     expect(link).toBe('https://console/invitations/tok')
     expect(wrapper.text()).toContain('邮件未发送')
+  })
+
+  it('编辑多选只在保存时提交，失去项目经理角色后刷新本人权限', async () => {
+    const { wrapper, session } = mountProject('PM')
+    session.userId = 'u1'
+    await flushPromises()
+    await openTab(wrapper, '成员')
+    const select = wrapper.getComponent({ name: 'ProjectRoleSelect' })
+    select.vm.$emit('update:modelValue', ['ENGINEER', 'ARCHITECT'])
+    await flushPromises()
+    expect(projectApi.updateRoles).not.toHaveBeenCalled()
+    projectApi.updateRoles.mockResolvedValue(makeMember({ roles: ['ENGINEER', 'ARCHITECT'] }))
+    const row = (select.element as HTMLElement).closest('tr')!
+    row.querySelector<HTMLButtonElement>('button.el-button--primary')!.click()
+    await flushPromises()
+    expect(projectApi.updateRoles).toHaveBeenCalledWith('p1', 'u1', ['ENGINEER', 'ARCHITECT'])
+    expect(session.can('ADJUST')).toBe(true)
+    expect(session.can('TASK')).toBe(true)
+    expect(session.can('MEMBER')).toBe(false)
+    expect(session.currentProject?.roles).toEqual(['ENGINEER', 'ARCHITECT'])
+  })
+
+  it('选空不能保存，更新失败恢复已保存角色', async () => {
+    const { wrapper } = mountProject('PM')
+    await flushPromises()
+    await openTab(wrapper, '成员')
+    const select = wrapper.getComponent({ name: 'ProjectRoleSelect' })
+    select.vm.$emit('update:modelValue', [])
+    await flushPromises()
+    const save = () => (select.element as HTMLElement).closest('tr')!.querySelector<HTMLButtonElement>('button.el-button--primary')!
+    expect(save().disabled).toBe(true)
+    select.vm.$emit('update:modelValue', ['PM'])
+    projectApi.updateRoles.mockRejectedValueOnce(new Error('保存失败'))
+    await flushPromises()
+    save().click()
+    await flushPromises()
+    expect(select.props('modelValue')).toEqual(['ENGINEER'])
+  })
+
+  it('邀请时可选择三个服务方角色，客户与服务方互斥', async () => {
+    const { wrapper } = mountProject('PM')
+    await flushPromises()
+    await openTab(wrapper, '成员')
+    await button(wrapper, '邀请成员').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.find('.el-dialog')
+    await dialog.get('input').setValue('service@example.org')
+    const roleSelect = wrapper.findAllComponents({ name: 'ProjectRoleSelect' }).at(-1)!
+    const select = roleSelect.getComponent({ name: 'ElSelect' })
+    select.vm.$emit('update:modelValue', ['CUSTOMER', 'ENGINEER'])
+    await flushPromises()
+    expect(roleSelect.props('modelValue')).toEqual(['ENGINEER'])
+    select.vm.$emit('update:modelValue', ['ENGINEER', 'CUSTOMER'])
+    await flushPromises()
+    expect(roleSelect.props('modelValue')).toEqual(['CUSTOMER'])
+    select.vm.$emit('update:modelValue', ['CUSTOMER', 'PM', 'ARCHITECT', 'ENGINEER'])
+    await flushPromises()
+    await dialog.findAll('button').find(b => b.text() === '邀请')!.trigger('click')
+    await flushPromises()
+    expect(projectApi.invite).toHaveBeenCalledWith('p1', {
+      email: 'service@example.org', roles: ['ENGINEER', 'ARCHITECT', 'PM']
+    })
   })
 
   it('权限矩阵按 PRD 2.1 展示四个角色', async () => {

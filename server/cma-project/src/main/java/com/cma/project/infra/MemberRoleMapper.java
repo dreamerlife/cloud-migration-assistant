@@ -11,6 +11,6 @@ import java.util.UUID;
 @Mapper
 public interface MemberRoleMapper {
 
-    @Select("select role from member where project_id = #{projectId} and user_id = #{userId}")
-    List<String> selectRole(@Param("projectId") UUID projectId, @Param("userId") UUID userId);
+    @Select("select unnest(roles) from member where project_id = #{projectId} and user_id = #{userId}")
+    List<String> selectRoles(@Param("projectId") UUID projectId, @Param("userId") UUID userId);
 }

@@ -30,7 +30,7 @@ export const useSession = defineStore('session', {
     email: '',
     name: '',
     /** 当前项目中的角色；未选择项目时为空 */
-    role: '' as Role | '',
+    roles: [] as Role[],
     /** 账号级管理身份；与项目角色正交 */
     adminLevel: null as AdminLevel | null,
     customerAccount: false,
@@ -51,12 +51,12 @@ export const useSession = defineStore('session', {
   getters: {
     isAuthenticated: (s) => s.token.length > 0,
     /** 当前角色是否具备该权限码，不考虑归档与定版（取消归档等归档后仍需可用的入口用它判断） */
-    roleCan: (s) => (p: Perm) => s.role !== '' && PERMS[p].includes(s.role),
+    roleCan: (s) => (p: Perm) => s.roles.some(role => PERMS[p].includes(role)),
     /** 菜单与按钮权限（PRD PJ-04）：角色 + 归档只读 + 客户仅已定版 */
     can: (s) => (p: Perm) => {
-      if (s.role === '' || !PERMS[p].includes(s.role)) return false
+      if (!s.roles.some(role => PERMS[p].includes(role))) return false
       if (s.archived && !READ_PERMS.includes(p)) return false
-      if (s.role === 'CUSTOMER' && p === 'VIEW' && !s.hasFrozenVersion) return false
+      if (s.roles.includes('CUSTOMER') && p === 'VIEW' && !s.hasFrozenVersion) return false
       return true
     },
     currentProject: (s) => s.projects.find((p) => p.id === s.projectId) ?? null,
@@ -67,8 +67,8 @@ export const useSession = defineStore('session', {
     setToken(token: string) {
       this.token = token
     },
-    setRole(role: Role) {
-      this.role = role
+    setRoles(roles: Role[]) {
+      this.roles = roles
     },
     applyUser(user: AuthUser) {
       this.userId = user.id
@@ -96,7 +96,7 @@ export const useSession = defineStore('session', {
       if (!project) return false
       this.projectId = project.id
       this.projectName = project.name
-      this.role = project.role ?? ''
+      this.setRoles(project.roles)
       this.archived = project.status === 'archived'
       this.hasFrozenVersion = false
       return true
@@ -111,7 +111,7 @@ export const useSession = defineStore('session', {
     resetProject() {
       this.projectId = ''
       this.projectName = ''
-      this.role = ''
+      this.roles = []
       this.archived = false
       this.hasFrozenVersion = false
     },

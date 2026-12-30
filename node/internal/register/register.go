@@ -17,6 +17,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +39,8 @@ type Options struct {
 	Token string
 	// Name 节点名称，最长 64 字符。
 	Name string
+	// AgentAdvertiseAddr 供 Agent 接入的可达地址 host:port；为空时不写入节点配置。
+	AgentAdvertiseAddr string
 	// ConfigPath 节点配置文件路径（默认 /etc/cma/node.yaml）。
 	ConfigPath string
 	// DataDir 证书与数据目录（默认 /var/lib/cma）。
@@ -209,6 +213,17 @@ func (o Options) normalized() Options {
 	return o
 }
 
+// adveriseAddrPattern 限制 Agent 接入地址为 host:port，避免非法字符写入节点配置。
+var advertiseAddrPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:[0-9]{1,5}$`)
+
+func validAgentAdvertiseAddr(addr string) bool {
+	if !advertiseAddrPattern.MatchString(addr) {
+		return false
+	}
+	port, err := strconv.Atoi(addr[strings.LastIndex(addr, ":")+1:])
+	return err == nil && port >= 1 && port <= 65535
+}
+
 func (o Options) warn(format string, args ...any) {
 	if o.Warnf != nil {
 		o.Warnf(format, args...)
@@ -230,6 +245,9 @@ func (o Options) validate() error {
 	}
 	if len([]rune(name)) > 64 {
 		return errors.New("node name must not exceed 64 characters")
+	}
+	if addr := strings.TrimSpace(o.AgentAdvertiseAddr); addr != "" && !validAgentAdvertiseAddr(addr) {
+		return errors.New("agent advertise address must be host:port")
 	}
 	return nil
 }
@@ -315,6 +333,9 @@ func renderConfig(nodeID, consoleAddr, certFile, keyFile, caFile string, opts Op
 	fmt.Fprintf(&b, "ca: %s\n", caFile)
 	fmt.Fprintf(&b, "data_dir: %s\n", opts.DataDir)
 	b.WriteString("agent_listen: :8443\n")
+	if advertise := strings.TrimSpace(opts.AgentAdvertiseAddr); advertise != "" {
+		fmt.Fprintf(&b, "agent_advertise_addr: %s\n", advertise)
+	}
 	if proxy := strings.TrimSpace(opts.Proxy); proxy != "" {
 		fmt.Fprintf(&b, "https_proxy: %s\n", proxy)
 	}

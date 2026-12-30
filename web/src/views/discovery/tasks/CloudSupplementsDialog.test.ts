@@ -54,7 +54,7 @@ const ITEMS: CloudSupplement[] = [
 function mountDialog(role: Role = 'ENGINEER') {
   setActivePinia(createPinia())
   const session = useSession()
-  session.setProjects([makeProject({ id: 'p1', role })])
+  session.setProjects([makeProject({ id: 'p1', roles: [role] })])
   return mount(CloudSupplementsDialog, {
     props: { modelValue: true, projectId: 'p1' },
     global: { directives: { loading: ElLoadingDirective, perm: vPerm } }

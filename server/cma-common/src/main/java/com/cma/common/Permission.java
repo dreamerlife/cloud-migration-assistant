@@ -23,5 +23,9 @@ public enum Permission {
 
     Permission(Set<Role> roles) { this.roles = roles; }
 
+    public boolean allowsAny(java.util.List<Role> assigned) {
+        return assigned.stream().anyMatch(this::allows);
+    }
+
     public boolean allows(Role role) { return roles.contains(role); }
 }

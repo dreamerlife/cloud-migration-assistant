@@ -90,11 +90,11 @@ var RateLimits = map[string]cloud.RateSpec{
 	},
 	APIDescribeEipAddresses: {
 		QPS: 5, Burst: 1, Documented: false, Source: vpcQuotaURL,
-		Note: "流控页未见该接口条目，采用保守 5 QPS，待实测复核",
+		Note: "流控页未见该接口条目，采用保守 5 QPS",
 	},
 	APIDescribeLoadBalancers: {
 		QPS: 5, Burst: 1, Documented: false, Source: slbDocURL,
-		Note: "接口文档未标注流控数值，采用保守 5 QPS，待实测复核",
+		Note: "接口文档未标注流控数值，采用保守 5 QPS",
 	},
 	APIDescribeMetricList: {
 		QPS: 50, Burst: 50, Documented: true, Source: cmsQuotaURL,
@@ -234,8 +234,8 @@ func (p *Provider) Capabilities() cloud.Capabilities {
 		},
 		Supplements: []cloud.Supplement{
 			{Item: "内存/磁盘使用率监控", Reason: "依赖云监控 Agent 上报，未安装 Agent 的实例无数据", Fallback: cloud.FallbackHostCollect},
-			{Item: "安全组规则明细", Reason: "D-02 清单仅含安全组，规则需逐组调用 DescribeSecurityGroupAttribute", Fallback: cloud.FallbackCustomerImport},
-			{Item: "ALB/NLB 负载均衡", Reason: "SLB DescribeLoadBalancers 仅覆盖传统型/CLB", Fallback: cloud.FallbackCustomerImport},
+			{Item: "安全组规则明细", Reason: "当前仅同步安全组清单，不含规则明细", Fallback: cloud.FallbackCustomerImport},
+			{Item: "ALB/NLB 负载均衡", Reason: "当前仅同步传统型负载均衡，不含 ALB/NLB", Fallback: cloud.FallbackCustomerImport},
 		},
 	}
 }

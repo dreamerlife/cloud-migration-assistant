@@ -1,5 +1,6 @@
 package com.cma.common;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -9,21 +10,24 @@ import java.util.UUID;
 public final class ProjectRoleContext {
 
     private static final ThreadLocal<UUID> PROJECT = new ThreadLocal<>();
-    private static final ThreadLocal<Role> ROLE = new ThreadLocal<>();
+    private static final ThreadLocal<List<Role>> ROLES = new ThreadLocal<>();
 
     private ProjectRoleContext() {}
 
-    public static void set(UUID projectId, Role role) {
+    public static void set(UUID projectId, List<Role> roles) {
+        ROLES.set(Role.normalize(roles));
         PROJECT.set(projectId);
-        ROLE.set(role);
     }
 
     public static UUID projectId() { return PROJECT.get(); }
 
-    public static Role role() { return ROLE.get(); }
+    public static List<Role> roles() {
+        List<Role> roles = ROLES.get();
+        return roles == null ? List.of() : roles;
+    }
 
     public static void clear() {
         PROJECT.remove();
-        ROLE.remove();
+        ROLES.remove();
     }
 }

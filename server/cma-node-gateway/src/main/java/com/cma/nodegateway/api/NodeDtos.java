@@ -32,13 +32,13 @@ public final class NodeDtos {
     /** 节点列表项 */
     public record NodeResponse(UUID id, UUID projectId, String mode, String name, String version, boolean online,
                                Instant lastSeen, Instant registeredAt, Instant certExpiresAt, long lastSeq,
-                               boolean revoked) {
+                               boolean revoked, String agentAdvertiseAddr) {
 
         public static NodeResponse of(NodeManagementService.NodeView view) {
             NodeRecord node = view.node();
             return new NodeResponse(node.id(), node.projectId(), node.mode(), node.name(), node.version(),
                     view.online(), node.lastSeen(), node.registeredAt(), node.certExpiresAt(), node.lastSeq(),
-                    node.isRevoked());
+                    node.isRevoked(), node.agentAdvertiseAddr());
         }
     }
 

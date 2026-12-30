@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * 已注册节点的长连接处理（T1-08）：握手鉴权、心跳落库、按序号幂等分发上报、证书续签。
@@ -29,6 +30,9 @@ public class NodeRegistryService {
     private final NodeCertificateAuthority certificateAuthority;
     private final List<NodeReportHandler> handlers;
     private final Clock clock;
+
+    private static final Pattern ADVERTISE_ADDR = Pattern.compile(
+            "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:[0-9]{1,5}$");
 
     public NodeRegistryService(NodeRepository nodes, NodeDirectory directory, NodeUploadLedger ledger,
                                NodeCertificateAuthority certificateAuthority, List<NodeReportHandler> handlers,
@@ -72,6 +76,37 @@ public class NodeRegistryService {
     /** 心跳或任意上行消息：刷新最后活跃时间与版本 */
     public void touch(NodeRecord node, String version) {
         nodes.touch(node.id(), node.tenantId(), clock.instant(), version);
+    }
+
+    /**
+     * 握手 Hello 上报的 Agent 接入地址：未上报或空值保持原有值不变，非空时校验 host:port 格式后持久化。
+     * 供控制台生成一键安装命令时按节点预填。
+     */
+    public void updateAgentAdvertiseAddr(NodeRecord node, String rawAddress) {
+        if (rawAddress == null || rawAddress.isBlank()) {
+            return;
+        }
+        String address = rawAddress.trim();
+        if (!validAdvertiseAddr(address)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "Agent 接入地址格式不正确");
+        }
+        if (address.equals(node.agentAdvertiseAddr())) {
+            return;
+        }
+        nodes.updateAgentAdvertiseAddr(node.id(), node.tenantId(), address);
+    }
+
+    static boolean validAdvertiseAddr(String address) {
+        if (address == null || !ADVERTISE_ADDR.matcher(address).matches()) {
+            return false;
+        }
+        int colon = address.lastIndexOf(':');
+        try {
+            int port = Integer.parseInt(address.substring(colon + 1));
+            return port >= 1 && port <= 65535;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     /**

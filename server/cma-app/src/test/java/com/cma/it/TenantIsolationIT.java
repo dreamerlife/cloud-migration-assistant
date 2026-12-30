@@ -69,7 +69,7 @@ class TenantIsolationIT extends IntegrationTestBase {
             jdbc.update("insert into project (id, tenant_id, name, customer, clouds, start_date, end_date)"
                             + " values (?, ?, ?, ?, '{aliyun}'::varchar(16)[], current_date, current_date + 30)",
                     projectId, tenantId, projectName, "客户-" + label);
-            jdbc.update("insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, 'PM')",
+            jdbc.update("insert into member (project_id, tenant_id, user_id, roles) values (?, ?, ?, '{PM}')",
                     projectId, tenantId, userId);
         });
         return new Tenant(tenantId, userId, projectId, email, projectName);

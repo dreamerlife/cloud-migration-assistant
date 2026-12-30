@@ -42,6 +42,12 @@ type ReporterConfig struct {
 	InstanceID string
 	// Now 当前时间函数（测试可注入）；零值 time.Now。
 	Now func() time.Time
+	// ControlResultTimeout 单次回传控制结果的超时（默认 15 秒）。
+	ControlResultTimeout time.Duration
+	// ControlResultAttempts 回传控制结果的最大尝试次数（默认 3）。
+	ControlResultAttempts int
+	// ControlResultRetryDelay 回传失败后的重试间隔（默认 500 毫秒）。
+	ControlResultRetryDelay time.Duration
 }
 
 func (c ReporterConfig) now() time.Time {
@@ -60,6 +66,15 @@ func (c ReporterConfig) normalize() ReporterConfig {
 	}
 	if c.RetryMax <= 0 {
 		c.RetryMax = 30 * time.Second
+	}
+	if c.ControlResultTimeout <= 0 {
+		c.ControlResultTimeout = 15 * time.Second
+	}
+	if c.ControlResultAttempts <= 0 {
+		c.ControlResultAttempts = 3
+	}
+	if c.ControlResultRetryDelay <= 0 {
+		c.ControlResultRetryDelay = 500 * time.Millisecond
 	}
 	return c
 }
@@ -321,7 +336,7 @@ func (r *Reporter) FlushOnce(ctx context.Context, caps Capabilities) error {
 // handleControl 校验并执行下发的远程控制指令：
 //   - 目标实例不匹配（重新安装后的其他实例）或已过期：不执行；
 //   - 同一 control_id 重复下发：只执行一次；
-//   - 执行成功后先回传结果，再由 ControlHandler.Stop 结束进程/服务；
+//   - 执行成功后先回传结果，再启动延迟清理，最后由 ControlHandler.Stop 结束进程/服务；
 //   - 执行失败时回传失败原因并保持运行，避免把“下发成功”等同于“执行成功”。
 func (r *Reporter) handleControl(ctx context.Context, ack *nodev1.AgentAck) {
 	action := strings.TrimSpace(ack.GetControlAction())
@@ -364,35 +379,58 @@ func (r *Reporter) handleControl(ctx context.Context, ack *nodev1.AgentAck) {
 	}
 	r.sendControlResult(ctx, result)
 	if execErr == nil {
+		if err := r.ctrl.RunDeferredCleanup(); err != nil {
+			log.Printf("agent: start deferred cleanup: %v", err)
+		}
 		r.ctrl.Stop()
 	}
 }
 
-// sendControlResult 通过独立短流回传控制指令执行结果（超时 5 秒，尽力而为）。
+// sendControlResult 通过独立短流回传控制指令执行结果，单次超时与重试次数可配置（默认 15 秒、3 次）。
 // 使用内存缓存的 TLS 配置，卸载删除证书文件后仍可回传。
 func (r *Reporter) sendControlResult(ctx context.Context, result *nodev1.AgentReport) {
-	timeoutCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	attempts := r.cfg.ControlResultAttempts
+	for attempt := 1; attempt <= attempts; attempt++ {
+		err := r.sendControlResultOnce(ctx, result)
+		if err == nil {
+			return
+		}
+		if attempt == attempts {
+			log.Printf("agent: send control result failed after %d attempts: %v", attempts, err)
+			return
+		}
+		log.Printf("agent: send control result attempt %d failed: %v", attempt, err)
+		timer := time.NewTimer(r.cfg.ControlResultRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (r *Reporter) sendControlResultOnce(ctx context.Context, result *nodev1.AgentReport) error {
+	timeoutCtx, cancel := context.WithTimeout(ctx, r.cfg.ControlResultTimeout)
 	defer cancel()
 	conn, err := r.getConn(timeoutCtx)
 	if err != nil {
-		log.Printf("agent: send control result: %v", err)
-		return
+		return err
 	}
 	stream, err := nodev1.NewAgentServiceClient(conn).Report(timeoutCtx)
 	if err != nil {
 		r.resetConn(conn)
-		log.Printf("agent: send control result: %v", err)
-		return
+		return err
 	}
 	if err := stream.Send(result); err != nil {
 		r.resetConn(conn)
-		log.Printf("agent: send control result: %v", err)
-		return
+		return err
 	}
 	if _, err := stream.CloseAndRecv(); err != nil {
 		r.resetConn(conn)
-		log.Printf("agent: send control result: %v", err)
+		return err
 	}
+	return nil
 }
 
 func (r *Reporter) alreadyExecuted(controlID string, now time.Time) bool {

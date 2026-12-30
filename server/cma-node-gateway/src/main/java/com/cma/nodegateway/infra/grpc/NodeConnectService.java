@@ -169,8 +169,10 @@ public class NodeConnectService extends NodeServiceGrpc.NodeServiceImplBase {
             this.node = registered.withVersion(hello.getVersion());
             this.entry = registration.current();
             try {
-                TenantContext.runAs(tenantId, nodeId,
-                        () -> nodeRegistry.touch(registered, hello.getVersion()));
+                TenantContext.runAs(tenantId, nodeId, () -> {
+                    nodeRegistry.touch(registered, hello.getVersion());
+                    nodeRegistry.updateAgentAdvertiseAddr(registered, hello.getAgentAdvertiseAddr());
+                });
             } catch (BizException e) {
                 failLocked(statusOf(e).withDescription(e.getMessage()));
                 return;

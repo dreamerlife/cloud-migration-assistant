@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -34,6 +35,13 @@ public interface AdminAccountMapper {
     @Select("select id, tenant_id, email, name, admin_level, customer_account, password_hash, created_at from app_user"
             + " where tenant_id = #{tenantId} order by created_at desc, id desc")
     List<AdminAccountRow> selectByTenant(@Param("tenantId") UUID tenantId);
+
+    @Select({"<script>",
+        "select id, tenant_id, email, name, admin_level, customer_account, password_hash, created_at from app_user",
+        "where tenant_id = #{tenantId} and id in",
+        "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>",
+        "</script>"})
+    List<AdminAccountRow> selectByIds(@Param("tenantId") UUID tenantId, @Param("ids") Collection<UUID> ids);
 
     @Insert("insert into app_user (id, tenant_id, email, name, password_hash, admin_level, created_at)"
             + " values (#{id}, #{tenantId}, #{email}, #{name}, #{passwordHash,jdbcType=VARCHAR},"

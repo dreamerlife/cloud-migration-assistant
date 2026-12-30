@@ -1,6 +1,8 @@
 package com.cma.discovery.domain;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,4 +17,7 @@ public interface HostQueryRepository {
     Optional<HostDetail> findDetail(UUID tenantId, UUID projectId, UUID hostId);
 
     HostFilterOptions findFilterOptions(UUID tenantId, UUID projectId);
+
+    /** 按主机标识批量查询主机显示名（主机名，缺失时取 IP）；空集合返回空映射 */
+    Map<UUID, String> findNames(UUID tenantId, UUID projectId, Collection<UUID> hostIds);
 }

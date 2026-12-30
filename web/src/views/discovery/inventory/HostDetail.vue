@@ -31,8 +31,18 @@
         </div>
         <div class="flex-c gap-2">
           <span v-if="detail" class="updated-time">{{ formatTime(detail.host.updatedAt) }}</span>
-          <el-button v-if="detail?.host.sources.includes('agent') && session.can('TASK')"
-            :disabled="!detail.host.ip" @click="controlVisible = true">Agent 控制</el-button>
+          <el-tooltip
+            v-if="detail && session.can('TASK') && agentControlDisabledReason(detail.host)"
+            :content="agentControlDisabledReason(detail.host)"
+            placement="top"
+          >
+            <span><el-button disabled>Agent 控制</el-button></span>
+          </el-tooltip>
+          <el-button
+            v-else-if="detail && session.can('TASK') && hostAgentState(detail.host) !== 'none'"
+            :disabled="!detail.host.ip"
+            @click="controlVisible = true"
+          >Agent 控制</el-button>
           <el-button :loading="loading" @click="loadDetail">刷新</el-button>
         </div>
       </div>
@@ -69,6 +79,11 @@
                 </el-tag>
                 <span v-if="!detail.host.sources.length">—</span>
               </div>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="hostAgentState(detail.host) !== 'none'" label="Agent 状态">
+              <el-tag size="small" :type="agentStateTagType(detail.host)">
+                {{ HOST_AGENT_STATUS_LABEL[hostAgentState(detail.host)] }}
+              </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="标签">
               <div class="tag-list">
@@ -108,10 +123,10 @@
               {{ detail.sampling.failureCount }}
             </el-descriptions-item>
             <el-descriptions-item v-if="detail.sampling.failureReason" label="失败原因">
-              {{ SAMPLING_REASON_LABEL[detail.sampling.failureReason] || detail.sampling.failureReason }}
+              {{ samplingReason(detail.sampling.failureReason) }}
             </el-descriptions-item>
             <el-descriptions-item v-if="detail.sampling.stopReason" label="停止原因">
-              {{ SAMPLING_REASON_LABEL[detail.sampling.stopReason] || detail.sampling.stopReason }}
+              {{ samplingReason(detail.sampling.stopReason) }}
             </el-descriptions-item>
           </el-descriptions>
           <HostMetricsPanel :project-id="session.projectId" :host-id="hostId" />
@@ -247,10 +262,13 @@
   import dayjs from 'dayjs'
   import IconArrowLeft from '~icons/ri/arrow-left-line'
   import {
+    HOST_AGENT_STATUS_LABEL,
     HOST_FIELD_LABEL,
     HOST_MIDDLEWARE_LABEL,
     HOST_ROLE_LABEL,
     HOST_SOURCE_LABEL,
+    agentControlDisabledReason,
+    hostAgentState,
     hostApi,
     hostFlagTagType,
     type HostDetail,
@@ -354,19 +372,30 @@
   }
 
   function sourceLabel(source: string): string {
-    return HOST_SOURCE_LABEL[source] ?? source
+    return HOST_SOURCE_LABEL[source] ?? '其他'
+  }
+
+  function agentStateTagType(host: HostSummary): 'success' | 'warning' | 'info' {
+    const state = hostAgentState(host)
+    if (state === 'installed') return 'success'
+    if (state === 'stopped') return 'warning'
+    return 'info'
   }
 
   function roleLabel(role: string): string {
-    return HOST_ROLE_LABEL[role] ?? role
+    return HOST_ROLE_LABEL[role] ?? '其他'
   }
 
   function middlewareLabel(type: string): string {
-    return HOST_MIDDLEWARE_LABEL[type] ?? type
+    return HOST_MIDDLEWARE_LABEL[type] ?? '其他'
   }
 
   function fieldLabel(field: string): string {
-    return HOST_FIELD_LABEL[field] ?? field
+    return HOST_FIELD_LABEL[field] ?? '其他'
+  }
+
+  function samplingReason(reason: string): string {
+    return SAMPLING_REASON_LABEL[reason] ?? '其他原因'
   }
 
   function osLabel(host: HostSummary): string {
@@ -404,7 +433,7 @@
   }
 
   function samplingLabel(status: string): string {
-    return SAMPLING_STATUS_LABEL[status] ?? status
+    return SAMPLING_STATUS_LABEL[status] ?? '未知状态'
   }
 
   function samplingTag(status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' {

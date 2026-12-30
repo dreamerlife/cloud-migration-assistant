@@ -17,6 +17,9 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,7 +34,8 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
 
     private static final String SUMMARY_SELECT = "select h.id, h.project_id, host(h.ip) as ip, h.hostname,"
             + " h.os_name, h.os_version, h.vcpu, h.mem_gb, h.app_id, a.name as app_name, h.sources, h.flags,"
-            + " h.roles, h.field_sources::text as field_sources, h.updated_at"
+            + " h.roles, h.field_sources::text as field_sources, h.updated_at,"
+            + " h.agent_status, h.agent_last_seen_at, h.agent_control_at"
             + " from host h left join application a on a.id = h.app_id and a.tenant_id = h.tenant_id";
     private static final String COUNT_SELECT = "select count(*) from host h";
     private static final TypeReference<Map<String, String>> STRING_MAP = new TypeReference<>() {};
@@ -97,6 +101,31 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
         return new HostFilterOptions(applications, sources, tags);
     }
 
+    @Override
+    public Map<UUID, String> findNames(UUID tenantId, UUID projectId, Collection<UUID> hostIds) {
+        Map<UUID, String> names = new LinkedHashMap<>();
+        if (hostIds == null || hostIds.isEmpty()) {
+            return names;
+        }
+        String marks = String.join(",", Collections.nCopies(hostIds.size(), "?"));
+        List<Object> params = new ArrayList<>();
+        params.add(tenantId);
+        params.add(projectId);
+        params.addAll(hostIds);
+        jdbc.query("select id, hostname, host(ip) as ip from host"
+                        + " where tenant_id = ? and project_id = ? and id in (" + marks + ")",
+                (rs, rowNum) -> {
+                    String hostname = rs.getString("hostname");
+                    String ip = rs.getString("ip");
+                    String label = hostname != null && !hostname.isBlank() ? hostname : ip;
+                    if (label != null && !label.isBlank()) {
+                        names.put(rs.getObject("id", UUID.class), label);
+                    }
+                    return null;
+                }, params.toArray());
+        return names;
+    }
+
     private SqlParts filterWhere(UUID tenantId, UUID projectId, HostFilter filter) {
         StringBuilder where = new StringBuilder(" where h.tenant_id = ? and h.project_id = ?");
         List<Object> params = new ArrayList<>();
@@ -143,7 +172,10 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
                 readStringArray(rs, "flags"),
                 readStringArray(rs, "roles"),
                 parseStringMap(rs.getString("field_sources")),
-                instant(rs.getTimestamp("updated_at")));
+                instant(rs.getTimestamp("updated_at")),
+                rs.getString("agent_status"),
+                instant(rs.getTimestamp("agent_last_seen_at")),
+                instant(rs.getTimestamp("agent_control_at")));
     }
 
     private static List<String> readStringArray(ResultSet rs, String column) throws SQLException {

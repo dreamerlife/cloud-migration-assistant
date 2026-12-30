@@ -32,7 +32,7 @@
           <el-descriptions-item label="开始时间">{{ formatTime(task.startedAt) }}</el-descriptions-item>
           <el-descriptions-item label="完成时间">{{ formatTime(task.finishedAt) }}</el-descriptions-item>
           <el-descriptions-item v-if="task.retryOf" label="重试来源">
-            <span :title="task.retryOf">{{ task.retryOf.slice(0, 8) }}</span>
+            <span>{{ retrySource || '—' }}</span>
           </el-descriptions-item>
           <el-descriptions-item v-if="task.options.jumpHosts.length" label="跳板机" :span="2">
             <div v-for="(jump, index) in task.options.jumpHosts" :key="index">
@@ -52,7 +52,7 @@
             <el-table-column prop="target" label="目标" min-width="120" />
             <el-table-column label="原因" width="140">
               <template #default="{ row }">
-                <el-tag type="danger" size="small" :title="row.reason">{{ reasonLabel(row.reason) }}</el-tag>
+                <el-tag type="danger" size="small" :title="reasonLabel(row.reason)">{{ reasonLabel(row.reason) }}</el-tag>
               </template>
             </el-table-column>
             <el-table-column prop="detail" label="详情" min-width="110" show-overflow-tooltip />
@@ -211,6 +211,21 @@
   const samplingPage = ref(1)
   const samplingSize = 10
   const samplingLoading = ref(false)
+  const retrySource = ref('')
+  let retryRequest = 0
+
+  async function loadRetrySource() {
+    const id = ++retryRequest
+    const task = props.task
+    retrySource.value = ''
+    if (!task?.retryOf || !task.projectId) return
+    try {
+      const source = await taskApi.detail(task.projectId, task.retryOf)
+      if (id === retryRequest) retrySource.value = source.name || '—'
+    } catch {
+      if (id === retryRequest) retrySource.value = '原任务已删除'
+    }
+  }
 
   async function loadSampling() {
     const task = props.task
@@ -249,12 +264,13 @@
       if (!open) return
       samplingPage.value = 1
       void loadSampling()
+      void loadRetrySource()
     },
     { immediate: true }
   )
 
   function samplingLabel(status: string): string {
-    return SAMPLING_STATUS_LABEL[status] ?? status
+    return SAMPLING_STATUS_LABEL[status] ?? '未知状态'
   }
 
   function samplingTag(status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
@@ -263,7 +279,7 @@
 
   function samplingReason(reason: string | null): string {
     if (!reason) return '—'
-    return SAMPLING_REASON_LABEL[reason] ?? reason
+    return SAMPLING_REASON_LABEL[reason] ?? '其他原因'
   }
 
   function samplingSummary(task: CollectTask): string {
@@ -273,7 +289,7 @@
   }
 
   function statusLabel(status: string): string {
-    return TASK_STATUS_LABEL[status] ?? status
+    return TASK_STATUS_LABEL[status] ?? '未知状态'
   }
 
   function statusTag(status: string): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
@@ -281,20 +297,20 @@
   }
 
   function methodLabel(method: string): string {
-    return METHOD_LABEL[method] ?? method
+    return METHOD_LABEL[method] ?? '其他'
   }
 
   function reasonLabel(reason: string): string {
-    return FAILURE_REASON_LABEL[reason] ?? reason
+    return FAILURE_REASON_LABEL[reason] ?? '其他原因'
   }
 
   function itemsLabel(items: string[]): string {
     if (!items.length) return '全部'
-    return items.map((item) => COLLECT_ITEM_LABEL[item] ?? item).join('、')
+    return items.map((item) => COLLECT_ITEM_LABEL[item] ?? '其他').join('、')
   }
 
   function nodeName(nodeId: string): string {
-    return props.nodes.find((node) => node.id === nodeId)?.name ?? nodeId.slice(0, 8)
+    return props.nodes.find((node) => node.id === nodeId)?.name ?? '—'
   }
 
   function formatTime(value: string | null | undefined): string {

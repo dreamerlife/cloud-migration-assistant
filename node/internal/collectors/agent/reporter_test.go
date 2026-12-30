@@ -18,17 +18,22 @@ import (
 
 type mockAgentServer struct {
 	nodev1.UnimplementedAgentServiceServer
-	received   []*nodev1.AgentReport
-	action     string
-	controlID  string
-	instanceID string
-	expiresAt  int64
-	ackErr     error
-	reject     bool
+	received       []*nodev1.AgentReport
+	action         string
+	controlID      string
+	instanceID     string
+	expiresAt      int64
+	ackErr         error
+	reject         bool
+	resultFailures int
+	resultAttempts int
+	resultTimeout  bool
+	onResult       func()
 }
 
 func (m *mockAgentServer) Report(stream nodev1.AgentService_ReportServer) error {
 	hasResult := false
+	var resultReport *nodev1.AgentReport
 	for {
 		rep, err := stream.Recv()
 		if err != nil {
@@ -36,11 +41,33 @@ func (m *mockAgentServer) Report(stream nodev1.AgentService_ReportServer) error 
 		}
 		if rep.GetControlResult() != nil {
 			hasResult = true
+			resultReport = rep
+			continue
 		}
 		m.received = append(m.received, rep)
 	}
 	if m.ackErr != nil {
 		return m.ackErr
+	}
+	if hasResult {
+		m.resultAttempts++
+		if m.resultAttempts <= m.resultFailures {
+			if m.resultTimeout {
+				select {
+				case <-stream.Context().Done():
+					return stream.Context().Err()
+				case <-time.After(2 * time.Second):
+					return errors.New("control result timeout simulation")
+				}
+			}
+			return errors.New("transient control result failure")
+		}
+		if m.onResult != nil {
+			m.onResult()
+		}
+		if resultReport != nil {
+			m.received = append(m.received, resultReport)
+		}
 	}
 	ack := &nodev1.AgentAck{Ok: !m.reject}
 	// 执行结果回传流不再携带控制指令，避免同一指令递归下发。
@@ -325,5 +352,82 @@ func TestReporterControlDeduplicateAndReportFailure(t *testing.T) {
 	}
 	if err := checkAgentDir(unowned, "config"); err == nil {
 		t.Fatal("control mutated unowned directory")
+	}
+}
+
+// 控制回执瞬时失败或超时后短退避重试，最终成功回传并继续停止流程。
+func TestControlResultRetriesTransientFailureAndTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		timeout  bool
+		failures int
+	}{
+		{name: "transient ack failure", failures: 2},
+		{name: "timeout then success", timeout: true, failures: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := &mockAgentServer{action: ControlActionUninstall, controlID: "ctl-retry",
+				resultFailures: tc.failures, resultTimeout: tc.timeout}
+			lis := startMockAgentServer(t, mock)
+			stopped := false
+			r := NewReporter(ReporterConfig{
+				HostIP:                  "10.0.0.10",
+				MaxQueue:                4,
+				ControlResultAttempts:   3,
+				ControlResultRetryDelay: time.Millisecond,
+				ControlResultTimeout:    80 * time.Millisecond,
+			}, &ControlHandler{OnStop: func() { stopped = true }})
+			r.dialFn = newBufconnDialer(lis)
+
+			if err := r.FlushOnce(context.Background(), Capabilities{OS: "windows"}); err != nil {
+				t.Fatalf("FlushOnce: %v", err)
+			}
+			if attempts := mock.resultAttempts; attempts != tc.failures+1 {
+				t.Fatalf("result attempts = %d, want %d", attempts, tc.failures+1)
+			}
+			results := mock.controlResults()
+			if len(results) != 1 || !results[0].GetOk() || results[0].GetControlId() != "ctl-retry" {
+				t.Fatalf("control result not delivered: %+v", results)
+			}
+			if !stopped {
+				t.Fatal("successful uninstall should stop agent")
+			}
+		})
+	}
+}
+
+// 卸载顺序：先回传执行结果，再启动延迟清理，最后停止进程。
+func TestUninstallSendsResultBeforeDeferredCleanupAndStop(t *testing.T) {
+	var order []string
+	mock := &mockAgentServer{action: ControlActionUninstall, controlID: "ctl-order",
+		onResult: func() { order = append(order, "result") }}
+	lis := startMockAgentServer(t, mock)
+	binDir := makeOwnedDir(t, "bin", "cma-agent.exe")
+	remove := func(path string) error {
+		if filepath.Base(path) == "cma-agent.exe" {
+			return errors.New("sharing violation")
+		}
+		return os.Remove(path)
+	}
+	ctrl := &ControlHandler{
+		BinDir:     binDir,
+		RemoveFunc: remove,
+		DeferRemove: func(string, []string) error {
+			order = append(order, "defer")
+			return nil
+		},
+		OnStop: func() { order = append(order, "stop") },
+	}
+	r := NewReporter(ReporterConfig{HostIP: "10.0.0.10", MaxQueue: 4, ControlResultRetryDelay: time.Millisecond}, ctrl)
+	r.dialFn = newBufconnDialer(lis)
+
+	if err := r.FlushOnce(context.Background(), Capabilities{OS: "windows"}); err != nil {
+		t.Fatalf("FlushOnce: %v", err)
+	}
+	if got, want := strings.Join(order, ","), "result,defer,stop"; got != want {
+		t.Fatalf("uninstall order = %s, want %s", got, want)
+	}
+	if results := mock.controlResults(); len(results) != 1 || !results[0].GetOk() {
+		t.Fatalf("control result missing: %+v", results)
 	}
 }

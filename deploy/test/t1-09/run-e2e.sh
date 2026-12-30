@@ -71,7 +71,7 @@ log "5. 加入交付工程师并生成注册令牌"
 ENGINEER_EMAIL="engineer-$(date +%s)@example.com"
 ENGINEER_ID="$(psql_query "insert into app_user (id, tenant_id, email, name, password_hash) values (gen_random_uuid(), '$TENANT_ID', '$ENGINEER_EMAIL', '交付工程师', '$HASH') returning id")"
 curl -fsS -X POST "$HTTP/api/v1/projects/$PROJECT_ID/members" "${AUTH[@]}" \
-  -d "{\"email\":\"$ENGINEER_EMAIL\",\"role\":\"ENGINEER\"}" >/dev/null
+  -d "{\"email\":\"$ENGINEER_EMAIL\",\"roles\":[\"ENGINEER\"]}" >/dev/null
 echo "engineer=$ENGINEER_ID 已加入项目"
 
 ENG_TOKEN="$(curl -fsS -X POST "$HTTP/api/v1/auth/login" -H 'Content-Type: application/json' \

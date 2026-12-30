@@ -193,7 +193,13 @@ export const SAMPLING_REASON_LABEL: Record<string, string> = {
   capacity_exceeded: '节点容量不足',
   agent_takeover: 'Agent 接管',
   already_sampling: '已有采样作业',
-  binding_missing: '未绑定主机'
+  binding_missing: '未绑定主机',
+  cancelled: '已取消',
+  manual: '手动停止',
+  project_archived: '项目归档',
+  opener_unavailable: '采样组件不可用',
+  unsupported_method: '采样方式不支持',
+  unknown: '未知错误'
 }
 
 export const TERMINAL_STATUSES: CollectTaskStatus[] = ['completed', 'failed', 'cancelled', 'stopped']

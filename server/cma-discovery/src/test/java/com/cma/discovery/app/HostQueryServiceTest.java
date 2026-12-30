@@ -228,7 +228,7 @@ class HostQueryServiceTest {
         when(repository.findFilterOptions(TENANT, PROJECT)).thenReturn(options);
         assertEquals(options, service.filters(TENANT, PROJECT));
 
-        ProjectRoleContext.set(PROJECT, Role.CUSTOMER);
+        ProjectRoleContext.set(PROJECT, List.of(Role.CUSTOMER));
         assertEquals(ErrorCode.CUSTOMER_FROZEN_ONLY, assertThrows(BizException.class,
                 () -> service.list(TENANT, PROJECT, PageQuery.of(1, 20, null), null, null, null, null)).errorCode());
         assertEquals(ErrorCode.CUSTOMER_FROZEN_ONLY, assertThrows(BizException.class,

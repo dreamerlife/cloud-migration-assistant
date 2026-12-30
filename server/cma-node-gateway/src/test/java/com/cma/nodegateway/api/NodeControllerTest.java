@@ -79,7 +79,7 @@ class NodeControllerTest {
     @Test
     void listMapsNodesWithDerivedOnlineState() {
         NodeRecord online = new NodeRecord(NODE, TENANT, PROJECT, "collect", "采集节点-1", "1.0.0", "serial-1",
-                NOW.plusSeconds(86400), NOW, NOW, 3, null);
+                NOW.plusSeconds(86400), NOW, NOW, 3, null, "10.0.0.9:8443");
         NodeRecord revoked = new NodeRecord(UUID.randomUUID(), TENANT, PROJECT, "migrate", "迁移节点-1", null, null,
                 null, NOW, NOW.minusSeconds(600), 0, NOW);
         when(management.list(TENANT, PROJECT)).thenReturn(List.of(
@@ -99,11 +99,13 @@ class NodeControllerTest {
         assertEquals(NOW, first.lastSeen());
         assertEquals(3L, first.lastSeq());
         assertFalse(first.revoked());
+        assertEquals("10.0.0.9:8443", first.agentAdvertiseAddr());
 
         NodeDtos.NodeResponse second = response.data().get(1);
         assertFalse(second.online());
         assertTrue(second.revoked(), "已注销节点 revoked 为 true");
         assertNull(second.version());
+        assertNull(second.agentAdvertiseAddr(), "未上报 Agent 接入地址的旧节点为空");
     }
 
     @Test

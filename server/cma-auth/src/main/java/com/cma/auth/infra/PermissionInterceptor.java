@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -44,13 +45,15 @@ public class PermissionInterceptor implements HandlerInterceptor {
         if (projectId == null) {
             throw new BizException(ErrorCode.FORBIDDEN, "缺少项目上下文");
         }
-        Role role = roleResolver.resolve(projectId, principal.userId())
-                .orElseThrow(() -> new BizException(ErrorCode.FORBIDDEN, "不是该项目的成员"));
+        List<Role> roles = roleResolver.resolve(projectId, principal.userId());
+        if (roles.isEmpty()) {
+            throw new BizException(ErrorCode.FORBIDDEN, "不是该项目的成员");
+        }
         Permission permission = requirePerm.value();
-        if (!permission.allows(role)) {
+        if (!permission.allowsAny(roles)) {
             throw new BizException(ErrorCode.FORBIDDEN);
         }
-        ProjectRoleContext.set(projectId, role);
+        ProjectRoleContext.set(projectId, roles);
         return true;
     }
 

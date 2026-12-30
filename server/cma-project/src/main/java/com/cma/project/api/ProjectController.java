@@ -41,7 +41,7 @@ public class ProjectController {
     @GetMapping
     public ApiResponse<List<ProjectResponse>> list(@AuthenticationPrincipal TenantAware principal) {
         List<ProjectResponse> items = projectService.list(principal).stream()
-                .map(m -> ProjectResponse.of(m.project(), m.role()))
+                .map(m -> ProjectResponse.of(m.project(), m.roles()))
                 .toList();
         return ApiResponse.ok(items);
     }
@@ -52,13 +52,13 @@ public class ProjectController {
                                                @Valid @RequestBody ProjectRequest request) {
         Project project = projectService.create(principal, request.name(), request.customer(), request.clouds(),
                 request.startDate(), request.endDate());
-        return ApiResponse.ok(ProjectResponse.of(project, Role.PM));
+        return ApiResponse.ok(ProjectResponse.of(project, List.of(Role.PM)));
     }
 
     @GetMapping("/{projectId}")
     @RequirePerm(Permission.VIEW)
     public ApiResponse<ProjectResponse> detail(@PathVariable UUID projectId) {
-        return ApiResponse.ok(ProjectResponse.of(projectService.get(projectId), ProjectRoleContext.role()));
+        return ApiResponse.ok(ProjectResponse.of(projectService.get(projectId), ProjectRoleContext.roles()));
     }
 
     @PutMapping("/{projectId}")
@@ -67,19 +67,19 @@ public class ProjectController {
                                                @Valid @RequestBody ProjectRequest request) {
         Project project = projectService.update(projectId, request.name(), request.customer(), request.clouds(),
                 request.startDate(), request.endDate());
-        return ApiResponse.ok(ProjectResponse.of(project, ProjectRoleContext.role()));
+        return ApiResponse.ok(ProjectResponse.of(project, ProjectRoleContext.roles()));
     }
 
     @PostMapping("/{projectId}/archive")
     @RequirePerm(Permission.MEMBER)
     public ApiResponse<ProjectResponse> archive(@PathVariable UUID projectId) {
-        return ApiResponse.ok(ProjectResponse.of(projectService.archive(projectId), ProjectRoleContext.role()));
+        return ApiResponse.ok(ProjectResponse.of(projectService.archive(projectId), ProjectRoleContext.roles()));
     }
 
     @PostMapping("/{projectId}/unarchive")
     @RequirePerm(Permission.MEMBER)
     @AllowArchivedWrite
     public ApiResponse<ProjectResponse> unarchive(@PathVariable UUID projectId) {
-        return ApiResponse.ok(ProjectResponse.of(projectService.unarchive(projectId), ProjectRoleContext.role()));
+        return ApiResponse.ok(ProjectResponse.of(projectService.unarchive(projectId), ProjectRoleContext.roles()));
     }
 }

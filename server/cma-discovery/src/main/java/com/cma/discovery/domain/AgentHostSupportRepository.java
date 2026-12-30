@@ -1,5 +1,6 @@
 package com.cma.discovery.domain;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -13,6 +14,10 @@ public interface AgentHostSupportRepository {
     record KnownHost(UUID id, String ip, String hostname, String osName, String osVersion, boolean agentFallback) {
     }
 
+    /** 主机当前 Agent 状态及最近上报/控制时间；未安装过 Agent 时字段为空。 */
+    record HostAgentState(String status, Instant lastSeenAt, Instant controlAt) {
+    }
+
     List<KnownHost> findByProject(UUID tenantId, UUID projectId);
 
     int countFallbackHosts(UUID tenantId, UUID projectId, Collection<String> targets);
@@ -23,6 +28,19 @@ public interface AgentHostSupportRepository {
     /** 查询项目内主机当前 IP（用于 Agent 远程控制寻址） */
     default Optional<String> findHostIp(UUID tenantId, UUID projectId, UUID hostId) {
         return Optional.empty();
+    }
+
+    /** 查询项目内主机当前 Agent 状态；主机不存在时为空 */
+    default Optional<HostAgentState> findAgentState(UUID tenantId, UUID projectId, UUID hostId) {
+        return Optional.empty();
+    }
+
+    /** 收到 Agent 上报（source=agent）：当前状态置为 installed 并记录上报时间 */
+    default void recordAgentReport(UUID tenantId, UUID projectId, UUID hostId, Instant at) {
+    }
+
+    /** 收到 stop / uninstall 成功回执：更新当前 Agent 状态与最近控制时间 */
+    default void recordAgentControl(UUID tenantId, UUID projectId, UUID hostId, String status, Instant at) {
     }
 
     void recordCapabilities(UUID tenantId, UUID projectId, UUID hostId,

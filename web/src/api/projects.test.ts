@@ -49,11 +49,11 @@ describe('项目与成员接口', () => {
     await projectApi.members('p1')
     expect(http.get).toHaveBeenCalledWith('/projects/p1/members')
 
-    await projectApi.invite('p1', { email: 'a@b.c', role: 'CUSTOMER' })
-    expect(http.post).toHaveBeenCalledWith('/projects/p1/members', { email: 'a@b.c', role: 'CUSTOMER' })
+    await projectApi.invite('p1', { email: 'a@b.c', roles: ['CUSTOMER'] })
+    expect(http.post).toHaveBeenCalledWith('/projects/p1/members', { email: 'a@b.c', roles: ['CUSTOMER'] })
 
-    await projectApi.updateRole('p1', 'u1', 'ARCHITECT')
-    expect(http.put).toHaveBeenCalledWith('/projects/p1/members/u1', { role: 'ARCHITECT' })
+    await projectApi.updateRoles('p1', 'u1', ['ARCHITECT'])
+    expect(http.put).toHaveBeenCalledWith('/projects/p1/members/u1', { roles: ['ARCHITECT'] })
 
     await projectApi.removeMember('p1', 'u1')
     expect(http.delete).toHaveBeenCalledWith('/projects/p1/members/u1')

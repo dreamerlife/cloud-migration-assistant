@@ -28,7 +28,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["updateRole"];
+        put: operations["updateRoles"];
         post?: never;
         delete: operations["remove"];
         options?: never;
@@ -954,12 +954,10 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
-            /** @enum {string} */
-            role?: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
+            roles?: ("ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER")[];
         };
-        UpdateRoleRequest: {
-            /** @enum {string} */
-            role: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
+        UpdateRolesRequest: {
+            roles: ("ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER")[];
         };
         ApiResponseMemberResponse: {
             /** Format: int32 */
@@ -972,8 +970,7 @@ export interface components {
             userId?: string;
             email?: string;
             name?: string;
-            /** @enum {string} */
-            role?: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
+            roles?: ("ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER")[];
             activated?: boolean;
             serviceEligible?: boolean;
         };
@@ -1035,8 +1032,7 @@ export interface components {
         InviteRequest: {
             /** Format: email */
             email: string;
-            /** @enum {string} */
-            role: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
+            roles: ("ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER")[];
         };
         ApiResponseInviteResponse: {
             /** Format: int32 */
@@ -1468,27 +1464,31 @@ export interface components {
             size?: number;
             sort?: string;
         };
-        ApiResponsePageResultAuditLogEntry: {
+        ApiResponsePageResultAuditLogRecord: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["PageResultAuditLogEntry"];
+            data?: components["schemas"]["PageResultAuditLogRecord"];
         };
-        AuditLogEntry: {
+        AuditLogRecord: {
             /** Format: uuid */
             id?: string;
             /** Format: uuid */
             projectId?: string;
-            actor?: string;
-            action?: string;
-            target?: string;
-            detail?: components["schemas"]["JsonNode"];
             /** Format: date-time */
             createdAt?: string;
+            action?: string;
+            actionLabel?: string;
+            actor?: string;
+            actorLabel?: string;
+            target?: string;
+            targetLabel?: string;
+            detail?: components["schemas"]["JsonNode"];
+            detailSummary?: string;
         };
         JsonNode: unknown;
-        PageResultAuditLogEntry: {
-            items?: components["schemas"]["AuditLogEntry"][];
+        PageResultAuditLogRecord: {
+            items?: components["schemas"]["AuditLogRecord"][];
             /** Format: int64 */
             total?: number;
             /** Format: int32 */
@@ -1536,6 +1536,7 @@ export interface components {
             /** Format: int64 */
             lastSeq?: number;
             revoked?: boolean;
+            agentAdvertiseAddr?: string;
         };
         ApiResponseRegistrationInfoResponse: {
             /** Format: int32 */
@@ -1591,6 +1592,11 @@ export interface components {
             };
             /** Format: date-time */
             updatedAt?: string;
+            agentStatus?: string;
+            /** Format: date-time */
+            agentLastSeenAt?: string;
+            /** Format: date-time */
+            agentControlAt?: string;
         };
         ApiResponseDetailResponse: {
             /** Format: int32 */
@@ -1898,7 +1904,7 @@ export interface operations {
             };
         };
     };
-    updateRole: {
+    updateRoles: {
         parameters: {
             query?: never;
             header?: never;
@@ -1910,7 +1916,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateRoleRequest"];
+                "application/json": components["schemas"]["UpdateRolesRequest"];
             };
         };
         responses: {
@@ -2742,7 +2748,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogEntry"];
+                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogRecord"];
                 };
             };
         };
@@ -3246,7 +3252,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogEntry"];
+                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogRecord"];
                 };
             };
         };
@@ -3342,7 +3348,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogEntry"];
+                    "*/*": components["schemas"]["ApiResponsePageResultAuditLogRecord"];
                 };
             };
         };

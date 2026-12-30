@@ -199,14 +199,18 @@ class AuditIT extends IntegrationTestBase {
         String members = "/api/v1/projects/" + projectId + "/members";
 
         call(HttpMethod.PUT, "/api/v1/projects/" + projectId, manager.token(), editBody("审计项目-改名"));
-        call(HttpMethod.POST, members, manager.token(), Map.of("email", engineer.email(), "role", "ENGINEER"));
-        call(HttpMethod.PUT, members + "/" + engineer.userId(), manager.token(), Map.of("role", "ARCHITECT"));
+        call(HttpMethod.POST, members, manager.token(), Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
+        call(HttpMethod.PUT, members + "/" + engineer.userId(), manager.token(), Map.of("roles", List.of("ARCHITECT")));
         call(HttpMethod.DELETE, members + "/" + engineer.userId(), manager.token(), null);
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/archive", manager.token(), null);
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/unarchive", manager.token(), null);
 
         List<String> actions = actions(logs(projectId, manager.token(), "?size=100"));
 
+        JsonNode changed = logs(projectId, manager.token(), "?action=MEMBER_ROLE_CHANGE")
+                .path("items").get(0).path("detail");
+        assertEquals("ENGINEER", changed.path("from").get(0).asText());
+        assertEquals("ARCHITECT", changed.path("to").get(0).asText());
         assertTrue(actions.containsAll(List.of("PROJECT_CREATE", "PROJECT_UPDATE", "MEMBER_INVITE",
                 "MEMBER_ROLE_CHANGE", "MEMBER_REMOVE", "PROJECT_ARCHIVE", "PROJECT_UNARCHIVE")), actions.toString());
         assertEquals(projectId, logs(projectId, manager.token(), "?action=PROJECT_CREATE").path("items").get(0)
@@ -222,7 +226,7 @@ class AuditIT extends IntegrationTestBase {
         String customerEmail = "customer-" + UUID.randomUUID() + "@example.com";
 
         ResponseEntity<JsonNode> invited = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members",
-                manager.token(), Map.of("email", customerEmail, "role", "CUSTOMER"));
+                manager.token(), Map.of("email", customerEmail, "roles", List.of("CUSTOMER")));
         String token = invited.getBody().path("data").path("inviteUrl").asText();
         token = token.substring(token.lastIndexOf('/') + 1);
         post("/api/v1/auth/invitations/" + token + "/accept", Map.of("password", "new-customer-password"));
@@ -293,14 +297,22 @@ class AuditIT extends IntegrationTestBase {
         assertTrue(res.getHeaders().getFirst("Content-Disposition").contains("audit-logs.csv"));
         String csv = res.getBody();
         assertTrue(csv.startsWith("\uFEFF时间,操作人,动作,对象,详情\n"), csv);
-        assertTrue(csv.contains("PROJECT_CREATE,导出项目,"), csv);
-        assertTrue(csv.contains("\"导出项目,含逗号\""), "含逗号的字段加引号");
-        assertTrue(csv.contains(manager.userId().toString()), csv);
+        assertTrue(csv.contains("创建项目,导出项目,"), csv);
+        assertTrue(csv.contains("修改项目,\"导出项目,含逗号\""), "含逗号的字段加引号");
+        assertTrue(csv.contains("用户-export,创建项目"), csv);
+        assertFalse(csv.contains(manager.userId().toString()), "CSV 操作人不得展示账号标识");
         assertEquals(2, csv.split("\n").length - 1, "表头之外两条记录");
+
+        JsonNode created = logs(projectId, manager.token(), "?action=PROJECT_CREATE");
+        assertEquals("用户-export", created.path("items").get(0).path("actorLabel").asText());
+        assertEquals("创建项目", created.path("items").get(0).path("actionLabel").asText());
+        assertEquals("导出项目", created.path("items").get(0).path("targetLabel").asText());
+        assertEquals("客户：客户；目标云：阿里云", created.path("items").get(0).path("detailSummary").asText());
 
         JsonNode exported = logs(projectId, manager.token(), "?action=EXPORT");
         assertEquals(1, exported.path("total").asInt(), "导出动作本身写入审计");
         assertEquals("audit-logs", exported.path("items").get(0).path("target").asText());
+        assertEquals("审计日志", exported.path("items").get(0).path("targetLabel").asText());
     }
 
     @Test
@@ -323,7 +335,7 @@ class AuditIT extends IntegrationTestBase {
         Account sameTenantOutsider = user(owner.tenantId(), "outsider");
         Account engineer = user(owner.tenantId(), "member-engineer");
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", owner.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
 
         assertEquals(40301, call(HttpMethod.GET, LOGS.formatted(projectId), otherTenant.token(), null)
                 .getBody().path("code").asInt(), "其他租户不可见");
@@ -341,7 +353,7 @@ class AuditIT extends IntegrationTestBase {
         String projectId = createProject(manager, "权限项目");
         String customerEmail = "customer-" + UUID.randomUUID() + "@example.com";
         ResponseEntity<JsonNode> invited = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members",
-                manager.token(), Map.of("email", customerEmail, "role", "CUSTOMER"));
+                manager.token(), Map.of("email", customerEmail, "roles", List.of("CUSTOMER")));
         String inviteUrl = invited.getBody().path("data").path("inviteUrl").asText();
         String token = inviteUrl.substring(inviteUrl.lastIndexOf('/') + 1);
 

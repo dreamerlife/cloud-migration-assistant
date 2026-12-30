@@ -79,10 +79,15 @@
     return Object.entries(labels).flatMap(([key, label]) => {
       const value = data?.[key]
       if (value == null || value === '' || (key === 'created_at' && String(value).startsWith('0001-'))) return []
-      return [{ label, value: Array.isArray(value) ? value.join('、') :
-        typeof value === 'boolean' ? (value ? '是' : '否') : String(value) }]
+      const text = key === 'created_at' ? formatTime(String(value))
+        : Array.isArray(value) ? value.join('、') : typeof value === 'boolean' ? (value ? '是' : '否') : String(value)
+      return [{ label, value: text }]
     })
   })
+  function formatTime(value: string): string {
+    const date = dayjs(value)
+    return date.isValid() ? date.format('YYYY-MM-DD HH:mm:ss') : value
+  }
   const regions = computed(() => [...new Set(resources.value.flatMap(r => r.region ? [r.region] : []))].sort())
   const size = 20
   const page = ref(1)

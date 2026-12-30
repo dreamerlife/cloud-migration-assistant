@@ -22,7 +22,6 @@ import org.springframework.web.servlet.HandlerMapping;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -91,36 +90,36 @@ class PermissionInterceptorTest {
                 method(SampleController.class, "open"));
 
         assertTrue(allowed);
-        assertNull(ProjectRoleContext.role());
+        assertEquals(List.of(), ProjectRoleContext.roles());
         verify(roleResolver, never()).resolve(any(), any());
     }
 
     @Test
     void allowsPermittedRoleAndWritesContext() throws Exception {
-        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(Optional.of(Role.ENGINEER));
+        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(List.of(Role.ENGINEER));
 
         boolean allowed = interceptor.preHandle(requestWithProjectInPath(), new MockHttpServletResponse(),
                 method(SampleController.class, "task"));
 
         assertTrue(allowed);
         assertEquals(PROJECT_ID, ProjectRoleContext.projectId());
-        assertEquals(Role.ENGINEER, ProjectRoleContext.role());
+        assertEquals(List.of(Role.ENGINEER), ProjectRoleContext.roles());
     }
 
     @Test
     void deniesRoleWithoutPermission() throws Exception {
-        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(Optional.of(Role.PM));
+        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(List.of(Role.PM));
 
         BizException e = assertThrows(BizException.class, () -> interceptor.preHandle(requestWithProjectInPath(),
                 new MockHttpServletResponse(), method(SampleController.class, "task")));
 
         assertEquals(40301, e.code());
-        assertNull(ProjectRoleContext.role(), "被拒绝的请求不写角色上下文");
+        assertEquals(List.of(), ProjectRoleContext.roles(), "被拒绝的请求不写角色上下文");
     }
 
     @Test
     void deniesNonMember() throws Exception {
-        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(Optional.empty());
+        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(List.of());
 
         BizException e = assertThrows(BizException.class, () -> interceptor.preHandle(requestWithProjectInPath(),
                 new MockHttpServletResponse(), method(SampleController.class, "task")));
@@ -131,7 +130,7 @@ class PermissionInterceptorTest {
 
     @Test
     void readsClassLevelAnnotation() throws Exception {
-        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(Optional.of(Role.PM));
+        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(List.of(Role.PM));
 
         assertTrue(interceptor.preHandle(requestWithProjectInPath(), new MockHttpServletResponse(),
                 method(ClassAnnotatedController.class, "manage")));
@@ -139,7 +138,7 @@ class PermissionInterceptorTest {
 
     @Test
     void resolvesProjectFromQueryParameter() throws Exception {
-        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(Optional.of(Role.ENGINEER));
+        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(List.of(Role.ENGINEER));
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setParameter("projectId", PROJECT_ID.toString());
 
@@ -149,7 +148,7 @@ class PermissionInterceptorTest {
 
     @Test
     void resolvesProjectFromHeader() throws Exception {
-        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(Optional.of(Role.ENGINEER));
+        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(List.of(Role.ENGINEER));
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("X-Project-Id", PROJECT_ID.toString());
 
@@ -195,11 +194,11 @@ class PermissionInterceptorTest {
 
     @Test
     void clearsContextAfterCompletion() {
-        ProjectRoleContext.set(PROJECT_ID, Role.ENGINEER);
+        ProjectRoleContext.set(PROJECT_ID, List.of(Role.ENGINEER));
 
         interceptor.afterCompletion(new MockHttpServletRequest(), new MockHttpServletResponse(), null, null);
 
-        assertNull(ProjectRoleContext.role());
+        assertEquals(List.of(), ProjectRoleContext.roles());
         assertNull(ProjectRoleContext.projectId());
     }
 }

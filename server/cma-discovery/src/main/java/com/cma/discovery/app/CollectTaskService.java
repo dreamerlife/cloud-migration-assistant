@@ -30,6 +30,8 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -90,6 +92,18 @@ public class CollectTaskService {
     /** 进度推送快照：最近 200 个任务，按创建时间倒序 */
     public List<CollectTask> listRecent(UUID tenantId, UUID projectId) {
         return repository.findRecent(tenantId, projectId, STREAM_LIMIT);
+    }
+
+    /** 采集任务名称批量只读查询（供展示投影使用） */
+    public Map<UUID, String> taskNames(UUID tenantId, UUID projectId, Collection<UUID> taskIds) {
+        Map<UUID, String> names = new HashMap<>();
+        if (tenantId == null || projectId == null || taskIds == null || taskIds.isEmpty()) {
+            return names;
+        }
+        for (CollectTask task : repository.findByIds(tenantId, projectId, taskIds)) {
+            names.put(task.id(), task.name());
+        }
+        return names;
     }
 
     /** 创建并下发采集任务；校验失败 40001、地址超过 500 个 40002、节点离线 50301 */

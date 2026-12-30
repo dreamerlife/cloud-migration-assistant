@@ -51,9 +51,9 @@ class ProjectInfraPortsTest {
 
     @Test
     void addsMemberWithRoleName() {
-        new MyBatisProjectMemberRepository(memberMapper).add(PROJECT_ID, TENANT_ID, USER_ID, Role.PM);
+        new MyBatisProjectMemberRepository(memberMapper).add(PROJECT_ID, TENANT_ID, USER_ID, List.of(Role.PM));
 
-        verify(memberMapper).insertMember(PROJECT_ID, TENANT_ID, USER_ID, "PM");
+        verify(memberMapper).insertMember(PROJECT_ID, TENANT_ID, USER_ID, new String[]{"PM"});
     }
 
     @Test

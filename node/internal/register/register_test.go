@@ -134,12 +134,13 @@ func TestRegisterWritesMaterialAndConfig(t *testing.T) {
 	configPath := filepath.Join(dir, "etc", "node.yaml")
 
 	result, err := Run(context.Background(), Options{
-		Console:    srv.URL,
-		Token:      "good-token",
-		Name:       "web-01",
-		ConfigPath: configPath,
-		DataDir:    dataDir,
-		Proxy:      "http://proxy.internal:3128",
+		Console:            srv.URL,
+		Token:              "good-token",
+		Name:               "web-01",
+		ConfigPath:         configPath,
+		DataDir:            dataDir,
+		AgentAdvertiseAddr: "10.0.0.9:8443",
+		Proxy:              "http://proxy.internal:3128",
 		// 代理只验证写入配置，不参与本次请求（httptest 服务不在该代理后面）。
 		HTTPClient: srv.Client(),
 	})
@@ -196,6 +197,7 @@ func TestRegisterWritesMaterialAndConfig(t *testing.T) {
 		"data_dir: " + dataDir,
 		"https_proxy: http://proxy.internal:3128",
 		"agent_listen: :8443",
+		"agent_advertise_addr: 10.0.0.9:8443",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("config missing %q:\n%s", want, text)
@@ -245,6 +247,11 @@ func TestRegisterValidation(t *testing.T) {
 		{"missing token", Options{Console: "console:443", Name: "n"}},
 		{"missing name", Options{Console: "console:443", Token: "t"}},
 		{"name too long", Options{Console: "console:443", Token: "t", Name: strings.Repeat("x", 65)}},
+		{"advertise missing port", Options{Console: "console:443", Token: "t", Name: "n", AgentAdvertiseAddr: "10.0.0.9"}},
+		{"advertise port zero", Options{Console: "console:443", Token: "t", Name: "n", AgentAdvertiseAddr: "10.0.0.9:0"}},
+		{"advertise port out of range", Options{Console: "console:443", Token: "t", Name: "n", AgentAdvertiseAddr: "10.0.0.9:65536"}},
+		{"advertise scheme", Options{Console: "console:443", Token: "t", Name: "n", AgentAdvertiseAddr: "https://10.0.0.9:8443"}},
+		{"advertise newline injection", Options{Console: "console:443", Token: "t", Name: "n", AgentAdvertiseAddr: "10.0.0.9:8443\nhttps_proxy: http://evil"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,6 +259,19 @@ func TestRegisterValidation(t *testing.T) {
 				t.Fatal("expected validation error")
 			}
 		})
+	}
+}
+
+func TestRenderConfigOmitsBlankAgentAdvertiseAddr(t *testing.T) {
+	config := renderConfig("node-1", "console:443", "/var/lib/cma/node.crt", "/var/lib/cma/node.key",
+		"/var/lib/cma/ca.crt", Options{DataDir: "/var/lib/cma"})
+	if strings.Contains(config, "agent_advertise_addr") {
+		t.Fatalf("blank agent advertise address must not be written:\n%s", config)
+	}
+	config = renderConfig("node-1", "console:443", "/var/lib/cma/node.crt", "/var/lib/cma/node.key",
+		"/var/lib/cma/ca.crt", Options{DataDir: "/var/lib/cma", AgentAdvertiseAddr: " 10.0.0.9:8443 "})
+	if !strings.Contains(config, "agent_advertise_addr: 10.0.0.9:8443\n") {
+		t.Fatalf("configured agent advertise address missing:\n%s", config)
 	}
 }
 

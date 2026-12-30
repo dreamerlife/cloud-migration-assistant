@@ -4,6 +4,36 @@
 
 ## [未发布]
 
+### 新增（主机当前 Agent 状态与历史来源解耦）
+
+- **Agent 状态模型与迁移**：新增 Flyway `V28__host_agent_status.sql`，为 `host` 增加可空列 `agent_status`（`installed` / `stopped` / `uninstalled`，检查约束）、`agent_last_seen_at`、`agent_control_at`，并按租户回填历史 `sources` 含 `agent` 的主机为 `installed`；`sources`、`field_sources`、历史快照与指标不因卸载动作删除或篡改。`AgentStatus` 定义取值；`AgentHostSupportRepository` 增加当前状态查询与更新（收到 `source=agent` 上报置为 `installed` 并记录上报时间；`stop`/`uninstall` 成功回执置为 `stopped`/`uninstalled` 并记录控制时间；失败回执不改变状态）。
+- **控制保护与接口**：`AgentInstallService.controlAgent` 对 `agentStatus=uninstalled` 的主机返回 `40901`「Agent 已卸载，请重新安装后再操作」，不再下发给采集节点；`stopped` 主机仍允许下发 uninstall（最终由节点活跃实例判定）。主机列表与详情响应新增 `agentStatus`、`agentLastSeenAt`、`agentControlAt`（旧数据为空）；`make openapi` 同步 `docs/api/openapi.json` 与前端生成类型，并更新 `docs/api/endpoints.md`、`docs/database/schema.md`、`docs/database/changelog.md`。
+- **前端控制入口**：`host.sources` 仍按历史来源展示（含「Agent」），主机列表与详情按当前 `agentStatus` 控制「Agent 控制」：`uninstalled` 置灰并 Tooltip「Agent 已卸载」、`stopped` 置灰并提示重启 Agent 后再操作、无 Agent 记录不显示；列表来源列在 `stopped`/`uninstalled` 时追加状态标签，详情概览新增「Agent 状态」项（已安装/已停止/已卸载）；旧接口缺 `agentStatus` 时以 `sources` 含 `agent` 兼容为已安装。补充前端 `hosts`、列表与详情组件测试。
+- **测试**：`AgentInstallServiceTest` 覆盖已卸载拒绝控制、已停止仍可卸载、stop/uninstall 成功回执更新状态；`CollectTaskReportCapabilitiesTest` 验证 Agent 上报记录状态；`AgentInstallIT` 覆盖 Agent 上报 → stop → uninstall → 重装上报的状态流转、`sources`/主机字段保持不变、已卸载重复控制 `40901`、架构师无 TASK 权限 `40301` 及列表/详情返回字段；`DatabaseIT` 校验 V28 列与迁移记录。
+
+### 新增（使用说明更新与注册时填写 Agent 接入地址）
+
+- **注册时填写 Agent 接入地址并自动写入节点配置**：控制台「采集任务 → 采集节点 → 生成注册命令」弹窗新增可选字段「Agent 接入地址」（`host:port`，私有化填内网可达地址，公网采集填公网 IP 或域名:8443，标签旁 Tooltip 提示，允许留空）；非空时前端按 `host:port` 与端口范围校验，并在注册命令中附加 `--agent-advertise-addr '<地址>'`。节点安装脚本 `node-install.sh` 接收该参数并转交 `cma-node register`；`cma-node register` 新增 `--agent-advertise-addr` flag，注册前与 `Hello` 同规则校验格式，校验通过后写入 `/etc/cma/node.yaml` 的 `agent_advertise_addr`（留空不写），节点启动后的首次握手自动上报并更新 `node.agent_advertise_addr`。无需新增数据库字段或 REST 接口；补充 Go `register` 单测与前端 `NodesPanel` 单测。
+- **使用说明页面更新**：`web/src/views/help/index.vue` 新增并扩充「采集节点接入」「更新采集节点程序」「Windows 安装 Agent 与证书要求」三节：补充注册时自动签发节点证书与 Agent 接入地址填写/修改说明、`cma-node` 手工升级步骤（下载校验、替换二进制、重启与回滚，强调不要复用注册命令、`cma-agent` 需单独升级）、Windows 一键安装与 WinRM 批量下发不支持跳过 TLS（须先将控制台 HTTPS 证书加入目标机受信任根证书，给出 `certutil` / `Import-Certificate` 命令，区分控制台 Web 证书与 8443 使用的 `ca.crt`）。
+
+### 修复（Agent 接入地址按节点上报与远程卸载）
+
+- **Agent 接入地址按节点维度上报与预填**：协议 `Hello` 追加可选字段 `agent_advertise_addr`（编号 6，`host:port`，旧节点未上报兼容）；`cma-node` 新增配置项 `agent_advertise_addr` 与环境变量 `CMA_NODE_AGENT_ADVERTISE_ADDR` 兜底（配置文件优先），显式配置时在握手 Hello 上报，未配置不上报；新增 Flyway `V27__node_agent_advertise_addr.sql` 为 `node` 增加可空列，`cma-node-gateway` 握手时校验格式（非法返回 `40001`）并持久化，空值不报错且保留原值；节点列表/SSE 返回 `agentAdvertiseAddr`。`CMA_AGENT_DEFAULT_SERVER_ADDR` 降级为可选私有化兜底（SaaS 可留空），`CMA_AGENT_DEFAULT_CONSOLE_URL` 保持不变。前端「一键安装命令」切换采集节点时优先预填该节点的 `agentAdvertiseAddr`，无节点值时回退控制台默认地址或留空要求填写，仍可手动覆盖。同步 `docs/protocol/node-v1.md`、`docs/ops/configuration.md`、`docs/database/schema.md`、`docs/database/changelog.md`、`docs/api/endpoints.md` 与 OpenAPI/前端类型。
+- **Windows Agent 远程卸载回执与残留修复**：卸载流程改为先执行服务/目录清理并回传控制回执，再启动延迟清理，最后 `Stop()`（`ControlHandler.Execute` 只登记延迟清理，`RunDeferredCleanup` 由 `Reporter.handleControl` 在回执发送后调用）；`sendControlResult` 单次超时由 5 秒放宽到 15 秒并默认最多 3 次重试（500ms 退避，测试可注入）；节点对 `AgentControlResult` 入队记录不含敏感值的日志；`QueueControl` 拒单（参数无效/已过期/无在线实例/实例未在线）返回产品级原因，节点直接入队 `AgentControlResult(ok=false)` 回执，避免控制台只能显示“已过期，未确认”。Windows 延迟清理改用 `CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB`（移除与 `CREATE_NO_WINDOW` 互斥的 `DETACHED_PROCESS`），Agent 作业增加 `JOB_OBJECT_LIMIT_BREAKAWAY_OK`，清理脚本等待退出后重试删除文件并仅在无其他文件时移除 `.cma-agent` 与空目录（保留客户文件保护）；补 Go 单测（卸载顺序、回执重试/超时、拒单原因与回执、清理脚本与作业标志）与 Windows 交叉编译/vet。需在 Windows 实机复验：卸载状态立即变为 `completed`、`C:\Program Files\CmaAgent` 无 EXE 与 `.cma-agent` 残留、重复卸载返回明确失败原因、重装成功。
+
+### 修复（产品级文案与原始标识透传）
+
+- **开发过程文字清理**：`sudoers` 片段模板首行移除需求编号；阿里云、华为云、腾讯云、天翼云云 API 缺失项原因改写为产品级描述（移除需求编号、任务编号、FAQ 编号、内部接口名与“待实测/已实测/V1 标记”等），能力声明的说明同步清理；新增 Flyway `V26__supplement_reason_product_text.sql` 按租户回填存量 `cloud_sync_supplement.reason`。四家云能力测试与 sudoers 单测断言不再含过程性标记。
+- **审计日志展示投影**：查询与 CSV 导出新增 `actionLabel`、`actorLabel`、`targetLabel`、`detailSummary`。操作人按页批量解析为账号姓名或节点名称（节点事件显示“节点 名称”）；对象按动作类型解析为任务名称/主机/成员/租户/当前项目/资产清单等；详情按动作生成中文摘要；查不到时给出“未知操作人”“已移除成员”“已删除的采集任务”等产品级兜底，不再展示 UUID、英文动作码或原始 JSON。新增 `AuditDirectory` 批量只读端口（账号、节点、采集任务、主机）及 `cma-app` 装配 `AuditDirectoryConfig`；`AuditLogPresenter` 单测覆盖名称解析、兜底与动作标签完整性，`AuditIT` 更新 CSV 断言。前端 `AuditPanel` 移除原始 JSON 展开列，统一展示中文投影字段并按动作标签兜底。
+- **采集任务与主机展示**：任务详情“重试来源”改为展示原任务名称（取不到显示“原任务已删除”）；节点名称、状态、方式、失败原因、采样原因等映射缺失时使用中文兜底（“—”“未知状态”“其他原因”），失败原因悬停不再暴露英文编码；补齐采样原因映射（手动停止、项目归档、已取消、采样组件不可用、采样方式不支持等）；节点失败详情改为产品级文案（按失败原因给出受控提示，原始错误只写节点日志），`executor_test` 同步；导入冲突主机缺少 IP/主机名时显示“第 N 行”；项目归档时间、云资源创建时间格式化为本地时间；租户标识列保留为管理员复制的有意展示。
+- **防复发守卫**：新增前端模板禁词扫描测试 `web/src/test/productCopy.test.ts`（剔除 HTML 注释后扫描所有 `.vue` 模板中的 PRD/任务/需求编号、ADR、FAQ、过程性表述）；新增后端状态与原因词表完整性测试（`collectTasks.test.ts` 与 `AuditLogPresenterTest.everyAuditActionHasChineseLabel`）；同步 `docs/api/endpoints.md` 与 OpenAPI/前端生成类型。
+
+### 项目成员多角色（PJ-01、PJ-03、PJ-04）
+
+- 项目设置中的邀请和角色编辑支持多选。交付工程师、迁移架构师和项目经理的权限取并集，客户独立。项目列表、顶栏与权限矩阵同步显示全部角色。并发编辑或移除仍保护最后一名项目经理。
+- 租户管理员的账号管理移至项目列表之后。默认优先打开可访问的工作台，否则打开项目列表。
+- **破坏性变更**：项目和成员合同使用 `roles` 替代 `role`，V25 原样迁移既有单角色。按部署手册统一升级，旧客户端须同步更新。
+
 ### 修复（云 API 同步空快照保护）
 - **云 API 同步空结果不再当作成功或触发清理** 节点 `SyncCollector` 对实例采集失败，或整份快照为空（无实例且各资源集合为空）但存在采集错误时返回失败（失败详情含按资源类型脱敏后的错误摘要），任务状态不再显示 `completed`；同时逐项输出脱敏日志 `cloud sync resource error: ... kind=<kind> error=<reason>` 与 `cloud sync warning: ... collected empty snapshot`，部分资源类型失败但已采到实例/资源时仍保持成功并记录错误日志。控制台对账清理增加保护：实例采集失败或快照无任何实例时跳过陈旧主机清理，某资源类型本次返回空数组或失败时跳过该类型的陈旧资源清理，并输出服务端跳过告警日志；仅非空且无错误的结果参与陈旧数据清理。更新 `CollectTaskReportServiceTest`（新增空快照跳过清理用例）、`CloudSyncIT`（空摘要保留主机/资源、导入资源保留）与 Go `sync_test.go`（空快照带错误失败、实例失败失败、部分资源错误仍成功及脱敏日志断言）；同步 `docs/protocol/node-v1.md`、`docs/api/endpoints.md` 与 `CHANGELOG.md`。
 

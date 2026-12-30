@@ -79,7 +79,7 @@ function makeDetail(): HostDetail {
 function mountView(role: Role = 'ENGINEER') {
   setActivePinia(createPinia())
   const session = useSession()
-  session.setProjects([makeProject({ id: 'p1', role })])
+  session.setProjects([makeProject({ id: 'p1', roles: [role] })])
   const wrapper = mount(InventoryView, {
     global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
   })
@@ -167,6 +167,55 @@ describe('资源清单页', () => {
     const { wrapper } = mountView('PM')
     await flushPromises()
     expect(wrapper.findAll('button').some(b => b.text() === 'Agent')).toBe(false)
+  })
+
+  it('Agent 当前状态为 installed 时保留控制入口，来源列仍展示历史来源', async () => {
+    hostApi.list.mockResolvedValue({ items: [makeHost({ agentStatus: 'installed', sources: ['ssh', 'agent'] })], total: 1, page: 1, size: 20 })
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    const agent = wrapper.findAll('button').find(b => b.text() === 'Agent')
+    expect(agent).toBeTruthy()
+    expect(agent?.attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('SSH')
+    expect(wrapper.text()).toContain('Agent')
+  })
+
+  it('Agent 已卸载时禁用控制入口并提示，历史来源仍保留 Agent', async () => {
+    hostApi.list.mockResolvedValue({ items: [makeHost({ agentStatus: 'uninstalled', sources: ['ssh', 'agent'] })], total: 1, page: 1, size: 20 })
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    const agent = wrapper.findAll('button').find(b => b.text() === 'Agent')
+    expect(agent?.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('SSH')
+    expect(wrapper.text()).toContain('Agent')
+    expect(wrapper.text()).toContain('已卸载')
+    expect(wrapper.findAllComponents({ name: 'ElTooltip' }).some(t => t.props('content') === 'Agent 已卸载')).toBe(true)
+  })
+
+  it('Agent 已停止时禁用控制入口并提示重启，历史来源仍保留 Agent', async () => {
+    hostApi.list.mockResolvedValue({ items: [makeHost({ agentStatus: 'stopped', sources: ['ssh', 'agent'] })], total: 1, page: 1, size: 20 })
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    const agent = wrapper.findAll('button').find(b => b.text() === 'Agent')
+    expect(agent?.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('已停止')
+    expect(wrapper.text()).toContain('SSH')
+    expect(wrapper.findAllComponents({ name: 'ElTooltip' })
+      .some(t => String(t.props('content')).includes('Agent 已停止'))).toBe(true)
+  })
+
+  it('无 Agent 记录的主机不显示控制入口', async () => {
+    hostApi.list.mockResolvedValue({ items: [makeHost({ agentStatus: null, sources: ['ssh'] })], total: 1, page: 1, size: 20 })
+    const { wrapper } = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('button').some(b => b.text() === 'Agent')).toBe(false)
+    expect(wrapper.text()).toContain('SSH')
+    expect(wrapper.text()).not.toContain('已卸载')
+    expect(wrapper.text()).not.toContain('已停止')
   })
 
   it('六类云资源逐类查询并展示详情，异常可重试', async () => {
@@ -302,7 +351,7 @@ describe('资源清单页', () => {
     hostApi.list.mockClear()
     hostApi.filters.mockClear()
 
-    session.setProjects([makeProject({ id: 'p2', role: 'ENGINEER' })])
+    session.setProjects([makeProject({ id: 'p2', roles: ['ENGINEER'] })])
     await flushPromises()
 
     expect(hostApi.list).toHaveBeenCalledWith('p2', { page: 1, size: 20 })

@@ -203,17 +203,17 @@ class AdminProvisioningIT extends IntegrationTestBase {
         String projectId = projectRes.getBody().path("data").path("id").asText();
         Map<String, Object> inviteBody = new LinkedHashMap<>();
         inviteBody.put("email", engineerEmail);
-        inviteBody.put("role", "ENGINEER");
+        inviteBody.put("roles", List.of("ENGINEER"));
         ResponseEntity<JsonNode> invited = call(HttpMethod.POST,
                 "/api/v1/projects/" + projectId + "/members", tenantAdminToken, inviteBody);
         assertEquals(HttpStatus.OK, invited.getStatusCode(), String.valueOf(invited.getBody()));
-        assertEquals("ENGINEER", invited.getBody().path("data").path("member").path("role").asText());
+        assertEquals("ENGINEER", invited.getBody().path("data").path("member").path("roles").get(0).asText());
 
         JsonNode engineerProjects = call(HttpMethod.GET, "/api/v1/projects", engineerToken, null)
                 .getBody().path("data");
         assertEquals(1, engineerProjects.size());
         assertEquals(projectId, engineerProjects.get(0).path("id").asText());
-        assertEquals("ENGINEER", engineerProjects.get(0).path("role").asText());
+        assertEquals("ENGINEER", engineerProjects.get(0).path("roles").get(0).asText());
         assertEquals(HttpStatus.OK, call(HttpMethod.GET, "/api/v1/projects/" + projectId, engineerToken, null)
                 .getStatusCode());
 
@@ -227,10 +227,10 @@ class AdminProvisioningIT extends IntegrationTestBase {
                 Map.of("name", "待激活", "email", pending)).getBody().path("code").asInt());
         String members = "/api/v1/projects/" + projectId + "/members";
         assertEquals(40001, call(HttpMethod.POST, members, tenantAdminToken,
-                Map.of("email", pending, "role", "PM")).getBody().path("code").asInt());
+                Map.of("email", pending, "roles", List.of("PM"))).getBody().path("code").asInt());
         String customer = UUID.randomUUID() + "@example.com";
         JsonNode invite = call(HttpMethod.POST, members, tenantAdminToken,
-                Map.of("email", customer, "role", "CUSTOMER")).getBody().path("data");
+                Map.of("email", customer, "roles", List.of("CUSTOMER"))).getBody().path("data");
         String customerId = invite.path("member").path("userId").asText();
         assertEquals(40401, call(HttpMethod.POST, accountsPath + "/" + customerId + "/resend-activation",
                 tenantAdminToken, null).getBody().path("code").asInt());
@@ -249,7 +249,7 @@ class AdminProvisioningIT extends IntegrationTestBase {
         assertEquals(40301, call(HttpMethod.POST, "/api/v1/projects", customerLogin.path("accessToken").asText(),
                 projectBody).getBody().path("code").asInt());
         assertEquals(40001, call(HttpMethod.PUT, members + "/" + customerId, tenantAdminToken,
-                Map.of("role", "ENGINEER")).getBody().path("code").asInt());
+                Map.of("roles", List.of("ENGINEER"))).getBody().path("code").asInt());
 
         String platformLogs = "/api/v1/platform/audit-logs?action=TENANT_CREATE";
         String tenantLogs = "/api/v1/tenant/audit-logs?action=ACCOUNT_CREATE";

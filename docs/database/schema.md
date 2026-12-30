@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V24 |
+| 当前版本 | V25 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -116,7 +116,7 @@
 | project_id | `uuid` | not null references project(id) | — |
 | tenant_id | `uuid` | not null | — |
 | user_id | `uuid` | not null references app_user(id) | — |
-| role | `varchar(16)` | not null | ENGINEER / ARCHITECT / PM / CUSTOMER |
+| roles | `varchar(16)[]` | not null，`member_roles_valid` | V25：按 ENGINEER、ARCHITECT、PM 固定顺序的非空子集，或仅 CUSTOMER。禁止重复、空元素和混选 |
 | （约束） | `primary key (project_id, user_id)` | — | — |
 
 ### invitation
@@ -130,7 +130,7 @@
 | project_id | `uuid` | not null references project(id) | — |
 | user_id | `uuid` | not null references app_user(id) | 被邀请人；邀请时已加入 `member` |
 | token_hash | `varchar(64)` | not null unique | 邀请令牌的 SHA-256 摘要，库中不存明文 |
-| role | `varchar(16)` | not null | 邀请时指定的角色 |
+| role | `varchar(16)` | not null | 客户邮件邀请的历史角色（仅 CUSTOMER），不作为当前成员授权来源 |
 | expires_at | `timestamptz` | not null | 有效期 7 天 |
 | revoked_at | `timestamptz` | 可空 | V24：同一账号首次密码设置成功后撤销其他未消费邀请 |
 | accepted_at | `timestamptz` | — | 接受时间；令牌一次性有效 |
@@ -177,6 +177,7 @@
 | last_seen | `timestamptz` | — | 最后一次上行消息时间；在线状态由它派生（90 秒未收到即离线） |
 | last_seq | `bigint` | not null default 0 | V5 新增；已处理的最大上报序号 |
 | revoked_at | `timestamptz` | — | V5 新增；注销时间 |
+| agent_advertise_addr | `varchar(255)` | — | V27 新增；节点在 Hello 上报的 Agent 接入地址 `host:port`，供一键安装命令按节点预填；未上报为空 |
 
 索引：`node_project_idx (tenant_id, project_id, last_seen desc)`（V5）。
 
@@ -390,6 +391,9 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 | agent_fallback_reason | `varchar(255)` | — | Agent 回退原因摘要（T3-02） |
 | permission_incomplete | `boolean` | not null default false | Linux 只读账号无法读取其他用户进程与连接对应关系（D-07，T3-08）；与 `agent_fallback` 任一为 true 时 `flags` 保留「依赖不完整」 |
 | permission_gap_reason | `varchar(255)` | — | 权限不足原因摘要（如 `network_process`、`process_cmdline`，T3-08） |
+| agent_status | `varchar(16)` | — | V28 新增；当前 Agent 状态：`installed` / `stopped` / `uninstalled`（与历史来源 `sources` 解耦）；未安装或仅无代理/云 API/导入发现为空，约束 `host_agent_status_check` |
+| agent_last_seen_at | `timestamptz` | — | V28 新增；最近一次收到 Agent 上报（`source=agent`）的时间 |
+| agent_control_at | `timestamptz` | — | V28 新增；最近一次 Agent 停止/卸载成功回执的时间 |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |
 | （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |

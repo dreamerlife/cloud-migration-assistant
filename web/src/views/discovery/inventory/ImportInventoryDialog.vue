@@ -220,7 +220,9 @@
     const rows: ConflictRow[] = []
     for (const item of summary.value?.conflicts ?? []) {
       const itemKey = item.key ?? ''
-      const hostLabel = item.ip || item.hostname || item.row?.ip || item.row?.hostname || itemKey || '—'
+      const rowNumber = item.row?.rowNumber
+      const hostLabel = item.ip || item.hostname || item.row?.ip || item.row?.hostname
+        || (rowNumber != null ? `第 ${rowNumber} 行` : '—')
       for (const conflict of item.conflicts ?? []) {
         const field = conflict.field ?? ''
         rows.push({

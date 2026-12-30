@@ -46,6 +46,10 @@ class PermissionGapAndSudoersTest {
         assertTrue(content.contains("/usr/bin/netstat -tunap"));
         assertTrue(content.contains("/usr/bin/lsof -i -n -P"));
         assertTrue(content.contains("/usr/bin/cat /proc/*/cmdline"));
+        // 交付给用户的内容不得包含需求编号、任务编号等开发过程文字
+        assertFalse(content.contains("PRD"));
+        assertFalse(content.contains("D-07"));
+        assertFalse(content.contains("T3-"));
     }
 
     @Test

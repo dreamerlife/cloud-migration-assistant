@@ -71,7 +71,7 @@
     "/api/v1/projects/{projectId}/members/{userId}" : {
       "put" : {
         "tags" : [ "member-controller" ],
-        "operationId" : "updateRole",
+        "operationId" : "updateRoles",
         "parameters" : [ {
           "name" : "projectId",
           "in" : "path",
@@ -93,7 +93,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/UpdateRoleRequest"
+                "$ref" : "#/components/schemas/UpdateRolesRequest"
               }
             }
           },
@@ -1198,7 +1198,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogEntry"
+                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogRecord"
                 }
               }
             }
@@ -1915,7 +1915,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogEntry"
+                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogRecord"
                 }
               }
             }
@@ -2076,7 +2076,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogEntry"
+                  "$ref" : "#/components/schemas/ApiResponsePageResultAuditLogRecord"
                 }
               }
             }
@@ -2265,21 +2265,29 @@
             "type" : "string",
             "format" : "date-time"
           },
-          "role" : {
-            "type" : "string",
-            "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+            }
           }
         }
       },
-      "UpdateRoleRequest" : {
+      "UpdateRolesRequest" : {
         "type" : "object",
         "properties" : {
-          "role" : {
-            "type" : "string",
-            "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+            },
+            "maxItems" : 3,
+            "minItems" : 1
           }
         },
-        "required" : [ "role" ]
+        "required" : [ "roles" ]
       },
       "ApiResponseMemberResponse" : {
         "type" : "object",
@@ -2309,9 +2317,12 @@
           "name" : {
             "type" : "string"
           },
-          "role" : {
-            "type" : "string",
-            "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+            }
           },
           "activated" : {
             "type" : "boolean"
@@ -2475,12 +2486,17 @@
             "format" : "email",
             "minLength" : 1
           },
-          "role" : {
-            "type" : "string",
-            "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+            },
+            "maxItems" : 3,
+            "minItems" : 1
           }
         },
-        "required" : [ "email", "role" ]
+        "required" : [ "email", "roles" ]
       },
       "ApiResponseInviteResponse" : {
         "type" : "object",
@@ -3674,7 +3690,7 @@
           }
         }
       },
-      "ApiResponsePageResultAuditLogEntry" : {
+      "ApiResponsePageResultAuditLogRecord" : {
         "type" : "object",
         "properties" : {
           "code" : {
@@ -3685,11 +3701,11 @@
             "type" : "string"
           },
           "data" : {
-            "$ref" : "#/components/schemas/PageResultAuditLogEntry"
+            "$ref" : "#/components/schemas/PageResultAuditLogRecord"
           }
         }
       },
-      "AuditLogEntry" : {
+      "AuditLogRecord" : {
         "type" : "object",
         "properties" : {
           "id" : {
@@ -3700,32 +3716,44 @@
             "type" : "string",
             "format" : "uuid"
           },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "action" : {
+            "type" : "string"
+          },
+          "actionLabel" : {
+            "type" : "string"
+          },
           "actor" : {
             "type" : "string"
           },
-          "action" : {
+          "actorLabel" : {
             "type" : "string"
           },
           "target" : {
             "type" : "string"
           },
+          "targetLabel" : {
+            "type" : "string"
+          },
           "detail" : {
             "$ref" : "#/components/schemas/JsonNode"
           },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
+          "detailSummary" : {
+            "type" : "string"
           }
         }
       },
       "JsonNode" : { },
-      "PageResultAuditLogEntry" : {
+      "PageResultAuditLogRecord" : {
         "type" : "object",
         "properties" : {
           "items" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/AuditLogEntry"
+              "$ref" : "#/components/schemas/AuditLogRecord"
             }
           },
           "total" : {
@@ -3846,6 +3874,9 @@
           },
           "revoked" : {
             "type" : "boolean"
+          },
+          "agentAdvertiseAddr" : {
+            "type" : "string"
           }
         }
       },
@@ -3991,6 +4022,17 @@
             }
           },
           "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "agentStatus" : {
+            "type" : "string"
+          },
+          "agentLastSeenAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "agentControlAt" : {
             "type" : "string",
             "format" : "date-time"
           }

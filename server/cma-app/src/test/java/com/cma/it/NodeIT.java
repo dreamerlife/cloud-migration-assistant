@@ -178,7 +178,7 @@ class NodeIT extends IntegrationTestBase {
         String projectId = createProject(manager, "节点注册项目");
         Account engineer = user(manager.tenantId(), "register-engineer");
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
         String token = createToken(projectId, engineer.token(), "collect");
 
         ResponseEntity<JsonNode> res = register(token, "采集节点-1", csr());
@@ -212,7 +212,7 @@ class NodeIT extends IntegrationTestBase {
         String projectId = createProject(manager, "非法注册项目");
         Account engineer = user(manager.tenantId(), "invalid-engineer");
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
         String token = createToken(projectId, engineer.token(), "collect");
 
         assertEquals(40001, register(token, "采集节点", "not-a-csr").getBody().path("code").asInt());
@@ -230,9 +230,9 @@ class NodeIT extends IntegrationTestBase {
         Account engineer = user(manager.tenantId(), "perm-engineer");
         Account customer = user(manager.tenantId(), "perm-customer");
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", customer.email(), "role", "CUSTOMER"));
+                Map.of("email", customer.email(), "roles", List.of("CUSTOMER")));
 
         assertEquals(40301, call(HttpMethod.POST, nodesPath(projectId) + "/registration-tokens", manager.token(),
                 Map.of("mode", "collect")).getBody().path("code").asInt(), "项目经理无 TASK 权限");
@@ -257,9 +257,9 @@ class NodeIT extends IntegrationTestBase {
         String otherProjectId = createProject(manager, "另一个项目");
         Account engineer = user(manager.tenantId(), "manage-engineer");
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
         call(HttpMethod.POST, "/api/v1/projects/" + otherProjectId + "/members", manager.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
         String token = createToken(projectId, engineer.token(), "collect");
         JsonNode registered = register(token, "采集节点-1", csr()).getBody().path("data");
         String nodeId = registered.path("nodeId").asText();
@@ -273,6 +273,8 @@ class NodeIT extends IntegrationTestBase {
         assertFalse(list.get(0).path("online").asBoolean(), "尚未建立长连接，判定离线");
         assertFalse(list.get(0).path("revoked").asBoolean());
         assertNotNull(list.get(0).path("certExpiresAt").asText());
+        JsonNode advertise = list.get(0).path("agentAdvertiseAddr");
+        assertTrue(advertise.isNull() || advertise.isMissingNode(), "旧节点未上报 Agent 接入地址时为空");
 
         assertEquals(0, call(HttpMethod.GET, nodesPath(otherProjectId), engineer.token(), null)
                 .getBody().path("data").size(), "节点按项目隔离");
@@ -293,7 +295,7 @@ class NodeIT extends IntegrationTestBase {
         String projectId = createProject(manager, "序号项目");
         Account engineer = user(manager.tenantId(), "seq-engineer");
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
         String token = createToken(projectId, engineer.token(), "collect");
         UUID nodeId = UUID.fromString(register(token, "采集节点-1", csr()).getBody().path("data").path("nodeId")
                 .asText());
@@ -323,7 +325,7 @@ class NodeIT extends IntegrationTestBase {
         String projectId = createProject(manager, "在线判定项目");
         Account engineer = user(manager.tenantId(), "online-engineer");
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
         String token = createToken(projectId, engineer.token(), "collect");
         UUID nodeId = UUID.fromString(register(token, "采集节点-1", csr()).getBody().path("data").path("nodeId")
                 .asText());
@@ -351,9 +353,9 @@ class NodeIT extends IntegrationTestBase {
         Account engineer = user(manager.tenantId(), "stream-engineer");
         Account customer = user(manager.tenantId(), "stream-customer");
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", customer.email(), "role", "CUSTOMER"));
+                Map.of("email", customer.email(), "roles", List.of("CUSTOMER")));
         String token = createToken(projectId, engineer.token(), "collect");
         String nodeId = register(token, "采集节点-1", csr()).getBody().path("data").path("nodeId").asText();
 
@@ -400,9 +402,9 @@ class NodeIT extends IntegrationTestBase {
         Account engineer = user(manager.tenantId(), "reginfo-engineer");
         Account customer = user(manager.tenantId(), "reginfo-customer");
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", engineer.email(), "role", "ENGINEER"));
+                Map.of("email", engineer.email(), "roles", List.of("ENGINEER")));
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members", manager.token(),
-                Map.of("email", customer.email(), "role", "CUSTOMER"));
+                Map.of("email", customer.email(), "roles", List.of("CUSTOMER")));
 
         ResponseEntity<JsonNode> res = call(HttpMethod.GET, nodesPath(projectId) + "/registration-info",
                 engineer.token(), null);

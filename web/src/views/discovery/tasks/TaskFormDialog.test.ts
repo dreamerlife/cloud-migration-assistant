@@ -52,7 +52,8 @@ const NODES: NodeInfo[] = [
     registeredAt: '2026-12-16T00:00:00Z',
     certExpiresAt: '2027-12-16T00:00:00Z',
     lastSeq: 1,
-    revoked: false
+    revoked: false,
+    agentAdvertiseAddr: '10.0.0.9:8443'
   },
   {
     id: 'n2',
@@ -369,8 +370,30 @@ describe('新建采集任务弹窗', () => {
     } finally {
       vi.unstubAllGlobals()
     }
-    expect(wrapper.text()).toContain('2026-12-28')
-    expect(button(wrapper, '完成')).toBeTruthy()
+  })
+
+  it('切换采集节点预填其 Agent 接入地址，无值时回退默认并允许手动覆盖', async () => {
+    agentApi.createInstallToken.mockResolvedValue({})
+    const wrapper = mountDialog()
+    await flushPromises()
+    const methodGroup = wrapper.findAllComponents({ name: 'ElRadioGroup' })[0]
+    methodGroup.vm.$emit('update:modelValue', 'agent')
+    await flushPromises()
+
+    const address = wrapper.get<HTMLInputElement>('input[placeholder="caiji-01:8443"]')
+    expect(address.element.value).toBe('10.0.0.10:8443')
+
+    await selectByIndex(wrapper, 0, 'n1')
+    expect(address.element.value).toBe('10.0.0.9:8443')
+
+    await selectByIndex(wrapper, 0, 'n2')
+    expect(address.element.value).toBe('10.0.0.10:8443')
+
+    await address.setValue('override.example.com:8443')
+    await button(wrapper, '生成命令').trigger('click')
+    await flushPromises()
+    expect(agentApi.createInstallToken).toHaveBeenCalledWith('p1',
+      expect.objectContaining({ nodeId: 'n2', serverAddr: 'override.example.com:8443' }))
   })
 
   it('Windows 安装命令不可用时禁用复制并保留 Linux 命令', async () => {

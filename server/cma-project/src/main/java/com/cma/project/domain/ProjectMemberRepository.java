@@ -11,7 +11,7 @@ import java.util.UUID;
  */
 public interface ProjectMemberRepository {
 
-    void add(UUID projectId, UUID tenantId, UUID userId, Role role);
+    void add(UUID projectId, UUID tenantId, UUID userId, List<Role> roles);
 
     /** 用户作为成员参与的项目标识 */
     List<UUID> findProjectIdsByUser(UUID userId);
@@ -19,7 +19,7 @@ public interface ProjectMemberRepository {
     /** 项目成员列表，按邮箱排序 */
     List<ProjectMember> findByProject(UUID projectId);
 
-    void updateRole(UUID projectId, UUID userId, Role role);
+    void updateRoles(UUID projectId, UUID userId, List<Role> roles);
 
     void remove(UUID projectId, UUID userId);
 
@@ -28,4 +28,7 @@ public interface ProjectMemberRepository {
 
     /** 仅已设置密码的服务方账号能获得新的服务方角色。 */
     boolean canServe(UUID tenantId, UUID userId);
+
+    /** 在同一事务内串行执行项目经理人数检查、角色变更和移除。 */
+    void lockProject(UUID projectId);
 }

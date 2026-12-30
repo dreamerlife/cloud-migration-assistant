@@ -93,7 +93,7 @@ message CertRenewResponse {
   int64 expires_at = 3;            // 证书到期时间（Unix 秒）
 }
 
-message Hello { string node_id = 1; NodeMode mode = 2; string version = 3; repeated string protocols = 4; bool supports_sampling = 5; }
+message Hello { string node_id = 1; NodeMode mode = 2; string version = 3; repeated string protocols = 4; bool supports_sampling = 5; optional string agent_advertise_addr = 6; } // Agent 接入地址 host:port（可选，旧节点未上报）
 message Welcome { string protocol = 1; int32 heartbeat_seconds = 2; bool sampling_negotiated = 3; }
 message Heartbeat { int64 ts = 1; int32 running_tasks = 2; }
 message Ack { uint64 seq = 1; }

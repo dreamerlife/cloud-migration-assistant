@@ -18,6 +18,7 @@ function mountInvite(): { wrapper: ReturnType<typeof mount>; router: Router } {
     routes: [
       { path: '/', name: 'home', component: { render: () => null } },
       { path: '/platform/tenants', name: 'platform-tenants', component: { render: () => null } },
+      { path: '/projects', name: 'projects', component: { render: () => null } },
       { path: '/tenant/accounts', name: 'tenant-accounts', component: { render: () => null } },
       { path: '/invitations/:token', name: 'invite', component: InviteView }
     ]
@@ -40,7 +41,7 @@ describe('设置密码页（项目邀请与账号激活共用）', () => {
     loadSession.mockResolvedValue(undefined)
   })
 
-  it('账号激活后按管理员身份跳转对应管理页', async () => {
+  it('租户管理员首次激活后进入项目列表', async () => {
     authApi.acceptInvitation.mockResolvedValue(makeTokens({ user: makeUser({ adminLevel: 'TENANT_ADMIN' }) }))
     const { wrapper, router } = mountInvite()
     await router.push('/invitations/token-1')
@@ -50,7 +51,7 @@ describe('设置密码页（项目邀请与账号激活共用）', () => {
     await flushPromises()
 
     expect(authApi.acceptInvitation).toHaveBeenCalledWith('token-1', 'new-password-1')
-    expect(router.currentRoute.value.name).toBe('tenant-accounts')
+    expect(router.currentRoute.value.name).toBe('projects')
   })
 
   it('普通受邀客户设置密码后回到首页', async () => {

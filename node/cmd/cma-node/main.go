@@ -197,14 +197,8 @@ func runSession(args []string) {
 					log.Printf("credentials: send response: %v", err)
 				}
 			}
-			if control := msg.GetAgentControlRequest(); control != nil && agentSrv != nil {
-				if agentSrv.QueueControl(control.GetHostIp(), control.GetAction(), control.GetControlId(),
-					control.GetIssuedAt(), control.GetExpiresAt()) {
-					log.Printf("agent server: queued control %q (id=%s) for %s", control.GetAction(), control.GetControlId(), control.GetHostIp())
-				} else {
-					log.Printf("agent server: control %q (id=%s) for %s rejected: no active agent instance or expired",
-						control.GetAction(), control.GetControlId(), control.GetHostIp())
-				}
+			if control := msg.GetAgentControlRequest(); control != nil {
+				handleAgentControlRequest(queue, agentSrv, control)
 			}
 			if body, ok := msg.GetBody().(*nodev1.ConsoleMessage_CollectTask); ok {
 				task := executor.FromProto(body.CollectTask)
@@ -420,6 +414,29 @@ func (p agentInstallCredentialProvider) Lookup(alias string) (agentinstall.Crede
 	}, nil
 }
 
+// handleAgentControlRequest 入队远程控制指令；被拒时直接向控制台回传 ok=false 的显式结果，
+// 避免静默拒单被控制台误判为“已过期，未确认”。
+func handleAgentControlRequest(queue *buffer.Queue, agentSrv *agent.AgentServer, control *nodev1.AgentControlRequest) {
+	accepted, reason := false, "当前采集节点未启用 Agent 服务"
+	if agentSrv != nil {
+		accepted, reason = agentSrv.QueueControlWithReason(control.GetHostIp(), control.GetAction(),
+			control.GetControlId(), control.GetIssuedAt(), control.GetExpiresAt())
+	}
+	if accepted {
+		log.Printf("agent server: queued control %q (id=%s) for %s", control.GetAction(), control.GetControlId(), control.GetHostIp())
+		return
+	}
+	log.Printf("agent server: control %q (id=%s) for %s rejected: %s",
+		control.GetAction(), control.GetControlId(), control.GetHostIp(), reason)
+	msg := agent.ControlRejectionMessage(control, reason, time.Now())
+	if msg == nil {
+		return
+	}
+	if _, err := queue.Enqueue(msg); err != nil {
+		log.Printf("agent server: enqueue control rejection: %v", err)
+	}
+}
+
 // agentInstallConsoleURL 目标主机可达的控制台地址（配置显式指定优先；否则取 console 主机 + https 默认 443，
 // 不沿用 gRPC 端口，避免生成 https://<host>:9090 这类不可访问地址）。
 func agentInstallConsoleURL(cfg *config.Config) string {
@@ -566,6 +583,7 @@ func runRegister(args []string) int {
 	console := fs.String("console", "", "控制台地址，如 console.example.com:443")
 	grpcAddr := fs.String("grpc-addr", "", "gRPC 握手地址 host:port；留空时由 --console 推导（REST 与 gRPC 端口不同时须指定）")
 	name := fs.String("name", "", "节点名称（最长 64 字符）")
+	agentAdvertiseAddr := fs.String("agent-advertise-addr", "", "Agent 接入地址 host:port（可选，私有化填内网可达地址；公网采集填公网 IP，写入节点配置并随握手上报）")
 	cfgPath := fs.String("config", "/etc/cma/node.yaml", "节点配置文件路径")
 	dataDir := fs.String("data-dir", "/var/lib/cma", "证书与数据目录")
 	proxy := fs.String("proxy", "", "出网 HTTP CONNECT 代理，如 http://user:pass@host:port")
@@ -582,16 +600,17 @@ func runRegister(args []string) int {
 	defer cancel()
 
 	result, err := register.Run(ctx, register.Options{
-		Console:     *console,
-		GRPCAddr:    *grpcAddr,
-		Token:       *token,
-		Name:        *name,
-		ConfigPath:  *cfgPath,
-		DataDir:     *dataDir,
-		Proxy:       *proxy,
-		BootstrapCA: *bootstrapCA,
-		Insecure:    *insecure,
-		Timeout:     *timeout,
+		Console:            *console,
+		GRPCAddr:           *grpcAddr,
+		Token:              *token,
+		Name:               *name,
+		AgentAdvertiseAddr: *agentAdvertiseAddr,
+		ConfigPath:         *cfgPath,
+		DataDir:            *dataDir,
+		Proxy:              *proxy,
+		BootstrapCA:        *bootstrapCA,
+		Insecure:           *insecure,
+		Timeout:            *timeout,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "注册失败：%v\n", err)

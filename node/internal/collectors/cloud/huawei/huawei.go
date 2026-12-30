@@ -85,7 +85,7 @@ const (
 func conservative(source string) cloud.RateSpec {
 	return cloud.RateSpec{
 		QPS: 5, Burst: 1, Documented: false, Source: source,
-		Note: "华为云该接口公开文档未标注单接口限流值，采用保守 5 QPS，待实测复核",
+		Note: "华为云该接口公开文档未标注单接口限流值，采用保守 5 QPS",
 	}
 }
 
@@ -279,8 +279,8 @@ func (p *Provider) Capabilities() cloud.Capabilities {
 		},
 		Supplements: []cloud.Supplement{
 			{Item: "内存/磁盘使用率监控", Reason: "依赖云监控 Agent 上报，未安装 Agent 的实例无数据", Fallback: cloud.FallbackHostCollect},
-			{Item: "OBS 桶对象数/容量", Reason: "GetBucketStorageInfo 由后台统计存在时延，且默认只读策略可能不含 obs:bucket:GetBucketStorage", Fallback: cloud.FallbackNone},
-			{Item: "安全组规则明细", Reason: "ListSecurityGroups 响应内嵌规则，若需逐条展开已包含", Fallback: cloud.FallbackNone},
+			{Item: "OBS 桶对象数/容量", Reason: "对象数与容量由云平台后台统计，可能存在延迟；缺少统计权限时无数据", Fallback: cloud.FallbackNone},
+			{Item: "安全组规则明细", Reason: "安全组规则随安全组清单返回，不含单独的规则明细", Fallback: cloud.FallbackNone},
 		},
 	}
 }

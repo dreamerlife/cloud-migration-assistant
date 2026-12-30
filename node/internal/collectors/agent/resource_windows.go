@@ -29,6 +29,10 @@ func processCPUTime() (time.Duration, error) {
 // jobObjectLimitWorkingSet 是 Windows SDK JOB_OBJECT_LIMIT_WORKING_SET（0x00000001）。
 const jobObjectLimitWorkingSet = 0x00000001
 
+// jobObjectLimitBreakawayOK 是 Windows SDK JOB_OBJECT_LIMIT_BREAKAWAY_OK（0x00000800），
+// 允许卸载延迟清理进程使用 CREATE_BREAKAWAY_FROM_JOB 脱离 Agent 的 CPU 硬限作业。
+const jobObjectLimitBreakawayOK = 0x00000800
+
 // 实测 Agent 与 PowerShell 可分别带一个控制台宿主。为四个进程分配总预算的 96%。
 // Job CPU 硬限按调度周期结算，给跨周期的 5 秒采样留出突发余量。
 const (
@@ -72,7 +76,7 @@ func ApplyProcessBudget(cfg Config) error {
 	// 工作集上限与 B-07 的 RSS 验收口径一致。JOB_MEMORY 限制提交量，
 	// Go 保留地址空间和 PowerShell 子进程会在 RSS 未达上限时触发 ERROR_COMMITMENT_LIMIT。
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = jobObjectLimitWorkingSet
+	limits.BasicLimitInformation.LimitFlags = jobObjectLimitWorkingSet | jobObjectLimitBreakawayOK
 	// CPU 预算以单个逻辑核计。限制整个作业同时占用的逻辑核数，避免 PowerShell
 	// 和采集线程并行消耗短窗口预算。只在单处理器组内选择本进程已获准使用的核。
 	if processors <= uint32(unsafe.Sizeof(uintptr(0))*8) {

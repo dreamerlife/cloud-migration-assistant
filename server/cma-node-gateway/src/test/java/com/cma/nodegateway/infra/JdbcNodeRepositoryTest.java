@@ -73,6 +73,7 @@ class JdbcNodeRepositoryTest {
         when(rs.getTimestamp("last_seen")).thenReturn(Timestamp.from(AT.plusSeconds(30)));
         when(rs.getLong("last_seq")).thenReturn(7L);
         when(rs.getTimestamp("revoked_at")).thenReturn(null);
+        when(rs.getString("agent_advertise_addr")).thenReturn("10.0.0.9:8443");
     }
 
     @Test
@@ -81,7 +82,7 @@ class JdbcNodeRepositoryTest {
 
         ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).update(anyString(), args.capture());
-        assertEquals(12, args.getValue().length);
+        assertEquals(13, args.getValue().length);
         assertEquals(NODE, args.getValue()[0]);
         assertEquals(TENANT, args.getValue()[1]);
         assertEquals(PROJECT, args.getValue()[2]);
@@ -94,6 +95,7 @@ class JdbcNodeRepositoryTest {
         assertNull(args.getValue()[9], "首次注册尚无心跳");
         assertEquals(0L, args.getValue()[10]);
         assertNull(args.getValue()[11]);
+        assertNull(args.getValue()[12], "注册时尚未上报 Agent 接入地址");
     }
 
     @Test
@@ -117,6 +119,7 @@ class JdbcNodeRepositoryTest {
         assertEquals(AT.plusSeconds(30), node.lastSeen());
         assertEquals(7L, node.lastSeq());
         assertNull(node.revokedAt());
+        assertEquals("10.0.0.9:8443", node.agentAdvertiseAddr());
     }
 
     @Test
@@ -158,6 +161,13 @@ class JdbcNodeRepositoryTest {
 
         verify(jdbc).update(anyString(), eq("serial-2"), eq(Timestamp.from(AT.plusSeconds(172800))), eq(NODE),
                 eq(TENANT));
+    }
+
+    @Test
+    void updateAgentAdvertiseAddrWritesAddressWithinTenant() {
+        repository.updateAgentAdvertiseAddr(NODE, TENANT, "10.0.0.9:8443");
+
+        verify(jdbc).update(anyString(), eq("10.0.0.9:8443"), eq(NODE), eq(TENANT));
     }
 
     @Test

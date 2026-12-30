@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	nodev1 "cma/node/internal/pb/nodev1"
 )
@@ -460,13 +459,24 @@ type customClassifier struct{}
 
 func (customClassifier) Classify(err error) FailureReason { return ReasonPermissionDenied }
 
-func TestFailureUTF8Boundary(t *testing.T) {
-	e := New(nil, nil, Options{})
-	for _, detail := range []string{"a" + strings.Repeat("测", 110), "错误\xff"} {
-		f := e.failure("host", errors.New(detail))
-		if !utf8.ValidString(f.Detail) || len(f.Detail) > 300 {
-			t.Fatal("invalid failure detail")
-		}
+func TestFailureDetailIsProductText(t *testing.T) {
+	var logs []string
+	e := New(nil, nil, Options{Logf: func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}})
+	f := e.failure("host", errors.New("ssh: authentication failed"))
+	if f.Detail != "采集执行失败，请查看节点日志" {
+		t.Fatalf("unexpected detail %q", f.Detail)
+	}
+	if strings.Contains(f.Detail, "authentication failed") {
+		t.Fatal("raw error leaked into failure detail")
+	}
+	if len(logs) == 0 || !strings.Contains(logs[0], "authentication failed") {
+		t.Fatal("raw error should be kept in node log")
+	}
+	denied := New(nil, nil, Options{Classifier: customClassifier{}, Logf: func(string, ...any) {}})
+	if got := denied.failure("host", errors.New("permission denied")).Detail; got != "账号权限不足" {
+		t.Fatalf("denied detail = %q", got)
 	}
 }
 

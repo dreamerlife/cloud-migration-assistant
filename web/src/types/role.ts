@@ -6,6 +6,10 @@ export type Perm = 'TASK' | 'MIGRATION' | 'VIEW' | 'ADJUST' | 'FREEZE' | 'SURVEY
 
 export const ROLES: Role[] = ['ENGINEER', 'ARCHITECT', 'PM', 'CUSTOMER']
 
+export function roleNames(roles: Role[]): string {
+  return roles.map(role => ROLE_NAME[role]).join('、')
+}
+
 export const PERMS: Record<Perm, Role[]> = {
   TASK: ['ENGINEER'],
   MIGRATION: ['ENGINEER'],

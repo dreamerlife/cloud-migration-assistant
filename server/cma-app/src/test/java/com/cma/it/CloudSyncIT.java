@@ -132,7 +132,7 @@ class CloudSyncIT extends IntegrationTestBase {
     private Account member(Account manager, String projectId, String role, String label) {
         Account account = user(manager.tenantId(), label);
         ResponseEntity<JsonNode> res = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/members",
-                manager.token(), Map.of("email", account.email(), "role", role));
+                manager.token(), Map.of("email", account.email(), "roles", List.of(role)));
         assertEquals(HttpStatus.OK, res.getStatusCode(), String.valueOf(res.getBody()));
         return account;
     }

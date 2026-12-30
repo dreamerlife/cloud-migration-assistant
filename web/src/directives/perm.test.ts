@@ -21,7 +21,7 @@ describe('v-perm', () => {
   })
 
   it('有权限时按钮可用且无提示', () => {
-    useSession().setRole('ENGINEER')
+    useSession().setRoles(['ENGINEER'])
     const el = document.createElement('button')
     run('mounted', el, 'TASK')
     expect(el.hasAttribute('disabled')).toBe(false)
@@ -31,7 +31,7 @@ describe('v-perm', () => {
   })
 
   it('无权限时按钮置灰并给出悬停提示', () => {
-    useSession().setRole('CUSTOMER')
+    useSession().setRoles(['CUSTOMER'])
     const el = document.createElement('button')
     el.classList.add('is-disabled')
     run('mounted', el, 'TASK')
@@ -43,12 +43,12 @@ describe('v-perm', () => {
 
   it('权限变化后 updated 重新计算状态', () => {
     const session = useSession()
-    session.setRole('ENGINEER')
+    session.setRoles(['ENGINEER'])
     const el = document.createElement('button')
     run('mounted', el, 'FREEZE')
     expect(el.hasAttribute('disabled')).toBe(true)
 
-    session.setRole('ARCHITECT')
+    session.setRoles(['ARCHITECT'])
     run('updated', el, 'FREEZE')
     expect(el.hasAttribute('disabled')).toBe(false)
     expect(el.title).toBe('')
@@ -56,7 +56,7 @@ describe('v-perm', () => {
 
   it('归档项目仅 VIEW 可用', () => {
     const session = useSession()
-    session.setRole('ENGINEER')
+    session.setRoles(['ENGINEER'])
     session.$patch({ archived: true })
     const el = document.createElement('button')
     run('mounted', el, 'VIEW')

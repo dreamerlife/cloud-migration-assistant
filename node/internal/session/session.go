@@ -64,6 +64,8 @@ type Options struct {
 	SeqSource SeqSource
 	// SupportsSampling 在 Hello 中声明支持逐主机授权采样（A-03），由控制台决定是否协商成功。
 	SupportsSampling bool
+	// AgentAdvertiseAddr 供 Agent 接入的可达地址 host:port；配置后随 Hello 上报，未配置不上报。
+	AgentAdvertiseAddr string
 	// DisableCertRenewal 关闭证书续签；仅用于测试。生产节点必须保持开启。
 	DisableCertRenewal bool
 	// OnReady 收到 Welcome 并完成协议协商后回调。
@@ -118,6 +120,9 @@ func NewWithOptions(cfg *config.Config, mode string, opts Options) *Session {
 	}
 	if len(opts.Protocols) == 0 {
 		opts.Protocols = []string{ProtocolV1}
+	}
+	if strings.TrimSpace(opts.AgentAdvertiseAddr) == "" {
+		opts.AgentAdvertiseAddr = strings.TrimSpace(cfg.AgentAdvertiseAddr)
 	}
 	if opts.InitialBackoff <= 0 {
 		opts.InitialBackoff = defaultInitialBackoff
@@ -297,6 +302,9 @@ func (s *Session) runOnce() (bool, error) {
 		Protocols:        s.opts.Protocols,
 		SupportsSampling: s.opts.SupportsSampling,
 	}}}
+	if addr := strings.TrimSpace(s.opts.AgentAdvertiseAddr); addr != "" {
+		hello.GetHello().AgentAdvertiseAddr = &addr
+	}
 	if err := stream.Send(hello); err != nil {
 		return false, fmt.Errorf("send hello: %w", err)
 	}

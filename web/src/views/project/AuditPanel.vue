@@ -8,17 +8,21 @@
     <el-button v-if="projectId" :loading="exporting" :disabled="loading || !total" @click="download">导出 CSV</el-button>
   </div>
   <el-table v-loading="loading" :data="entries" row-key="id" max-height="480">
-    <el-table-column type="expand" width="48">
-      <template #default="{ row }"><pre>{{ JSON.stringify(row.detail ?? {}, null, 2) }}</pre></template>
-    </el-table-column>
     <el-table-column label="时间" width="178">
       <template #default="{ row }">{{ dayjs(row.createdAt).format('YYYY-MM-DD HH:mm:ss') }}</template>
     </el-table-column>
-    <el-table-column prop="actor" label="操作人" min-width="170" show-overflow-tooltip />
-    <el-table-column label="操作" min-width="160" show-overflow-tooltip>
-      <template #default="{ row }">{{ labels[row.action] || row.action }}</template>
+    <el-table-column label="操作人" min-width="140" show-overflow-tooltip>
+      <template #default="{ row }">{{ row.actorLabel || '—' }}</template>
     </el-table-column>
-    <el-table-column prop="target" label="对象" min-width="200" show-overflow-tooltip />
+    <el-table-column label="操作" min-width="120" show-overflow-tooltip>
+      <template #default="{ row }">{{ row.actionLabel || labels[row.action] || '其他操作' }}</template>
+    </el-table-column>
+    <el-table-column label="对象" min-width="180" show-overflow-tooltip>
+      <template #default="{ row }">{{ row.targetLabel || '—' }}</template>
+    </el-table-column>
+    <el-table-column label="详情" min-width="240" show-overflow-tooltip>
+      <template #default="{ row }">{{ row.detailSummary || '—' }}</template>
+    </el-table-column>
     <template #empty>
       <el-empty :description="failed ? '审计日志加载失败' : '暂无审计日志'" :image-size="64">
         <el-button v-if="failed" @click="load(page)">重试</el-button>
@@ -109,5 +113,4 @@
 <style scoped>
   .filters { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
   .filters :deep(.el-date-editor) { flex-grow: 0; }
-  pre { margin: 12px 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

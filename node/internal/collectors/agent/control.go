@@ -114,6 +114,9 @@ type ControlHandler struct {
 	ReloadService func() error
 	// Systemctl 执行 systemctl 子命令（测试可注入；默认仅在 systemd 主机上执行）。
 	Systemctl func(args ...string) error
+
+	deferMu         sync.Mutex
+	deferredCleanup func() error
 }
 
 func (h *ControlHandler) systemctl(args ...string) error {
@@ -134,7 +137,35 @@ func (h *ControlHandler) Handle(action string) error {
 	if err := h.Execute(action); err != nil {
 		return err
 	}
+	if err := h.RunDeferredCleanup(); err != nil {
+		return err
+	}
 	h.Stop()
+	return nil
+}
+
+// RunDeferredCleanup 启动退出后延迟清理（需在控制回执发送之后、Stop 之前调用）；无待清理项时为空操作。
+func (h *ControlHandler) RunDeferredCleanup() error {
+	h.deferMu.Lock()
+	fn := h.deferredCleanup
+	h.deferredCleanup = nil
+	h.deferMu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+// scheduleDeferredRemove 登记延迟清理任务而不立即启动进程，避免卸载时清理进程与回执抢占 CPU。
+func (h *ControlHandler) scheduleDeferredRemove(dir string, names []string) error {
+	schedule := h.DeferRemove
+	if schedule == nil {
+		schedule = h.deferRemoveDefault
+	}
+	copied := append([]string(nil), names...)
+	h.deferMu.Lock()
+	h.deferredCleanup = func() error { return schedule(dir, copied) }
+	h.deferMu.Unlock()
 	return nil
 }
 
@@ -189,7 +220,7 @@ func (h *ControlHandler) Execute(action string) error {
 		if err := cleanAgentDir(h.ConfigDir, rm, "token", "agent.key", "agent.crt", "ca.crt"); err != nil {
 			return err
 		}
-		if err := cleanProgramDir(h.BinDir, rm, h.DeferRemove, h.deferRemoveDefault, "cma-agent.exe"); err != nil {
+		if err := cleanProgramDir(h.BinDir, rm, h.scheduleDeferredRemove, h.deferRemoveDefault, "cma-agent.exe"); err != nil {
 			return err
 		}
 		if h.ServiceUnit != "" {

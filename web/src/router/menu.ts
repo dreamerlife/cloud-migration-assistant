@@ -9,7 +9,6 @@ export type CanFn = (perm: Perm) => boolean
  */
 export const menuRoutes: RouteRecordRaw[] = [
   { path: 'platform/tenants', name: 'platform-tenants', component: () => import('@/views/platform/tenants/index.vue'), meta: { title: '租户管理', icon: 'ri:building-2-line', admin: 'PLATFORM_ADMIN' } },
-  { path: 'tenant/accounts', name: 'tenant-accounts', component: () => import('@/views/tenant/accounts/index.vue'), meta: { title: '账号管理', icon: 'ri:user-add-line', admin: 'TENANT_ADMIN' } },
   { path: '', name: 'dashboard', component: () => import('@/views/dashboard/index.vue'), meta: { title: '工作台', icon: 'ri:dashboard-line', perm: 'WORKBENCH', requiresProject: true } },
   { path: 'discovery-tasks', name: 'discovery-tasks', component: () => import('@/views/discovery/tasks/index.vue'), meta: { title: '采集任务', icon: 'ri:radar-line', perm: 'WORKBENCH', requiresProject: true } },
   { path: 'discovery-inventory', name: 'discovery-inventory', component: () => import('@/views/discovery/inventory/index.vue'), meta: { title: '资源清单', icon: 'ri:server-line', perm: 'VIEW', requiresProject: true } },
@@ -19,6 +18,7 @@ export const menuRoutes: RouteRecordRaw[] = [
   { path: 'migration', name: 'migration', component: () => import('@/views/migration/index.vue'), meta: { title: '数据迁移', icon: 'ri:folder-transfer-line', perm: 'WORKBENCH', requiresProject: true } },
   { path: 'project', name: 'project', component: () => import('@/views/project/index.vue'), meta: { title: '项目设置', icon: 'ri:settings-3-line', requiresProject: true } },
   { path: 'projects', name: 'projects', component: () => import('@/views/projects/index.vue'), meta: { title: '项目列表', icon: 'ri:folder-3-line' } },
+  { path: 'tenant/accounts', name: 'tenant-accounts', component: () => import('@/views/tenant/accounts/index.vue'), meta: { title: '账号管理', icon: 'ri:user-add-line', admin: 'TENANT_ADMIN' } },
   { path: 'help', name: 'help', component: () => import('@/views/help/index.vue'), meta: { title: '使用说明', icon: 'ri:question-line' } }
 ]
 

@@ -3,6 +3,7 @@ package com.cma.common;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -25,31 +26,31 @@ class ProjectRoleContextTest {
     @Test
     void emptyByDefault() {
         assertNull(ProjectRoleContext.projectId());
-        assertNull(ProjectRoleContext.role());
+        assertEquals(List.of(), ProjectRoleContext.roles());
         assertFalse(CustomerScope.isCustomer());
     }
 
     @Test
     void holdsProjectAndRole() {
-        ProjectRoleContext.set(PROJECT_ID, Role.ARCHITECT);
+        ProjectRoleContext.set(PROJECT_ID, List.of(Role.ARCHITECT));
 
         assertEquals(PROJECT_ID, ProjectRoleContext.projectId());
-        assertEquals(Role.ARCHITECT, ProjectRoleContext.role());
+        assertEquals(List.of(Role.ARCHITECT), ProjectRoleContext.roles());
         assertFalse(CustomerScope.isCustomer());
     }
 
     @Test
     void clearRemovesBoth() {
-        ProjectRoleContext.set(PROJECT_ID, Role.PM);
+        ProjectRoleContext.set(PROJECT_ID, List.of(Role.PM));
         ProjectRoleContext.clear();
 
         assertNull(ProjectRoleContext.projectId());
-        assertNull(ProjectRoleContext.role());
+        assertEquals(List.of(), ProjectRoleContext.roles());
     }
 
     @Test
     void customerIsRestrictedToFrozenResults() {
-        ProjectRoleContext.set(PROJECT_ID, Role.CUSTOMER);
+        ProjectRoleContext.set(PROJECT_ID, List.of(Role.CUSTOMER));
 
         assertTrue(CustomerScope.isCustomer());
         BizException e = assertThrows(BizException.class, CustomerScope::requireFrozen);
@@ -59,8 +60,18 @@ class ProjectRoleContextTest {
     @Test
     void otherRolesPassFrozenCheck() {
         for (Role role : new Role[] {Role.ENGINEER, Role.ARCHITECT, Role.PM}) {
-            ProjectRoleContext.set(PROJECT_ID, role);
+            ProjectRoleContext.set(PROJECT_ID, List.of(role));
             assertDoesNotThrow(CustomerScope::requireFrozen);
         }
+    }
+
+    @Test
+    void invalidCombinationsAreRejectedAndOrderingIsStable() {
+        assertEquals(java.util.List.of(Role.ENGINEER, Role.ARCHITECT, Role.PM),
+                Role.normalize(List.of(Role.PM, Role.ENGINEER, Role.ARCHITECT)));
+        assertThrows(BizException.class, () -> Role.normalize(List.of(Role.PM, Role.CUSTOMER)));
+        assertThrows(BizException.class, () -> Role.normalize(List.of(Role.PM, Role.PM)));
+        assertThrows(BizException.class, () -> Role.normalize(java.util.Arrays.asList(Role.PM, null)));
+        assertThrows(BizException.class, () -> Role.normalize(List.of()));
     }
 }

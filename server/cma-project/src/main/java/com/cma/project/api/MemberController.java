@@ -46,18 +46,18 @@ public class MemberController {
     public ApiResponse<MemberDtos.InviteResponse> invite(@PathVariable UUID projectId,
                                                          @AuthenticationPrincipal TenantAware principal,
                                                          @Valid @RequestBody MemberDtos.InviteRequest request) {
-        MemberService.InviteResult result = memberService.invite(projectId, request.email(), request.role(),
+        MemberService.InviteResult result = memberService.invite(projectId, request.email(), request.roles(),
                 principal);
         return ApiResponse.ok(new MemberDtos.InviteResponse(
                 MemberDtos.MemberResponse.from(result.member()), result.inviteUrl(), result.mailSent()));
     }
 
     @PutMapping("/{userId}")
-    public ApiResponse<MemberDtos.MemberResponse> updateRole(@PathVariable UUID projectId,
+    public ApiResponse<MemberDtos.MemberResponse> updateRoles(@PathVariable UUID projectId,
                                                              @PathVariable UUID userId,
-                                                             @Valid @RequestBody MemberDtos.UpdateRoleRequest request) {
+                                                             @Valid @RequestBody MemberDtos.UpdateRolesRequest request) {
         return ApiResponse.ok(MemberDtos.MemberResponse.from(
-                memberService.changeRole(projectId, userId, request.role())));
+                memberService.changeRoles(projectId, userId, request.roles())));
     }
 
     @DeleteMapping("/{userId}")

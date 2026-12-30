@@ -2,8 +2,8 @@ package com.cma.it;
 
 import com.cma.auth.infra.BcryptPasswordVerifier;
 import com.cma.common.Permission;
-import com.cma.common.TenantContext;
 import com.cma.common.Role;
+import com.cma.common.TenantContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -73,21 +74,21 @@ class PermissionIT extends IntegrationTestBase {
                             + " values (?, ?, ?, ?, '{aliyun}'::varchar(16)[], current_date, current_date + 30)",
                     projectId, tenantId, "权限测试项目", "客户");
             for (Role role : Role.values()) {
-                tokens.put(role, createUser(tenantId, projectId, role));
+                tokens.put(role, createUser(tenantId, projectId, List.of(role.name())));
             }
         });
         String outsider = createUser(tenantId, null, null);
         return new Fixture(tenantId, projectId, tokens, outsider);
     }
 
-    private String createUser(UUID tenantId, UUID projectId, Role role) {
+    private String createUser(UUID tenantId, UUID projectId, List<String> roles) {
         UUID userId = UUID.randomUUID();
         String email = "perm-" + UUID.randomUUID() + "@example.com";
         jdbc.update("insert into app_user (id, tenant_id, email, name, password_hash) values (?, ?, ?, ?, ?)",
                 userId, tenantId, email, "用户", passwordVerifier.encode(PASSWORD));
         if (projectId != null) {
-            jdbc.update("insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, ?)",
-                    projectId, tenantId, userId, role.name());
+            jdbc.update("insert into member (project_id, tenant_id, user_id, roles) values (?, ?, ?, ?::varchar[])",
+                    projectId, tenantId, userId, "{" + String.join(",", roles) + "}");
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("email", email);
@@ -180,5 +181,25 @@ class PermissionIT extends IntegrationTestBase {
 
         assertEquals(HttpStatus.UNAUTHORIZED, res.getStatusCode());
         assertEquals(40101, res.getBody().path("code").asInt());
+    }
+
+    @Test
+    void everyServiceCombinationUsesOnlyTheUnion() {
+        Fixture fixture = seed();
+        List<Role> service = List.of(Role.ENGINEER, Role.ARCHITECT, Role.PM);
+        for (int mask = 1; mask < 8; mask++) {
+            List<String> roles = new java.util.ArrayList<>();
+            for (int i = 0; i < service.size(); i++) {
+                if ((mask & (1 << i)) != 0) roles.add(service.get(i).name());
+            }
+            String token = TenantContext.callAs(fixture.tenantId().toString(), null,
+                    () -> createUser(fixture.tenantId(), fixture.projectId(), roles));
+            for (Permission permission : Permission.values()) {
+                boolean allowed = PRD_MATRIX.get(permission).stream().anyMatch(role -> roles.contains(role.name()));
+                var response = get("/api/v1/projects/" + fixture.projectId() + "/_perm/" + PATHS.get(permission), token);
+                assertEquals(allowed ? 200 : 403, response.getStatusCode().value(), roles + " " + permission);
+                if (allowed) assertEquals(String.join(",", roles), response.getBody().path("data").asText());
+            }
+        }
     }
 }

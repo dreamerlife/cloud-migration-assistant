@@ -181,6 +181,35 @@ class NodeRegistryServiceTest {
     }
 
     @Test
+    void persistsValidAdvertiseAddrFromHello() {
+        service.updateAgentAdvertiseAddr(node(null), " 10.0.0.9:8443 ");
+
+        verify(nodes).updateAgentAdvertiseAddr(NODE_ID, TENANT, "10.0.0.9:8443");
+    }
+
+    @Test
+    void blankAdvertiseAddrKeepsExistingValueWithoutError() {
+        NodeRecord withAddr = new NodeRecord(NODE_ID, TENANT, PROJECT, "collect", "采集节点-1", "1.0.0", "serial",
+                NOW.plusSeconds(86400 * 365), NOW, NOW, 0, null, "10.0.0.9:8443");
+
+        service.updateAgentAdvertiseAddr(withAddr, null);
+        service.updateAgentAdvertiseAddr(withAddr, "  ");
+        service.updateAgentAdvertiseAddr(withAddr, "10.0.0.9:8443");
+
+        verify(nodes, never()).updateAgentAdvertiseAddr(any(), any(), anyString());
+    }
+
+    @Test
+    void rejectsMalformedAdvertiseAddr() {
+        for (String invalid : List.of("node-1", "node-1:", ":8443", "node-1:0", "node-1:65536", "node-1:abc",
+                "node-1:8443/extra", "带中文:8443")) {
+            assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
+                    () -> service.updateAgentAdvertiseAddr(node(null), invalid), invalid).errorCode(), invalid);
+        }
+        verify(nodes, never()).updateAgentAdvertiseAddr(any(), any(), anyString());
+    }
+
+    @Test
     void exposesCaCertificate() {
         when(certificateAuthority.caCertificatePem()).thenReturn("CA");
 

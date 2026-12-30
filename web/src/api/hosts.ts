@@ -24,6 +24,35 @@ export interface HostSummary {
   roles: string[]
   fieldSources: Record<string, string>
   updatedAt: string
+  /** 当前 Agent 状态（与历史来源 sources 解耦）：installed / stopped / uninstalled；未安装为空 */
+  agentStatus?: HostAgentStatus | null
+  agentLastSeenAt?: string | null
+  agentControlAt?: string | null
+}
+
+export type HostAgentStatus = 'installed' | 'stopped' | 'uninstalled'
+export type HostAgentState = HostAgentStatus | 'none'
+
+export const HOST_AGENT_STATUS_LABEL: Record<string, string> = {
+  installed: '已安装',
+  stopped: '已停止',
+  uninstalled: '已卸载'
+}
+
+/** 当前 Agent 状态：旧接口无 agentStatus 时仅以 sources 兼容历史 Agent 主机 */
+export function hostAgentState(host: Pick<HostSummary, 'agentStatus' | 'sources'>): HostAgentState {
+  if (host.agentStatus === 'installed' || host.agentStatus === 'stopped' || host.agentStatus === 'uninstalled') {
+    return host.agentStatus
+  }
+  return host.sources.includes('agent') ? 'installed' : 'none'
+}
+
+/** 控制入口禁用原因；空串表示可控制 */
+export function agentControlDisabledReason(host: Pick<HostSummary, 'agentStatus' | 'sources'>): string {
+  const state = hostAgentState(host)
+  if (state === 'uninstalled') return 'Agent 已卸载'
+  if (state === 'stopped') return 'Agent 已停止，请在主机重新启动 Agent 后再操作'
+  return ''
 }
 
 export interface HostMiddleware {

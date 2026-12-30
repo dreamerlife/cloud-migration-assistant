@@ -12,7 +12,7 @@
         <el-table-column prop="customer" label="客户" min-width="140" />
         <el-table-column label="目标云" min-width="180">
           <template #default="{ row }">
-            {{ (row.clouds ?? []).map((code: string) => CLOUD_NAME[code] ?? code).join('、') }}
+            {{ (row.clouds ?? []).map((code: string) => CLOUD_NAME[code] ?? '其他').join('、') }}
           </template>
         </el-table-column>
         <el-table-column label="起止日期" min-width="200">
@@ -25,8 +25,8 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="我的角色" width="120">
-          <template #default="{ row }">{{ row.role ? ROLE_NAME[row.role as Role] : '—' }}</template>
+        <el-table-column label="我的角色" width="192" show-overflow-tooltip>
+          <template #default="{ row }">{{ roleNames(row.roles) || '—' }}</template>
         </el-table-column>
         <el-table-column label="操作" width="100" align="right">
           <template #default="{ row }">
@@ -74,7 +74,7 @@
   import { projectApi, type Project, type ProjectPayload } from '@/api/projects'
   import { extractFieldErrors } from '@/api/error'
   import { useSession } from '@/stores/session'
-  import { CLOUDS, CLOUD_NAME, ROLE_NAME, type Role } from '@/types/role'
+  import { CLOUDS, CLOUD_NAME, roleNames } from '@/types/role'
 
   const session = useSession()
   const router = useRouter()

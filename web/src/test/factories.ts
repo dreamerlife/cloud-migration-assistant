@@ -16,7 +16,7 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     archivedAt: null,
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
-    role: 'PM' as Role,
+    roles: ['PM'] as Role[],
     ...overrides
   }
 }
@@ -26,7 +26,7 @@ export function makeMember(overrides: Partial<Member> = {}): Member {
     userId: 'u1',
     email: 'member@example.com',
     name: '成员',
-    role: 'ENGINEER' as Role,
+    roles: ['ENGINEER'] as Role[],
     activated: true,
     serviceEligible: true,
     ...overrides

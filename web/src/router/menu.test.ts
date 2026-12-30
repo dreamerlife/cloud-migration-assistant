@@ -9,7 +9,7 @@ import type { Perm, Role } from '@/types/role'
 function menuNames(role: Role | '', options: { archived?: boolean; frozen?: boolean } = {}): string[] {
   const session = useSession()
   if (role) {
-    session.setProjects([makeProject({ role, status: options.archived ? 'archived' : 'active' })])
+    session.setProjects([makeProject({ roles: [role], status: options.archived ? 'archived' : 'active' })])
     session.hasFrozenVersion = !!options.frozen
   }
   return visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), {
@@ -87,7 +87,15 @@ describe('菜单按角色过滤（PRD 2.1、PJ-04）', () => {
     expect(visibleMenus(menuRoutes, (perm: Perm) => session.can(perm), {
       hasProject: false,
       adminLevel: session.adminLevel
-    }).map((route) => String(route.name))).toEqual(['tenant-accounts', 'projects', 'help'])
+    }).map((route) => String(route.name))).toEqual(['projects', 'tenant-accounts', 'help'])
+  })
+
+  it('租户管理员有项目时，工作台在前，账号管理位于项目列表与使用说明之间', () => {
+    const session = useSession()
+    session.setProjects([makeProject({ roles: ['ENGINEER', 'PM'] })])
+    const menus = visibleMenus(menuRoutes, p => session.can(p), { hasProject: true, adminLevel: 'TENANT_ADMIN' })
+    expect(menus[0].name).toBe('dashboard')
+    expect(menus.slice(-3).map(item => item.name)).toEqual(['projects', 'tenant-accounts', 'help'])
   })
 
   it('isHide 菜单始终隐藏，子菜单全部被过滤时父菜单不保留', () => {

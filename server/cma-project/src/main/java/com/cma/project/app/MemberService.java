@@ -76,39 +76,37 @@ public class MemberService {
      * 没有账号时新建客户账号并发送邀请邮件，首次登录时设置密码（仅限客户角色）。
      */
     @Transactional
-    public InviteResult invite(UUID projectId, String email, Role role, TenantAware inviter) {
-        if (role == null) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "角色不能为空");
-        }
+    public InviteResult invite(UUID projectId, String email, List<Role> requested, TenantAware inviter) {
+        List<Role> roles = Role.normalize(requested);
         String normalized = normalize(email);
         UUID tenantId = inviter.tenantId();
         var existing = accounts.findByEmail(tenantId, normalized);
         UUID userId;
         boolean newAccount = existing.isEmpty();
         if (newAccount) {
-            if (role != Role.CUSTOMER) {
+            if (!roles.contains(Role.CUSTOMER)) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "服务方成员需由管理员先开通账号后再邀请");
             }
             userId = accounts.create(tenantId, normalized, normalized.substring(0, normalized.indexOf('@')));
         } else {
             userId = existing.get().id();
         }
-        if (roleResolver.resolve(projectId, userId).isPresent()) {
+        if (!roleResolver.resolve(projectId, userId).isEmpty()) {
             throw new BizException(ErrorCode.CONFLICT, "该用户已是项目成员");
         }
-        if (role != Role.CUSTOMER && !members.canServe(tenantId, userId)) {
+        if (!roles.contains(Role.CUSTOMER) && !members.canServe(tenantId, userId)) {
             throw new BizException(ErrorCode.BAD_REQUEST, "服务方角色仅可分配给已激活的服务方账号");
         }
-        members.add(projectId, tenantId, userId, role);
+        members.add(projectId, tenantId, userId, roles);
         auditService.record(projectId, AuditActions.MEMBER_INVITE, normalized,
-                Map.of("role", role.name(), "newAccount", newAccount));
+                Map.of("roles", roles, "newAccount", newAccount));
         if (!newAccount) {
             return new InviteResult(memberOf(projectId, userId), null, sendMail(normalized,
                     "您已被加入云迁移助手项目，请登录查看。"));
         }
         Instant now = clock.instant();
         String token = TokenDigests.randomToken();
-        invitations.insert(new Invitation(Ids.uuidv7(), tenantId, projectId, userId, normalized, role,
+        invitations.insert(new Invitation(Ids.uuidv7(), tenantId, projectId, userId, normalized, Role.CUSTOMER,
                 now.plus(INVITATION_TTL), null), TokenDigests.sha256Hex(token));
         String url = mailProperties.invitationUrl(token);
         boolean mailSent = (url.startsWith("https://") || url.startsWith("http://")) && sendMail(normalized, """
@@ -120,34 +118,37 @@ public class MemberService {
 
     /** 修改角色；项目至少保留一名项目经理 */
     @Transactional
-    public ProjectMember changeRole(UUID projectId, UUID userId, Role role) {
-        if (role == null) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "角色不能为空");
-        }
-        Role current = requireMember(projectId, userId);
-        MemberRules.requireProjectManagerRemains(current, role, members.countByRole(projectId, Role.PM));
-        if (role != Role.CUSTOMER && !memberOf(projectId, userId).serviceEligible()) {
+    public ProjectMember changeRoles(UUID projectId, UUID userId, List<Role> requested) {
+        List<Role> roles = Role.normalize(requested);
+        members.lockProject(projectId);
+        List<Role> current = requireMember(projectId, userId);
+        MemberRules.requireProjectManagerRemains(current, roles, members.countByRole(projectId, Role.PM));
+        if (!roles.contains(Role.CUSTOMER) && !memberOf(projectId, userId).serviceEligible()) {
             throw new BizException(ErrorCode.BAD_REQUEST, "服务方角色仅可分配给已激活的服务方账号");
         }
-        members.updateRole(projectId, userId, role);
+        members.updateRoles(projectId, userId, roles);
         auditService.record(projectId, AuditActions.MEMBER_ROLE_CHANGE, userId.toString(),
-                Map.of("from", current.name(), "to", role.name()));
+                Map.of("from", current, "to", roles));
         return memberOf(projectId, userId);
     }
 
     /** 移除成员；项目至少保留一名项目经理 */
     @Transactional
     public void remove(UUID projectId, UUID userId) {
-        Role current = requireMember(projectId, userId);
-        MemberRules.requireProjectManagerRemains(current, null, members.countByRole(projectId, Role.PM));
+        members.lockProject(projectId);
+        List<Role> current = requireMember(projectId, userId);
+        MemberRules.requireProjectManagerRemains(current, List.of(), members.countByRole(projectId, Role.PM));
         members.remove(projectId, userId);
         auditService.record(projectId, AuditActions.MEMBER_REMOVE, userId.toString(),
-                Map.of("role", current.name()));
+                Map.of("roles", current));
     }
 
-    private Role requireMember(UUID projectId, UUID userId) {
-        return roleResolver.resolve(projectId, userId)
-                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "该用户不是项目成员"));
+    private List<Role> requireMember(UUID projectId, UUID userId) {
+        List<Role> roles = roleResolver.resolve(projectId, userId);
+        if (roles.isEmpty()) {
+            throw new BizException(ErrorCode.NOT_FOUND, "该用户不是项目成员");
+        }
+        return roles;
     }
 
     private ProjectMember memberOf(UUID projectId, UUID userId) {
