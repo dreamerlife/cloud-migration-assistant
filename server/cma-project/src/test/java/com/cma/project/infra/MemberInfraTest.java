@@ -47,7 +47,7 @@ class MemberInfraTest {
     private static MemberRow memberRow(String role, String passwordHash) {
         MemberRow row = new MemberRow();
         row.setUserId(USER_ID);
-        row.setRole(role);
+        row.setRoles(new String[]{role});
         row.setEmail("user@example.com");
         row.setName("user");
         row.setPasswordHash(passwordHash);
@@ -62,7 +62,7 @@ class MemberInfraTest {
         var members = new MyBatisProjectMemberRepository(memberMapper).findByProject(PROJECT_ID);
 
         assertEquals(2, members.size());
-        assertEquals(Role.CUSTOMER, members.get(0).role());
+        assertEquals(List.of(Role.CUSTOMER), members.get(0).roles());
         assertFalse(members.get(0).activated(), "未设置密码的客户");
         assertTrue(members.get(1).activated());
     }
@@ -71,10 +71,10 @@ class MemberInfraTest {
     void updatesAndRemovesMembers() {
         MyBatisProjectMemberRepository repository = new MyBatisProjectMemberRepository(memberMapper);
 
-        repository.updateRole(PROJECT_ID, USER_ID, Role.ARCHITECT);
+        repository.updateRoles(PROJECT_ID, USER_ID, List.of(Role.ARCHITECT));
         repository.remove(PROJECT_ID, USER_ID);
 
-        verify(memberMapper).updateRole(PROJECT_ID, USER_ID, "ARCHITECT");
+        verify(memberMapper).updateRoles(PROJECT_ID, USER_ID, new String[]{"ARCHITECT"});
         verify(memberMapper).deleteMember(PROJECT_ID, USER_ID);
     }
 

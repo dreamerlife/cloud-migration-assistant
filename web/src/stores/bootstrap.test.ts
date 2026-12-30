@@ -22,7 +22,7 @@ describe('会话加载与退出', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     authApi.me.mockResolvedValue(makeUser())
-    projectApi.list.mockResolvedValue([makeProject({ id: 'p1', role: 'PM' })])
+    projectApi.list.mockResolvedValue([makeProject({ id: 'p1', roles: ['PM'] })])
     authApi.logout.mockResolvedValue(undefined)
   })
 
@@ -31,7 +31,7 @@ describe('会话加载与退出', () => {
     await loadSession()
     expect(session.email).toBe('pm@example.com')
     expect(session.projectId).toBe('p1')
-    expect(session.role).toBe('PM')
+    expect(session.roles).toEqual(['PM'])
   })
 
   it('loadSession 写入账号管理身份', async () => {

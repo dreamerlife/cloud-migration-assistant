@@ -34,7 +34,7 @@ function mountDrawer() {
       archivedAt: null,
       createdAt: '',
       updatedAt: '',
-      role: 'ENGINEER'
+      roles: ['ENGINEER']
     }
   ])
   const wrapper = mount(CredentialsDrawer, {

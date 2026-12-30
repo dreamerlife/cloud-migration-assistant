@@ -9,7 +9,7 @@ import type { Role } from '@/types/role'
 function signIn(role: Role = 'PM') {
   const session = useSession()
   session.setToken('t')
-  session.setProjects([makeProject({ role })])
+  session.setProjects([makeProject({ roles: [role] })])
   return session
 }
 
@@ -72,6 +72,19 @@ describe('路由守卫', () => {
     expect(router.currentRoute.value.name).toBe('help')
   })
 
+  it('租户管理员按当前项目权限落地，仍能按深链打开账号管理', async () => {
+    const session = signIn('ENGINEER')
+    session.adminLevel = 'TENANT_ADMIN'
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/login?redirect=/')
+    expect(router.currentRoute.value.name).toBe('dashboard')
+    session.setProjects([])
+    await router.push('/login')
+    expect(router.currentRoute.value.name).toBe('projects')
+    await router.push('/login?redirect=/tenant/accounts')
+    expect(router.currentRoute.value.name).toBe('tenant-accounts')
+  })
+
   it('管理员路由按账号管理身份放行，其他身份跳转使用说明', async () => {
     const session = signIn()
     session.adminLevel = 'PLATFORM_ADMIN'
@@ -104,7 +117,7 @@ describe('路由守卫', () => {
     const session = useSession()
     session.setToken('t')
     const router = createAppRouter(createMemoryHistory(), async () => {
-      session.setProjects([makeProject({ id: 'p9', role: 'ENGINEER' })])
+      session.setProjects([makeProject({ id: 'p9', roles: ['ENGINEER'] })])
     })
     await router.push('/discovery-tasks')
     expect(router.currentRoute.value.name).toBe('discovery-tasks')

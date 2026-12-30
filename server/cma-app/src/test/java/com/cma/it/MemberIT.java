@@ -91,7 +91,7 @@ class MemberIT extends IntegrationTestBase {
     private static Map<String, Object> inviteBody(String email, String role) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("email", email);
-        body.put("role", role);
+        body.put("roles", List.of(role));
         return body;
     }
 
@@ -109,7 +109,7 @@ class MemberIT extends IntegrationTestBase {
                 inviteBody(engineer.email(), "ENGINEER"));
 
         assertEquals(HttpStatus.OK, res.getStatusCode(), String.valueOf(res.getBody()));
-        assertEquals("ENGINEER", res.getBody().path("data").path("member").path("role").asText());
+        assertEquals("ENGINEER", res.getBody().path("data").path("member").path("roles").get(0).asText());
         assertTrue(res.getBody().path("data").path("member").path("activated").asBoolean());
         assertTrue(res.getBody().path("data").path("inviteUrl").isNull(), "账号邀请不返回设置密码链接");
 
@@ -142,7 +142,7 @@ class MemberIT extends IntegrationTestBase {
         JsonNode projects = call(HttpMethod.GET, "/api/v1/projects", customerToken, null).getBody().path("data");
         assertEquals(1, projects.size(), "客户只能看到被邀请的项目");
         assertEquals(projectId, projects.get(0).path("id").asText());
-        assertEquals("CUSTOMER", projects.get(0).path("role").asText());
+        assertEquals("CUSTOMER", projects.get(0).path("roles").get(0).asText());
 
         ResponseEntity<JsonNode> other = call(HttpMethod.GET, "/api/v1/projects/" + otherProjectId, customerToken,
                 null);
@@ -191,7 +191,7 @@ class MemberIT extends IntegrationTestBase {
         ResponseEntity<JsonNode> list = call(HttpMethod.GET, membersPath(projectId), engineer.token(), null);
         ResponseEntity<JsonNode> change = call(HttpMethod.PUT,
                 membersPath(projectId) + "/" + engineer.userId(), engineer.token(),
-                Map.of("role", "ARCHITECT"));
+                Map.of("roles", List.of("ARCHITECT")));
         ResponseEntity<JsonNode> remove = call(HttpMethod.DELETE,
                 membersPath(projectId) + "/" + engineer.userId(), engineer.token(), null);
 
@@ -208,12 +208,12 @@ class MemberIT extends IntegrationTestBase {
         call(HttpMethod.POST, membersPath(projectId), manager.token(), inviteBody(engineer.email(), "ENGINEER"));
 
         ResponseEntity<JsonNode> changed = call(HttpMethod.PUT, membersPath(projectId) + "/" + engineer.userId(),
-                manager.token(), Map.of("role", "ARCHITECT"));
+                manager.token(), Map.of("roles", List.of("ARCHITECT")));
         ResponseEntity<JsonNode> demoteLastPm = call(HttpMethod.PUT, membersPath(projectId) + "/" + manager.userId(),
-                manager.token(), Map.of("role", "ENGINEER"));
+                manager.token(), Map.of("roles", List.of("ENGINEER")));
 
         assertEquals(HttpStatus.OK, changed.getStatusCode(), String.valueOf(changed.getBody()));
-        assertEquals("ARCHITECT", changed.getBody().path("data").path("role").asText());
+        assertEquals("ARCHITECT", changed.getBody().path("data").path("roles").get(0).asText());
         assertEquals(40901, demoteLastPm.getBody().path("code").asInt(), "项目至少保留一名项目经理");
     }
 
@@ -256,5 +256,58 @@ class MemberIT extends IntegrationTestBase {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         return headers;
+    }
+
+    @Test
+    void combinedRolesAreCanonicalAndRejectInvalidReplacements() {
+        Account manager = account("combined");
+        String project = createProject(manager, "多角色测试");
+        Account staff = user(manager.tenantId(), "staff");
+        String path = membersPath(project);
+        List<String> expected = List.of("ENGINEER", "ARCHITECT", "PM");
+        JsonNode result = call(HttpMethod.POST, path, manager.token(), Map.of("email", staff.email(),
+                "roles", List.of("PM", "ENGINEER", "ARCHITECT"))).getBody();
+        assertEquals(0, result.path("code").asInt(), result::toString);
+        JsonNode member = result.path("data").path("member");
+        assertFalse(member.has("role"));
+        assertEquals(expected, java.util.stream.StreamSupport.stream(member.path("roles").spliterator(), false)
+                        .map(JsonNode::asText).toList());
+        String update = path + "/" + staff.userId();
+        for (Object roles : List.of(List.of(), List.of("CUSTOMER", "PM"), List.of("ENGINEER", "ENGINEER"),
+                List.of("UNKNOWN"), List.of("PLATFORM_ADMIN"), "PM")) {
+            assertEquals(40001, call(HttpMethod.PUT, update, manager.token(), Map.of("roles", roles))
+                    .getBody().path("code").asInt(), roles::toString);
+        }
+        assertEquals(40001, call(HttpMethod.PUT, update, manager.token(), Map.of("role", "PM"))
+                .getBody().path("code").asInt());
+        assertEquals(0, call(HttpMethod.PUT, update, manager.token(), Map.of("roles", List.of("ENGINEER", "PM")))
+                .getBody().path("code").asInt());
+        assertEquals(0, call(HttpMethod.PUT, path + "/" + manager.userId(), manager.token(),
+                Map.of("roles", List.of("ARCHITECT"))).getBody().path("code").asInt());
+        assertEquals(40301, call(HttpMethod.GET, path, manager.token(), null).getBody().path("code").asInt());
+        assertEquals(40901, call(HttpMethod.PUT, update, staff.token(), Map.of("roles", List.of("ENGINEER")))
+                .getBody().path("code").asInt());
+        assertEquals(40901, call(HttpMethod.DELETE, update, staff.token(), null).getBody().path("code").asInt());
+        assertEquals(200, call(HttpMethod.GET, path, staff.token(), null).getStatusCode().value());
+    }
+
+    @Test
+    void twoManagersCannotConcurrentlyRemoveTheirLastManagerRole() throws Exception {
+        Account first = account("pm-race");
+        String project = createProject(first, "并发变更");
+        Account second = user(first.tenantId(), "second");
+        String path = membersPath(project);
+        assertEquals(0, call(HttpMethod.POST, path, first.token(), Map.of("email", second.email(),
+                "roles", List.of("ENGINEER", "PM"))).getBody().path("code").asInt());
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var futures = List.of(first, second).stream().map(actor -> pool.submit(() -> {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return call(HttpMethod.PUT, path + "/" + actor.userId(), actor.token(),
+                        Map.of("roles", List.of("ARCHITECT"))).getBody().path("code").asInt();
+            })).toList();
+            assertEquals(List.of(0, 40901), List.of(futures.get(0).get(15, java.util.concurrent.TimeUnit.SECONDS),
+                    futures.get(1).get(15, java.util.concurrent.TimeUnit.SECONDS)).stream().sorted().toList());
+        }
     }
 }

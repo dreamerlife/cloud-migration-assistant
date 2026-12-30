@@ -5,10 +5,10 @@
 | 项 | 内容 |
 |---|---|
 | 产品名称 | 云迁移助手 |
-| 文档版本 | V1.5 |
-| 发布日期 | 2026-12-16 |
+| 文档版本 | V1.6 |
+| 发布日期 | 2026-12-30 |
 | 负责人 | 郑鑫 |
-| 需求依据 | 《云迁移助手 产品需求文档》V1.5（`REQUIREMENTS.md`） |
+| 需求依据 | 《云迁移助手 产品需求文档》V1.6（`REQUIREMENTS.md`） |
 | 界面规范 | QDS-FE v1.1.0 |
 
 ### 修订记录
@@ -21,6 +21,7 @@
 | V1.3 | 2026-12-15 | 郑鑫 | 写回迭代 0 实施决定：实施补充设计决定 5 处、Go 1.26、GitHub Actions CI、MinIO 自建镜像、OpenAPI 生成方式；补登记 ADR-09、ADR-14 ~ ADR-16 |
 | V1.4 | 2026-12-16 | 郑鑫 | 按迭代 0 技术验证评审写回：Agent 短连接采集按内核能力分档与回退标记（ADR-10）、rclone 固定版本与属性同步步骤（ADR-12）、云 API 缺失项经能力上报与主机内采集/客户导入补齐（ADR-13）；需求依据更新为 PRD V1.5 |
 | V1.5 | 2026-12-16 | 郑鑫 | 按迭代 1 评审修订 5.4 多租户隔离：FORCE ROW LEVEL SECURITY、`node_directory` 与无租户上下文路径（节点注册/握手/gRPC 回调/定时任务）、非超级用户应用账号与备份恢复约束；10.1 注明仓库只发布工程与发布文档，实施计划/任务进展/迭代报告由项目本地维护 |
+| V1.6 | 2026-12-30 | 郑鑫 | 项目角色集合、请求级权限并集、数据迁移和并发项目经理保护，见 ADR-17 |
 
 ---
 
@@ -196,7 +197,9 @@
 | help | 使用说明 | 使用说明 |
 | assistant | 全局助手面板 | 迁移助手 |
 
-前端统一遵循 QDS-FE：布局外壳使用 `LayoutShellTemplate`，列表页使用 `ListPageTemplate`，详情使用 `DetailPageTemplate`，界面文案遵循第 5 章。权限在路由守卫与按钮指令（`v-perm`）两处控制，后端接口同样校验，前端只负责显示。
+前端统一遵循 QDS-FE：布局外壳使用 `LayoutShellTemplate`，列表页使用 `ListPageTemplate`，详情使用 `DetailPageTemplate`，界面文案遵循第 5 章。权限在路由守卫与按钮指令（`v-perm`）两处控制，后端接口同样校验，前端只负责显示。Pinia 从项目列表读取 `roles`，路由、菜单、权限指令及权限矩阵使用同一项目的角色集合。邀请和编辑共用多选控件，每次保存提交完整集合。更新本人角色后同步项目权限，切换项目清除草稿。账号管理放在项目列表之后，默认登录落点按账号身份与当前工作台访问资格选择。
+
+**项目多角色授权链**　`cma-common` 统一校验集合、角色顺序和权限映射，`cma-project` 负责成员、账号资格与项目经理约束，`cma-auth` 每次请求按当前租户、项目和账号解析全部角色并写入请求上下文。无成员关系拒绝访问。客户定版限制、归档、租户隔离和账号管理权限独立执行，JWT 不保存项目权限。更改或移除前在同一事务锁定项目行，再检查当前角色及拥有 PM 的成员数，审计记录完整前后集合。
 
 ### 4.3 采集节点内部结构
 
@@ -246,7 +249,7 @@ Agent 采集能力分档（ADR-10）：主机 Agent 统一采用 `/proc/net` + s
 |---|---|---|
 | tenant | id、name、type | SaaS 租户；私有化只有一个 |
 | project | id、tenant_id、name、clouds[]、start/end、status、retention_days | — |
-| member | project_id、user_id、role | 一个用户在一个项目中一个角色 |
+| member | project_id、user_id、roles | 每名成员每项目一行，服务方多选或单独客户，见 [ADR-17](adr/ADR-17-项目成员多角色.md) |
 | node | id、tenant_id、mode（collect / migrate）、version、last_seen | 采集与迁移执行节点 |
 | collect_task | id、project_id、method、targets、node_id、status | — |
 | host | id、project_id、ip、hostname、os、vcpu、mem_gb、app_id、sources[]、flags[] | 合并后的主机记录 |
@@ -424,7 +427,7 @@ public interface CloudProvider {
 | 领域 | 措施 |
 |---|---|
 | 身份认证 | 用户名密码（BCrypt）；登录失败 5 次锁定 15 分钟 |
-| 访问控制 | 按 PRD 2.1 的权限表实现 RBAC，后端每个接口声明所需权限；客户角色的数据查询强制追加"仅已定版"条件 |
+| 访问控制 | 按 PRD 2.1 对同一项目的服务方角色取权限并集，客户角色独立，后端每个接口声明所需权限；客户角色的数据查询强制追加"仅已定版"条件 |
 | 凭据安全 | 凭据只在节点保存，AES-256-GCM 加密；控制台只保存凭据别名；凭据从不在接口和日志中输出 |
 | 命令安全 | 白名单随节点版本签名发布；节点拒绝执行任何未在白名单中的命令；sudo 只用于 PRD 3.2.3 的命令 |
 | 传输安全 | 全链路 TLS 1.2+；节点与 Agent 使用 mTLS |

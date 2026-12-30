@@ -26,3 +26,4 @@
 | V22__cloud_sync_host_reconcile.sql | 缺陷修复 / T3-04 | 2026-12-28 | 新增 `host_snapshot` 部分表达式索引 `host_snapshot_cloud_identity_idx`（`source = 'cloud_api'` 时按 `tenant_id + cloud.provider + cloud.region + cloud.instance_id`），用于云 API 二次同步按实例身份匹配已有主机与清理云上已不存在的陈旧主机；不新增业务字段、不改变 RLS |
 | V23__admin_account_provisioning.sql | 账号开通闭环（平台/租户管理员） | 2026-12-29 | `tenant` 增加 `kind`（`platform`/`customer`，平台保留租户唯一部分索引）；`app_user` 增加 `admin_level`（`PLATFORM_ADMIN`/`TENANT_ADMIN`，可空）与索引；新增 `account_activation` 表（账号激活令牌，SHA-256 摘要、7 天有效、一次性、重发撤销旧令牌、同账号活动令牌唯一部分索引），不启用行级安全（登录前按令牌摘要查询，与 `invitation` 同理）并加入租户插件放行清单；不修改 `invitation` 表与现有业务表 RLS |
 | V24__account_provisioning_guards.sql | 账号开通与成员资格（PJ-01、PJ-03） | 2026-12-29 | 回填客户来源、限制客户管理身份、增加平台及租户管理员唯一索引，邀请增加撤销时间，清理过期用途的激活资格；不修改项目成员关系 |
+| V25__project_member_roles.sql | 项目成员多角色（PJ-03、PJ-04） | 2026-12-30 | member.role 原值转成非空 roles 单元素数组，固定顺序约束允许七种服务方组合或单独客户。保留成员主键、原有授权、强制 RLS 和邀请历史 |

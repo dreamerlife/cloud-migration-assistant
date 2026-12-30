@@ -1,6 +1,6 @@
 # 云迁移助手（Cloud Migration Assistant）
 
-需求：[`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)（PRD V1.5，唯一版本）　架构：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（V1.5，唯一版本）　变更记录：[`CHANGELOG.md`](CHANGELOG.md)　工程技术文档：[`docs/`](docs/README.md)（界面规范 QDS-FE v1.1.0）
+需求：[`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)（PRD V1.6，唯一版本）　架构：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（V1.6，唯一版本）　变更记录：[`CHANGELOG.md`](CHANGELOG.md)　工程技术文档：[`docs/`](docs/README.md)（界面规范 QDS-FE v1.1.0）
 
 ## 目录
 

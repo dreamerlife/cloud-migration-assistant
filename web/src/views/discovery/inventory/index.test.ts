@@ -79,7 +79,7 @@ function makeDetail(): HostDetail {
 function mountView(role: Role = 'ENGINEER') {
   setActivePinia(createPinia())
   const session = useSession()
-  session.setProjects([makeProject({ id: 'p1', role })])
+  session.setProjects([makeProject({ id: 'p1', roles: [role] })])
   const wrapper = mount(InventoryView, {
     global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
   })
@@ -302,7 +302,7 @@ describe('资源清单页', () => {
     hostApi.list.mockClear()
     hostApi.filters.mockClear()
 
-    session.setProjects([makeProject({ id: 'p2', role: 'ENGINEER' })])
+    session.setProjects([makeProject({ id: 'p2', roles: ['ENGINEER'] })])
     await flushPromises()
 
     expect(hostApi.list).toHaveBeenCalledWith('p2', { page: 1, size: 20 })

@@ -50,6 +50,6 @@ class ItPermissionController {
     ApiResponse<String> workbench(@PathVariable String projectId) { return current(); }
 
     private static ApiResponse<String> current() {
-        return ApiResponse.ok(ProjectRoleContext.role().name());
+        return ApiResponse.ok(String.join(",", ProjectRoleContext.roles().stream().map(Enum::name).toList()));
     }
 }

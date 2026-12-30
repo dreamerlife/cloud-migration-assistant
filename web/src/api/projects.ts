@@ -15,7 +15,7 @@ export interface Project {
   createdAt: string
   updatedAt: string
   /** 当前用户在该项目中的角色 */
-  role: Role | null
+  roles: Role[]
 }
 
 export interface ProjectPayload {
@@ -30,7 +30,7 @@ export interface Member {
   userId: string
   email: string
   name: string
-  role: Role
+  roles: Role[]
   /** 是否已设置密码（未激活的客户账号为 false） */
   activated: boolean
   serviceEligible: boolean
@@ -52,10 +52,10 @@ export const projectApi = {
   archive: (projectId: string) => http.post<Project>(`/projects/${projectId}/archive`),
   unarchive: (projectId: string) => http.post<Project>(`/projects/${projectId}/unarchive`),
   members: (projectId: string) => http.get<Member[]>(`/projects/${projectId}/members`),
-  invite: (projectId: string, payload: { email: string; role: Role }) =>
+  invite: (projectId: string, payload: { email: string; roles: Role[] }) =>
     http.post<InviteResult>(`/projects/${projectId}/members`, payload),
-  updateRole: (projectId: string, userId: string, role: Role) =>
-    http.put<Member>(`/projects/${projectId}/members/${userId}`, { role }),
+  updateRoles: (projectId: string, userId: string, roles: Role[]) =>
+    http.put<Member>(`/projects/${projectId}/members/${userId}`, { roles }),
   removeMember: (projectId: string, userId: string) =>
     http.delete<void>(`/projects/${projectId}/members/${userId}`)
 }

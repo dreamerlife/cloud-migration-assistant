@@ -21,6 +21,7 @@ function mountLogin(): { wrapper: ReturnType<typeof mount>; router: Router } {
       { path: '/', name: 'home', component: { render: () => null } },
       { path: '/survey', name: 'survey', component: { render: () => null } },
       { path: '/platform/tenants', name: 'platform-tenants', component: { render: () => null } },
+      { path: '/projects', name: 'projects', component: { render: () => null } },
       { path: '/tenant/accounts', name: 'tenant-accounts', component: { render: () => null } },
       { path: '/login', name: 'login', component: LoginView }
     ]
@@ -89,7 +90,7 @@ describe('登录页', () => {
     expect(authApi.login).toHaveBeenLastCalledWith({ email: 'pm@example.com', password: 'secret', tenantId: 'tenant-1' })
   })
 
-  it('平台管理员与租户管理员登录后进入对应管理页', async () => {
+  it('平台管理员进入租户管理，无项目的租户管理员进入项目列表', async () => {
     authApi.login.mockResolvedValue(makeTokens({ user: makeUser({ adminLevel: 'PLATFORM_ADMIN' }) }))
     const platform = mountLogin()
     await platform.router.replace('/login?redirect=/')
@@ -105,7 +106,7 @@ describe('登录页', () => {
     await fill(tenant.wrapper, 'tenant-admin@example.com', 'secret')
     await tenant.wrapper.find('button.el-button--primary').trigger('click')
     await flushPromises()
-    expect(tenant.router.currentRoute.value.name).toBe('tenant-accounts')
+    expect(tenant.router.currentRoute.value.name).toBe('projects')
   })
 
   it('按 redirect 跳转来源页', async () => {

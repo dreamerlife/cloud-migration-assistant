@@ -63,13 +63,13 @@ class ProjectControllerTest {
     @Test
     void listsProjectsWithRole() {
         when(projectService.list(principal))
-                .thenReturn(List.of(new ProjectService.ProjectMembership(project(), Role.ARCHITECT)));
+                .thenReturn(List.of(new ProjectService.ProjectMembership(project(), List.of(Role.ARCHITECT))));
 
         var data = controller().list(principal).data();
 
         assertEquals(1, data.size());
         assertEquals(PROJECT_ID, data.get(0).id());
-        assertEquals(Role.ARCHITECT, data.get(0).role());
+        assertEquals(List.of(Role.ARCHITECT), data.get(0).roles());
         assertEquals(List.of("aliyun"), data.get(0).clouds());
         assertEquals("active", data.get(0).status());
     }
@@ -80,24 +80,24 @@ class ProjectControllerTest {
 
         var data = controller().create(principal, request()).data();
 
-        assertEquals(Role.PM, data.role());
+        assertEquals(List.of(Role.PM), data.roles());
         assertEquals(180, data.retentionDays());
     }
 
     @Test
     void returnsDetailWithCurrentRole() {
-        ProjectRoleContext.set(PROJECT_ID, Role.ENGINEER);
+        ProjectRoleContext.set(PROJECT_ID, List.of(Role.ENGINEER));
         when(projectService.get(PROJECT_ID)).thenReturn(project());
 
         var data = controller().detail(PROJECT_ID).data();
 
         assertEquals("项目", data.name());
-        assertEquals(Role.ENGINEER, data.role());
+        assertEquals(List.of(Role.ENGINEER), data.roles());
     }
 
     @Test
     void updatesProject() {
-        ProjectRoleContext.set(PROJECT_ID, Role.PM);
+        ProjectRoleContext.set(PROJECT_ID, List.of(Role.PM));
         when(projectService.update(PROJECT_ID, "项目", "客户", List.of("aliyun"), START, END))
                 .thenReturn(project());
 
@@ -106,7 +106,7 @@ class ProjectControllerTest {
 
     @Test
     void archivesProject() {
-        ProjectRoleContext.set(PROJECT_ID, Role.PM);
+        ProjectRoleContext.set(PROJECT_ID, List.of(Role.PM));
         when(projectService.archive(PROJECT_ID)).thenReturn(project().archive(NOW));
 
         var data = controller().archive(PROJECT_ID).data();
@@ -118,7 +118,7 @@ class ProjectControllerTest {
 
     @Test
     void unarchivesProject() {
-        ProjectRoleContext.set(PROJECT_ID, Role.PM);
+        ProjectRoleContext.set(PROJECT_ID, List.of(Role.PM));
         when(projectService.unarchive(PROJECT_ID)).thenReturn(project());
 
         assertEquals("active", controller().unarchive(PROJECT_ID).data().status());
@@ -136,7 +136,7 @@ class ProjectControllerTest {
 
     @Test
     void mapsArchivedStatusToLowerCase() {
-        ProjectRoleContext.set(PROJECT_ID, Role.PM);
+        ProjectRoleContext.set(PROJECT_ID, List.of(Role.PM));
         Project archived = project().archive(NOW);
         when(projectService.get(PROJECT_ID)).thenReturn(archived);
 

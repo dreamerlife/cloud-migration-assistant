@@ -42,7 +42,7 @@
   import { useSession } from '@/stores/session'
   import { copy } from '@/utils/activation'
   import { logoutSession } from '@/stores/bootstrap'
-  import { ROLE_NAME, type Perm } from '@/types/role'
+  import { roleNames, type Perm } from '@/types/role'
 
   const session = useSession()
   const route = useRoute()
@@ -55,7 +55,7 @@
       adminLevel: session.adminLevel
     })
   )
-  const roleName = computed(() => (session.role ? ROLE_NAME[session.role] : ''))
+  const roleName = computed(() => roleNames(session.roles))
 
   async function onProjectChange(projectId: string) {
     if (!session.selectProject(projectId)) return

@@ -3,6 +3,7 @@ package com.cma.common;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -21,7 +22,7 @@ class CustomerScopeTest {
 
     @Test
     void rejectsCustomerOnUnfrozenData() {
-        ProjectRoleContext.set(UUID.randomUUID(), Role.CUSTOMER);
+        ProjectRoleContext.set(UUID.randomUUID(), List.of(Role.CUSTOMER));
 
         BizException e = assertThrows(BizException.class, CustomerScope::requireFrozen);
 
@@ -31,7 +32,7 @@ class CustomerScopeTest {
 
     @Test
     void allowsOtherRoles() {
-        ProjectRoleContext.set(UUID.randomUUID(), Role.ENGINEER);
+        ProjectRoleContext.set(UUID.randomUUID(), List.of(Role.ENGINEER));
 
         assertDoesNotThrow(CustomerScope::requireFrozen);
         assertFalse(CustomerScope.isCustomer());

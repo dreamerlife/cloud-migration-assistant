@@ -5,10 +5,9 @@ import com.cma.common.Role;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
-/** 项目成员角色解析（T1-03）：member 表中一个用户在同一个项目只有一个角色 */
+/** 项目成员角色解析（T1-03）：按项目读取完整角色集合 */
 @Repository
 public class MyBatisProjectRoleResolver implements ProjectRoleResolver {
 
@@ -19,11 +18,11 @@ public class MyBatisProjectRoleResolver implements ProjectRoleResolver {
     }
 
     @Override
-    public Optional<Role> resolve(UUID projectId, UUID userId) {
-        List<String> roles = mapper.selectRole(projectId, userId);
+    public List<Role> resolve(UUID projectId, UUID userId) {
+        List<String> roles = mapper.selectRoles(projectId, userId);
         if (roles.isEmpty()) {
-            return Optional.empty();
+            return List.of();
         }
-        return Optional.of(Role.valueOf(roles.get(0)));
+        return Role.normalize(roles.stream().map(Role::valueOf).toList());
     }
 }

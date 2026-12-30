@@ -83,7 +83,7 @@ class ProjectServiceTest {
         assertEquals(ProjectStatus.ACTIVE, created.status());
         assertEquals(List.of(Cloud.ALIYUN, Cloud.CTYUN), created.clouds());
         verify(projects).insert(created);
-        verify(members).add(created.id(), TENANT_ID, USER_ID, Role.PM);
+        verify(members).add(created.id(), TENANT_ID, USER_ID, List.of(Role.PM));
     }
 
     @Test
@@ -102,13 +102,13 @@ class ProjectServiceTest {
         Project project = activeProject();
         when(members.findProjectIdsByUser(USER_ID)).thenReturn(List.of(PROJECT_ID));
         when(projects.findByIds(List.of(PROJECT_ID))).thenReturn(List.of(project));
-        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(Optional.of(Role.ARCHITECT));
+        when(roleResolver.resolve(PROJECT_ID, USER_ID)).thenReturn(List.of(Role.ARCHITECT));
 
         List<ProjectService.ProjectMembership> items = service.list(principal);
 
         assertEquals(1, items.size());
         assertEquals(project, items.get(0).project());
-        assertEquals(Role.ARCHITECT, items.get(0).role());
+        assertEquals(List.of(Role.ARCHITECT), items.get(0).roles());
     }
 
     @Test

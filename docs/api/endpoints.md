@@ -58,13 +58,19 @@
 | POST | `/projects/{projectId}/archive` | 归档（停止采集任务；归档后写接口返回 `40302`） | MEMBER | 已实现（T1-04） |
 | POST | `/projects/{projectId}/unarchive` | 取消归档 | MEMBER | 已实现（T1-04） |
 | GET | `/projects/{projectId}/members` | 成员列表（含是否已设置密码） | MEMBER | 已实现（T1-05） |
-| POST | `/projects/{projectId}/members` | 邀请成员：邮箱在租户内已有账号时直接加入；没有账号时新建客户账号并发送邀请邮件 | MEMBER | 已实现（T1-05） |
-| PUT | `/projects/{projectId}/members/{userId}` | 修改角色（项目至少保留一名项目经理） | MEMBER | 已实现（T1-05） |
+| POST | `/projects/{projectId}/members` | 邀请成员：按项目角色集合邀请；仅客户可通过新邮箱邀请 | MEMBER | 已实现（T1-05） |
+| PUT | `/projects/{projectId}/members/{userId}` | 替换全部角色（项目至少保留一名项目经理） | MEMBER | 已实现（T1-05） |
 | DELETE | `/projects/{projectId}/members/{userId}` | 移除成员（项目至少保留一名项目经理） | MEMBER | 已实现（T1-05） |
 
-成员邀请请求体 `{ "email", "role" }`，返回 `{ member, inviteUrl, mailSent }`：按邮箱邀请新客户时 `inviteUrl` 为设置密码链接（邮件发送失败时 `mailSent=false`，可手工转发）；账号邀请的 `inviteUrl` 为空。接受邀请请求体 `{ "password" }`（至少 8 位），成功后直接返回访问令牌与刷新令牌。
+项目成员合同（PJ-03、PJ-04，V25 配套）
 
-项目请求体 `{ "name", "customer", "clouds": ["aliyun"|"huawei"|"tencent"|"ctyun"], "startDate", "endDate" }`（日期为 `YYYY-MM-DD`）；返回 `{ id, name, customer, clouds, startDate, endDate, status, retentionDays, archivedAt, createdAt, updatedAt, role }`。列表与创建是租户级操作，此时还没有项目上下文，因此不按项目角色校验；编辑、归档、取消归档按 PRD 2.1「管理项目与成员」仅项目经理可执行（权限码 `MEMBER`）。
+- POST `/projects/{projectId}/members` 请求示例 `{"email":"user@example.org","roles":["ENGINEER","ARCHITECT"]}`。新客户邮箱仅可选 `["CUSTOMER"]`，生成一次性客户邀请。已开通账号直接加入，服务方资格要求见上节。响应 `{ member, inviteUrl, mailSent }`。
+- PUT `/projects/{projectId}/members/{userId}` 以 `{"roles":["ENGINEER","PM"]}` 整体替换角色，成功返回更新后的成员。空集合、重复、未知、空元素、客户混选或仅传旧字段 `role` 一律返回 40001。顺序按 ENGINEER、ARCHITECT、PM 规范化，客户只返回单独 CUSTOMER。拒绝撤销或移除最后一名项目经理（40901）。成员管理须具备 MEMBER，归档写拒绝 40302。
+- 项目列表、详情、创建与编辑、归档及恢复响应，以及成员列表、邀请和修改响应均使用 `roles` 数组。新建项目默认 `["PM"]`。不提供单值回退。权限按项目内任一角色满足即允许，客户仍须通过定版校验。账号管理权限独立。
+- 邀请、移除审计包含 `roles`，变更审计的 `from`、`to` 均为完整数组。首次设置密码的客户邀请记录保留历史角色，不参与授权。接受邀请请求体 `{"password":"…"}`（至少 8 位），成功后返回访问令牌与刷新令牌。
+- 升级须配套切换新版控制台、前端与调用脚本。数据库与旧版服务不兼容，见部署手册。
+
+项目请求体 `{ "name", "customer", "clouds": ["aliyun"|"huawei"|"tencent"|"ctyun"], "startDate", "endDate" }`（日期为 `YYYY-MM-DD`）；返回 `{ id, name, customer, clouds, startDate, endDate, status, retentionDays, archivedAt, createdAt, updatedAt, roles }`。列表与创建是租户级操作，此时还没有项目上下文，因此不按项目角色校验；编辑、归档、取消归档按 PRD 2.1「管理项目与成员」仅项目经理可执行（权限码 `MEMBER`）。
 
 ## 节点
 

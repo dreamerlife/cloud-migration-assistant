@@ -9,7 +9,7 @@ public final class CustomerScope {
     private CustomerScope() {}
 
     public static boolean isCustomer() {
-        return ProjectRoleContext.role() == Role.CUSTOMER;
+        return ProjectRoleContext.roles().contains(Role.CUSTOMER);
     }
 
     /** 客户角色访问未定版数据时抛出 40303；其他角色放行 */

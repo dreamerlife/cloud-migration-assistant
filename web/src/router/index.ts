@@ -38,7 +38,7 @@ type GuardTarget = Pick<RouteLocationNormalized, 'meta' | 'fullPath' | 'name' | 
 export function authGuard(to: GuardTarget, session: GuardSession) {
   if (to.meta.public) {
     if (to.name === 'login' && session.isAuthenticated) {
-      return { path: loginTarget(to.query.redirect, session.adminLevel) }
+      return { path: loginTarget(to.query.redirect, session.adminLevel, session.can('WORKBENCH')) }
     }
     return true
   }

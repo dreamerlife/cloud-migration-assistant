@@ -28,7 +28,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["updateRole"];
+        put: operations["updateRoles"];
         post?: never;
         delete: operations["remove"];
         options?: never;
@@ -954,12 +954,10 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
-            /** @enum {string} */
-            role?: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
+            roles?: ("ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER")[];
         };
-        UpdateRoleRequest: {
-            /** @enum {string} */
-            role: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
+        UpdateRolesRequest: {
+            roles: ("ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER")[];
         };
         ApiResponseMemberResponse: {
             /** Format: int32 */
@@ -972,8 +970,7 @@ export interface components {
             userId?: string;
             email?: string;
             name?: string;
-            /** @enum {string} */
-            role?: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
+            roles?: ("ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER")[];
             activated?: boolean;
             serviceEligible?: boolean;
         };
@@ -1035,8 +1032,7 @@ export interface components {
         InviteRequest: {
             /** Format: email */
             email: string;
-            /** @enum {string} */
-            role: "ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER";
+            roles: ("ENGINEER" | "ARCHITECT" | "PM" | "CUSTOMER")[];
         };
         ApiResponseInviteResponse: {
             /** Format: int32 */
@@ -1230,9 +1226,9 @@ export interface components {
             failed?: number;
             /** Format: int32 */
             skipped?: number;
-            status?: string;
             /** Format: int32 */
             total?: number;
+            status?: string;
         };
         TaskResponse: {
             /** Format: uuid */
@@ -1898,7 +1894,7 @@ export interface operations {
             };
         };
     };
-    updateRole: {
+    updateRoles: {
         parameters: {
             query?: never;
             header?: never;
@@ -1910,7 +1906,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateRoleRequest"];
+                "application/json": components["schemas"]["UpdateRolesRequest"];
             };
         };
         responses: {

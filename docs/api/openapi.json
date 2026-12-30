@@ -71,7 +71,7 @@
     "/api/v1/projects/{projectId}/members/{userId}" : {
       "put" : {
         "tags" : [ "member-controller" ],
-        "operationId" : "updateRole",
+        "operationId" : "updateRoles",
         "parameters" : [ {
           "name" : "projectId",
           "in" : "path",
@@ -93,7 +93,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/UpdateRoleRequest"
+                "$ref" : "#/components/schemas/UpdateRolesRequest"
               }
             }
           },
@@ -2265,21 +2265,29 @@
             "type" : "string",
             "format" : "date-time"
           },
-          "role" : {
-            "type" : "string",
-            "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+            }
           }
         }
       },
-      "UpdateRoleRequest" : {
+      "UpdateRolesRequest" : {
         "type" : "object",
         "properties" : {
-          "role" : {
-            "type" : "string",
-            "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+            },
+            "maxItems" : 3,
+            "minItems" : 1
           }
         },
-        "required" : [ "role" ]
+        "required" : [ "roles" ]
       },
       "ApiResponseMemberResponse" : {
         "type" : "object",
@@ -2309,9 +2317,12 @@
           "name" : {
             "type" : "string"
           },
-          "role" : {
-            "type" : "string",
-            "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+            }
           },
           "activated" : {
             "type" : "boolean"
@@ -2475,12 +2486,17 @@
             "format" : "email",
             "minLength" : 1
           },
-          "role" : {
-            "type" : "string",
-            "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+          "roles" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "ENGINEER", "ARCHITECT", "PM", "CUSTOMER" ]
+            },
+            "maxItems" : 3,
+            "minItems" : 1
           }
         },
-        "required" : [ "email", "role" ]
+        "required" : [ "email", "roles" ]
       },
       "ApiResponseInviteResponse" : {
         "type" : "object",
@@ -3025,12 +3041,12 @@
             "type" : "integer",
             "format" : "int32"
           },
-          "status" : {
-            "type" : "string"
-          },
           "total" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
           }
         }
       },

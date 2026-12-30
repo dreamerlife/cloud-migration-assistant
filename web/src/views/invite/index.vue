@@ -62,7 +62,7 @@
       const result = await authApi.acceptInvitation(token, form.password)
       session.applyTokens(result)
       await loadSession()
-      await router.replace(landingPath(session.adminLevel))
+      await router.replace(landingPath(session.adminLevel, session.can('WORKBENCH')))
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '设置密码失败'
       fieldErrors.value = extractFieldErrors(error)

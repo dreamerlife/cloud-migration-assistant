@@ -50,6 +50,15 @@ class AccountUpgradeIT {
                 assertTrue(sql.queryForObject("select revoked_at is not null from account_activation", Boolean.class));
                 assertFalse(sql.queryForObject("select revoked_at is not null from invitation", Boolean.class));
                 assertEquals("ENGINEER", sql.queryForObject("select role from member where user_id=?", String.class, user));
+                Flyway.configure().dataSource(source).target("25").load().migrate();
+                assertEquals("ENGINEER", sql.queryForObject("select roles[1] from member where user_id=?",
+                        String.class, user));
+                assertEquals(1, sql.queryForObject("select cardinality(roles) from member where user_id=?",
+                        Integer.class, user));
+                for (String invalid : java.util.List.of("{}", "{PM,CUSTOMER}", "{PM,PM}", "{UNKNOWN}", "{NULL}")) {
+                    org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                            () -> sql.update("update member set roles=?::varchar[] where user_id=?", invalid, user));
+                }
             }
         }
     }

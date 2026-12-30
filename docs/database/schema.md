@@ -6,7 +6,7 @@
 |---|---|
 | 数据库 | PostgreSQL 15 |
 | 迁移工具 | Flyway，脚本位于 `server/cma-app/src/main/resources/db/migration/` |
-| 当前版本 | V24 |
+| 当前版本 | V25 |
 | 主键 | UUIDv7 |
 | 时间类型 | `timestamptz` |
 | 多租户 | 业务表带 `tenant_id`，启用并强制行级安全（FORCE），策略 `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid`（架构 5.4、任务 #14） |
@@ -116,7 +116,7 @@
 | project_id | `uuid` | not null references project(id) | — |
 | tenant_id | `uuid` | not null | — |
 | user_id | `uuid` | not null references app_user(id) | — |
-| role | `varchar(16)` | not null | ENGINEER / ARCHITECT / PM / CUSTOMER |
+| roles | `varchar(16)[]` | not null，`member_roles_valid` | V25：按 ENGINEER、ARCHITECT、PM 固定顺序的非空子集，或仅 CUSTOMER。禁止重复、空元素和混选 |
 | （约束） | `primary key (project_id, user_id)` | — | — |
 
 ### invitation
@@ -130,7 +130,7 @@
 | project_id | `uuid` | not null references project(id) | — |
 | user_id | `uuid` | not null references app_user(id) | 被邀请人；邀请时已加入 `member` |
 | token_hash | `varchar(64)` | not null unique | 邀请令牌的 SHA-256 摘要，库中不存明文 |
-| role | `varchar(16)` | not null | 邀请时指定的角色 |
+| role | `varchar(16)` | not null | 客户邮件邀请的历史角色（仅 CUSTOMER），不作为当前成员授权来源 |
 | expires_at | `timestamptz` | not null | 有效期 7 天 |
 | revoked_at | `timestamptz` | 可空 | V24：同一账号首次密码设置成功后撤销其他未消费邀请 |
 | accepted_at | `timestamptz` | — | 接受时间；令牌一次性有效 |

@@ -7,7 +7,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -27,23 +26,23 @@ class MyBatisProjectRoleResolverTest {
 
     @Test
     void resolvesRole() {
-        when(mapper.selectRole(PROJECT_ID, USER_ID)).thenReturn(List.of("ARCHITECT"));
+        when(mapper.selectRoles(PROJECT_ID, USER_ID)).thenReturn(List.of("ARCHITECT"));
 
-        Optional<Role> role = new MyBatisProjectRoleResolver(mapper).resolve(PROJECT_ID, USER_ID);
+        List<Role> role = new MyBatisProjectRoleResolver(mapper).resolve(PROJECT_ID, USER_ID);
 
-        assertEquals(Optional.of(Role.ARCHITECT), role);
+        assertEquals(List.of(Role.ARCHITECT), role);
     }
 
     @Test
     void returnsEmptyForNonMember() {
-        when(mapper.selectRole(PROJECT_ID, USER_ID)).thenReturn(List.of());
+        when(mapper.selectRoles(PROJECT_ID, USER_ID)).thenReturn(List.of());
 
         assertTrue(new MyBatisProjectRoleResolver(mapper).resolve(PROJECT_ID, USER_ID).isEmpty());
     }
 
     @Test
     void rejectsUnknownRoleValue() {
-        when(mapper.selectRole(PROJECT_ID, USER_ID)).thenReturn(List.of("SUPER_ADMIN"));
+        when(mapper.selectRoles(PROJECT_ID, USER_ID)).thenReturn(List.of("SUPER_ADMIN"));
 
         assertThrows(IllegalArgumentException.class,
                 () -> new MyBatisProjectRoleResolver(mapper).resolve(PROJECT_ID, USER_ID));

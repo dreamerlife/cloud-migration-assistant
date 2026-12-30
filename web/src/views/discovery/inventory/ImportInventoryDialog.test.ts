@@ -76,7 +76,7 @@ function makeSummary(overrides: Partial<InventoryImportSummary> = {}): Inventory
 function mountDialog(role: Role = 'ENGINEER') {
   setActivePinia(createPinia())
   const session = useSession()
-  session.setProjects([makeProject({ id: 'p1', role })])
+  session.setProjects([makeProject({ id: 'p1', roles: [role] })])
   const wrapper = mount(ImportInventoryDialog, {
     props: { modelValue: true, projectId: 'p1' },
     global: { directives: { perm: vPerm, loading: ElLoadingDirective } }

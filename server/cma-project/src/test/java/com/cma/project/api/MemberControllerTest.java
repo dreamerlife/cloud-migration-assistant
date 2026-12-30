@@ -42,7 +42,7 @@ class MemberControllerTest {
     }
 
     private static ProjectMember member() {
-        return new ProjectMember(USER_ID, "user@example.com", "user", Role.CUSTOMER, false, false);
+        return new ProjectMember(USER_ID, "user@example.com", "user", List.of(Role.CUSTOMER), false, false);
     }
 
     @Test
@@ -58,26 +58,26 @@ class MemberControllerTest {
 
     @Test
     void invitesMember() {
-        when(memberService.invite(PROJECT_ID, "user@example.com", Role.CUSTOMER, principal))
+        when(memberService.invite(PROJECT_ID, "user@example.com", List.of(Role.CUSTOMER), principal))
                 .thenReturn(new MemberService.InviteResult(member(), "https://console/invitations/t", true));
 
         var data = controller.invite(PROJECT_ID, principal,
-                new MemberDtos.InviteRequest("user@example.com", Role.CUSTOMER)).data();
+                new MemberDtos.InviteRequest("user@example.com", List.of(Role.CUSTOMER))).data();
 
-        assertEquals(Role.CUSTOMER, data.member().role());
+        assertEquals(List.of(Role.CUSTOMER), data.member().roles());
         assertEquals("https://console/invitations/t", data.inviteUrl());
         assertTrue(data.mailSent());
     }
 
     @Test
     void updatesRole() {
-        when(memberService.changeRole(PROJECT_ID, USER_ID, Role.ARCHITECT))
-                .thenReturn(new ProjectMember(USER_ID, "user@example.com", "user", Role.ARCHITECT, true, true));
+        when(memberService.changeRoles(PROJECT_ID, USER_ID, List.of(Role.ARCHITECT)))
+                .thenReturn(new ProjectMember(USER_ID, "user@example.com", "user", List.of(Role.ARCHITECT), true, true));
 
-        var data = controller.updateRole(PROJECT_ID, USER_ID,
-                new MemberDtos.UpdateRoleRequest(Role.ARCHITECT)).data();
+        var data = controller.updateRoles(PROJECT_ID, USER_ID,
+                new MemberDtos.UpdateRolesRequest(List.of(Role.ARCHITECT))).data();
 
-        assertEquals(Role.ARCHITECT, data.role());
+        assertEquals(List.of(Role.ARCHITECT), data.roles());
     }
 
     @Test

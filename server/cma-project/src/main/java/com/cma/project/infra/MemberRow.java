@@ -6,7 +6,7 @@ import java.util.UUID;
 public class MemberRow {
 
     private UUID userId;
-    private String role;
+    private String[] roles;
     private String email;
     private String name;
     private String passwordHash;
@@ -16,9 +16,9 @@ public class MemberRow {
 
     public void setUserId(UUID userId) { this.userId = userId; }
 
-    public String getRole() { return role; }
+    public String[] getRoles() { return roles; }
 
-    public void setRole(String role) { this.role = role; }
+    public void setRoles(String[] roles) { this.roles = roles; }
 
     public String getEmail() { return email; }
 

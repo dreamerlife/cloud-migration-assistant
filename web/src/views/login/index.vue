@@ -59,7 +59,7 @@
       })
       session.applyTokens(result)
       await loadSession()
-      await router.replace(loginTarget(route.query.redirect, session.adminLevel))
+      await router.replace(loginTarget(route.query.redirect, session.adminLevel, session.can('WORKBENCH')))
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '登录失败'
       fieldErrors.value = extractFieldErrors(error)

@@ -90,7 +90,7 @@ function makeDetail(overrides: Partial<HostDetail> = {}): HostDetail {
 function mountView(projectId: string | null = 'p1') {
   setActivePinia(createPinia())
   const session = useSession()
-  session.setProjects(projectId ? [makeProject({ id: projectId, role: 'ENGINEER' })] : [])
+  session.setProjects(projectId ? [makeProject({ id: projectId, roles: ['ENGINEER'] })] : [])
   const wrapper = mount(DetailView, {
     global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
   })
@@ -324,7 +324,7 @@ describe('资源详情页', () => {
     await flushPromises()
     hostApi.detail.mockClear()
 
-    session.setProjects([makeProject({ id: 'p2', role: 'ENGINEER' })])
+    session.setProjects([makeProject({ id: 'p2', roles: ['ENGINEER'] })])
     await flushPromises()
     expect(hostApi.detail).toHaveBeenCalledWith('p2', 'h1')
     expect(wrapper.exists()).toBe(true)

@@ -88,12 +88,12 @@ class ProjectIT extends IntegrationTestBase {
 
         JsonNode data = createProject(account, "创建项目");
 
-        assertEquals("PM", data.path("role").asText());
+        assertEquals("PM", data.path("roles").get(0).asText());
         assertEquals("active", data.path("status").asText());
         assertEquals(180, data.path("retentionDays").asInt());
         assertEquals(List.of("aliyun", "ctyun"), toList(data.path("clouds")));
         String role = TenantContext.callAs(account.tenantId().toString(), null,
-                () -> jdbc.queryForObject("select role from member where project_id = ? and user_id = ?",
+                () -> jdbc.queryForObject("select roles[1] from member where project_id = ? and user_id = ?",
                         String.class, UUID.fromString(data.path("id").asText()), account.userId()));
         assertEquals("PM", role);
     }
@@ -147,7 +147,7 @@ class ProjectIT extends IntegrationTestBase {
         String projectId = createProject(manager, "编辑项目").path("id").asText();
         Account engineer = account("edit-engineer");
         TenantContext.runAs(engineer.tenantId().toString(), null, () -> jdbc.update(
-                "insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, 'ENGINEER')",
+                "insert into member (project_id, tenant_id, user_id, roles) values (?, ?, ?, '{ENGINEER}')",
                 UUID.fromString(projectId), engineer.tenantId(), engineer.userId()));
 
         ResponseEntity<JsonNode> denied = call(HttpMethod.PUT, "/api/v1/projects/" + projectId, engineer.token(),
@@ -198,7 +198,7 @@ class ProjectIT extends IntegrationTestBase {
         String projectId = createProject(manager, "取消归档项目").path("id").asText();
         Account engineer = account("unarchive-engineer");
         TenantContext.runAs(engineer.tenantId().toString(), null, () -> jdbc.update(
-                "insert into member (project_id, tenant_id, user_id, role) values (?, ?, ?, 'ENGINEER')",
+                "insert into member (project_id, tenant_id, user_id, roles) values (?, ?, ?, '{ENGINEER}')",
                 UUID.fromString(projectId), engineer.tenantId(), engineer.userId()));
         call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/archive", manager.token(), null);
 

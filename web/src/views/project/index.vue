@@ -87,16 +87,14 @@
             <el-table v-loading="membersLoading" :data="members">
               <el-table-column prop="name" label="姓名" min-width="140" />
               <el-table-column prop="email" label="邮箱" min-width="200" />
-              <el-table-column label="角色" width="160">
+              <el-table-column label="角色" width="330">
                 <template #default="{ row }">
-                  <el-select
-                    :model-value="row.role"
-                    :disabled="!session.can('MEMBER')"
-                    @change="(value: Role) => changeRole(row, value)"
-                  >
-                    <el-option v-for="role in ROLES" :key="role" :label="ROLE_NAME[role]" :value="role"
-                      :disabled="role !== 'CUSTOMER' && !row.serviceEligible" />
-                  </el-select>
+                  <ProjectRoleSelect
+                    :model-value="draft && draft.userId === row.userId ? draft.roles : row.roles"
+                    :disabled="!session.can('MEMBER') || savingRoles || (!!draft && draft.userId !== row.userId)"
+                    :service-eligible="row.serviceEligible"
+                    @update:model-value="setDraft(row, $event)"
+                  />
                 </template>
               </el-table-column>
               <el-table-column label="状态" width="120">
@@ -106,9 +104,15 @@
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="100" align="right">
+              <el-table-column label="操作" width="130" align="right">
                 <template #default="{ row }">
-                  <el-button v-perm="'MEMBER'" link type="danger" @click="removeMember(row)">移除</el-button>
+                  <template v-if="draft && draft.userId === row.userId">
+                    <el-button link type="primary" :loading="savingRoles"
+                      :disabled="!draft?.roles.length || !session.can('MEMBER')" @click="saveRoles(row)">保存</el-button>
+                    <el-button link :disabled="savingRoles" @click="draft = null">取消</el-button>
+                  </template>
+                  <el-button v-else link type="danger" :disabled="!!draft || !session.can('MEMBER')"
+                    :title="session.can('MEMBER') ? '' : DENIED_TITLE" @click="removeMember(row)">移除</el-button>
                 </template>
               </el-table-column>
               <template #empty>
@@ -125,7 +129,7 @@
             <el-table-column v-for="role in ROLES" :key="role" :label="ROLE_NAME[role]" align="center" width="120">
               <template #header>
                 {{ ROLE_NAME[role] }}
-                <el-tag v-if="session.role === role" size="small" class="ml-1">当前</el-tag>
+                <el-tag v-if="session.roles.includes(role)" size="small" class="ml-1">当前</el-tag>
               </template>
               <template #default="{ row }">
                 <el-icon v-if="row.roles[role]" color="var(--el-color-success)"><IconCheck /></el-icon>
@@ -146,10 +150,8 @@
         <el-form-item label="邮箱" :error="inviteErrors.email">
           <el-input v-model="inviteForm.email" :disabled="!!inviteResult" />
         </el-form-item>
-        <el-form-item label="角色" :error="inviteErrors.role">
-          <el-select v-model="inviteForm.role" class="w-full" :disabled="!!inviteResult">
-            <el-option v-for="role in ROLES" :key="role" :label="ROLE_NAME[role]" :value="role" />
-          </el-select>
+        <el-form-item label="角色" :error="inviteErrors.roles">
+          <ProjectRoleSelect v-model="inviteForm.roles" :service-eligible="true" :disabled="!!inviteResult || inviting" />
         </el-form-item>
         <el-form-item v-if="inviteResult?.inviteUrl" label="租户标识">
           <el-input :model-value="session.tenantId" readonly>
@@ -173,7 +175,7 @@
           v-if="!inviteResult"
           type="primary"
           :loading="inviting"
-          :disabled="!inviteForm.email.trim()"
+          :disabled="!inviteForm.email.trim() || !inviteForm.roles.length || !session.can('MEMBER')"
           @click="invite"
         >
           邀请
@@ -187,6 +189,7 @@
   import { computed, reactive, ref, watch } from 'vue'
   import { ElMessage } from 'element-plus/es/components/message/index'
   import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+  import ProjectRoleSelect from './ProjectRoleSelect.vue'
   import AuditPanel from './AuditPanel.vue'
   import IconCheck from '~icons/ri/check-line'
   import { projectApi, type InviteResult, type Member, type ProjectPayload } from '@/api/projects'
@@ -194,12 +197,12 @@
   import { extractFieldErrors } from '@/api/error'
   import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
-  import { CLOUDS, PERMS, PERM_NAME, PERM_ORDER, ROLES, ROLE_NAME, type Role } from '@/types/role'
+  import { CLOUDS, PERMS, PERM_NAME, PERM_ORDER, ROLES, ROLE_NAME, roleNames, type Role } from '@/types/role'
 
   const session = useSession()
   const tab = ref('info')
 
-  const roleName = computed(() => (session.role ? ROLE_NAME[session.role] : ''))
+  const roleName = computed(() => roleNames(session.roles))
   const canEdit = computed(() => session.can('MEMBER'))
 
   // ---------- 项目信息 ----------
@@ -279,28 +282,56 @@
   const members = ref<Member[]>([])
   const membersLoading = ref(false)
 
+  const draft = ref<{ userId: string; roles: Role[] } | null>(null)
+  const savingRoles = ref(false)
+  let memberRequest = 0
+
   async function loadMembers() {
-    if (!session.projectId || !session.roleCan('MEMBER')) {
+    const request = ++memberRequest
+    const projectId = session.projectId
+    if (!projectId || !session.roleCan('MEMBER')) {
       members.value = []
+      membersLoading.value = false
       return
     }
     membersLoading.value = true
     try {
-      members.value = await projectApi.members(session.projectId)
+      const data = await projectApi.members(projectId)
+      if (request === memberRequest && session.roleCan('MEMBER')) members.value = data
     } finally {
-      membersLoading.value = false
+      if (request === memberRequest) membersLoading.value = false
     }
   }
 
-  async function changeRole(row: Member, role: Role) {
-    if (!session.projectId || role === row.role) return
-    const previous = row.role
+  function setDraft(row: Member, roles: Role[]) {
+    draft.value = roles.length === row.roles.length && roles.every(role => row.roles.includes(role))
+      ? null : { userId: row.userId, roles }
+  }
+
+  async function saveRoles(row: Member) {
+    const projectId = session.projectId
+    const pending = draft.value
+    if (!projectId || !session.can('MEMBER') || savingRoles.value || pending?.userId !== row.userId ||
+        !pending.roles.length) return
+    savingRoles.value = true
     try {
-      const updated = await projectApi.updateRole(session.projectId, row.userId, role)
+      const updated = await projectApi.updateRoles(projectId, row.userId, pending.roles)
+      if (projectId !== session.projectId || draft.value !== pending) return
       Object.assign(row, updated)
+      draft.value = null
+      if (row.userId === session.userId && session.currentProject) {
+        session.syncProject({ ...session.currentProject, roles: updated.roles })
+        if (!session.roleCan('MEMBER')) {
+          members.value = []
+          tab.value = 'info'
+        }
+      }
       ElMessage.success('角色已更新')
     } catch {
-      row.role = previous
+      // 统一请求层展示错误，恢复已保存的角色。
+      if (draft.value === pending) draft.value = null
+    } finally {
+      savingRoles.value = false
     }
   }
 
@@ -323,11 +354,11 @@
   const inviting = ref(false)
   const inviteResult = ref<InviteResult | null>(null)
   const inviteErrors = ref<Record<string, string>>({})
-  const inviteForm = reactive<{ email: string; role: Role }>({ email: '', role: 'CUSTOMER' })
+  const inviteForm = reactive<{ email: string; roles: Role[] }>({ email: '', roles: ['CUSTOMER'] })
 
   function openInvite() {
     inviteForm.email = ''
-    inviteForm.role = 'CUSTOMER'
+    inviteForm.roles = ['CUSTOMER']
     inviteErrors.value = {}
     inviteResult.value = null
     inviteVisible.value = true
@@ -339,14 +370,16 @@
   }
 
   async function invite() {
-    if (!session.projectId || inviting.value) return
+    const projectId = session.projectId
+    if (!projectId || !session.can('MEMBER') || inviting.value || !inviteForm.roles.length) return
     inviting.value = true
     inviteErrors.value = {}
     try {
-      const result = await projectApi.invite(session.projectId, {
+      const result = await projectApi.invite(projectId, {
         email: inviteForm.email.trim(),
-        role: inviteForm.role
+        roles: [...inviteForm.roles]
       })
+      if (projectId !== session.projectId) return
       inviteResult.value = result.inviteUrl ? { ...result, inviteUrl: activationLink(result.inviteUrl) } : result
       await loadMembers()
     } catch (error) {
@@ -367,6 +400,9 @@
   watch(
     () => session.projectId,
     () => {
+      draft.value = null
+      closeInvite()
+      members.value = []
       if (tab.value === 'audit' && !session.can('WORKBENCH')) tab.value = 'info'
       fillForm()
       loadMembers()

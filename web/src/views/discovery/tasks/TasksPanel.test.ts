@@ -113,7 +113,7 @@ let stopStream: ReturnType<typeof vi.fn>
 function mountPanel(role: Role = 'ENGINEER', archived = false) {
   setActivePinia(createPinia())
   const session = useSession()
-  session.setProjects([makeProject({ id: 'p1', role, status: archived ? 'archived' : 'active' })])
+  session.setProjects([makeProject({ id: 'p1', roles: [role], status: archived ? 'archived' : 'active' })])
   const wrapper = mount(TasksPanel, {
     global: { directives: { perm: vPerm, loading: ElLoadingDirective } }
   })
@@ -438,7 +438,7 @@ describe('采集任务面板', () => {
     const { wrapper, session } = mountPanel()
     await flushPromises()
 
-    session.setProjects([makeProject({ id: 'p2', role: 'ENGINEER' })])
+    session.setProjects([makeProject({ id: 'p2', roles: ['ENGINEER'] })])
     await flushPromises()
 
     expect(stopStream).toHaveBeenCalledTimes(1)

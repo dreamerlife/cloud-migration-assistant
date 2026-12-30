@@ -1,5 +1,7 @@
 package com.cma.project.infra;
 
+import com.cma.common.BizException;
+import com.cma.common.ErrorCode;
 import com.cma.common.Role;
 import com.cma.project.domain.ProjectMember;
 import com.cma.project.domain.ProjectMemberRepository;
@@ -19,8 +21,8 @@ public class MyBatisProjectMemberRepository implements ProjectMemberRepository {
     }
 
     @Override
-    public void add(UUID projectId, UUID tenantId, UUID userId, Role role) {
-        mapper.insertMember(projectId, tenantId, userId, role.name());
+    public void add(UUID projectId, UUID tenantId, UUID userId, List<Role> roles) {
+        mapper.insertMember(projectId, tenantId, userId, roles.stream().map(Role::name).toArray(String[]::new));
     }
 
     @Override
@@ -32,13 +34,13 @@ public class MyBatisProjectMemberRepository implements ProjectMemberRepository {
     public List<ProjectMember> findByProject(UUID projectId) {
         return mapper.selectMembers(projectId).stream()
                 .map(row -> new ProjectMember(row.getUserId(), row.getEmail(), row.getName(),
-                        Role.valueOf(row.getRole()), row.getPasswordHash() != null, row.isServiceEligible()))
+                        Role.normalize(java.util.Arrays.stream(row.getRoles()).map(Role::valueOf).toList()), row.getPasswordHash() != null, row.isServiceEligible()))
                 .toList();
     }
 
     @Override
-    public void updateRole(UUID projectId, UUID userId, Role role) {
-        mapper.updateRole(projectId, userId, role.name());
+    public void updateRoles(UUID projectId, UUID userId, List<Role> roles) {
+        mapper.updateRoles(projectId, userId, roles.stream().map(Role::name).toArray(String[]::new));
     }
 
     @Override
@@ -54,5 +56,12 @@ public class MyBatisProjectMemberRepository implements ProjectMemberRepository {
     @Override
     public boolean canServe(UUID tenantId, UUID userId) {
         return mapper.canServe(tenantId, userId);
+    }
+
+    @Override
+    public void lockProject(UUID projectId) {
+        if (mapper.lockProject(projectId) == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "项目不存在");
+        }
     }
 }
