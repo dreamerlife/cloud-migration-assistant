@@ -372,13 +372,14 @@ class CollectTaskReportServiceTest {
     }
 
     @Test
-    void agentReportIsIgnoredAfterCloudDeletionTombstone() {
-        when(hosts.isDeletionTombstoned(TENANT, PROJECT, "10.0.0.5", "agent-host", NOW)).thenReturn(true);
+    void agentReportSuppressedByRepositoryTombstoneSkipsDetectionAndSamplingBinding() {
+        when(hosts.saveHost(TENANT, PROJECT, "10.0.0.5", "agent-host", HostSource.AGENT, "{}", NOW))
+                .thenReturn(null);
 
         service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
                 List.of(new HostReport("10.0.0.5", "agent-host", "agent", "{}", NOW)));
 
-        verify(hosts, never()).saveHost(any(), any(), any(), any(), any(), any(), any());
+        verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.5", "agent-host", HostSource.AGENT, "{}", NOW);
         verify(detection, never()).recompute(any(), any(), any());
     }
 

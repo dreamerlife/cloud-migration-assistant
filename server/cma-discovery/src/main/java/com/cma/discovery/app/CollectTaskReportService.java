@@ -226,11 +226,7 @@ public class CollectTaskReportService {
             if (item.skipHost()) {
                 continue;
             }
-            if (item.source() == HostSource.AGENT
-                    && hosts.isDeletionTombstoned(tenantId, projectId, item.ip(), item.hostname(), now)) {
-                log.info("ignore agent report for cloud-deleted host {} ({})", item.hostname(), item.ip());
-                continue;
-            }
+            // 仓储在保存 Agent 上报时原子校验删除墓碑，命中返回 null，后续识别与绑定一并跳过
             UUID hostId = hosts.saveHost(tenantId, projectId, item.ip(), item.hostname(), item.source(),
                     item.payload(), item.collectedAt());
             if (hostId != null) {
@@ -253,7 +249,7 @@ public class CollectTaskReportService {
      * 清理本次云同步范围内云上已不存在的云主机，并去除旧版本因 IP 变化产生的重复主机。
      * 只要主机带有本次厂商/地域的 cloud_api 快照且实例已不在成功快照中，无论是否同时有 Agent/SSH 来源、
      * 是否存在评估/调整/风险/采样数据，均在事务内连同关联数据一并删除；
-     * 主机仍关联其他厂商/地域的云实例时保留。实例采集失败或快照中没有任何实例时跳过清理，避免误删。
+     * 主机最新 cloud_api 快照属于其他厂商/地域时保留。实例采集失败或快照中没有任何实例时跳过清理，避免误删。
      */
     private void reconcileCloudHosts(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup,
                                      String taskId) {

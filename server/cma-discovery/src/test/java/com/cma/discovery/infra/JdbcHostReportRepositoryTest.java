@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -71,6 +71,8 @@ class JdbcHostReportRepositoryTest {
                         + "\"os_version\":\"ssh\",\"vcpu\":\"ssh\"}"), eq("{}"));
         verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), any(UUID.class),
                 eq("ssh"), eq(java.sql.Timestamp.from(NOW)), eq(FULL_PAYLOAD));
+        // 非云 API 来源不得清除删除墓碑
+        verify(jdbc, never()).update(contains("delete from host_deletion_tombstone"), any(Object[].class));
     }
 
     @Test
@@ -230,11 +232,21 @@ class JdbcHostReportRepositoryTest {
     }
 
     @Test
-    void detectsDeletionTombstoneForAgentReport() {
+    void suppressesTombstonedAgentReportAndRenewsTombstone() {
         when(jdbc.queryForObject(contains("from host_deletion_tombstone"), eq(Boolean.class),
                 any(Object[].class))).thenReturn(true);
 
-        assertTrue(repository.isDeletionTombstoned(TENANT, PROJECT, "10.0.0.5", "ECS-WEB.Example.com.", NOW));
+        UUID hostId = repository.saveHost(TENANT, PROJECT, "10.0.0.5", "ECS-WEB.Example.com.",
+                HostSource.AGENT, "{}", NOW);
+
+        assertNull(hostId);
+        verify(jdbc).update(contains("update host_deletion_tombstone set expires_at = ?"),
+                any(java.sql.Timestamp.class), eq(TENANT), eq(PROJECT), any(java.sql.Timestamp.class),
+                eq("ip:10.0.0.5"), eq("host:ecs-web.example.com"));
+        verify(jdbc, never()).update(contains("insert into host ("), any(Object[].class));
+        verify(jdbc, never()).update(contains("insert into host_snapshot"), any(Object[].class));
+        verify(jdbc, never()).update(contains("delete from host_deletion_tombstone where tenant_id = ? and project_id = ? and identifier in"),
+                any(Object[].class));
     }
 
     @Test

@@ -446,7 +446,7 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 
 ### host_deletion_tombstone
 
-云 API 二次同步删除主机后的短期删除墓碑（V31，D-02）：仅保存主机标识与过期时间（默认 7 天），用于屏蔽在途或残留的 Agent 上报把已删除主机重新创建为仅 Agent 来源的主机；云实例重新出现并创建主机时自动清除，不保存主机业务数据。
+云 API 二次同步删除主机后的短期删除墓碑（V31，D-02）：仅保存主机标识与过期时间（默认 7 天），用于屏蔽在途或残留的 Agent 上报把已删除主机重新创建为仅 Agent 来源的主机；命中残留 Agent 上报时滑动续期，仅在云实例重新出现并创建主机时清除，不保存主机业务数据。
 
 | 列 | 类型 | 约束 / 默认 | 说明 |
 |---|---|---|---|
@@ -455,7 +455,7 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 | project_id | `uuid` | not null references project(id) | — |
 | identifier | `varchar(300)` | not null | 主机标识：`ip:<规范化 IP>` 或 `host:<小写主机名>`；`(tenant_id, project_id, identifier)` 唯一 |
 | deleted_at | `timestamptz` | not null | 主机被云同步清理的时间 |
-| expires_at | `timestamptz` | not null | 墓碑失效时间（`deleted_at + 7 天`）；过期后不再屏蔽 Agent 上报 |
+| expires_at | `timestamptz` | not null | 墓碑失效时间（默认 `deleted_at + 7 天`，命中残留 Agent 上报时滑动续期为当前时间 + 7 天）；过期后不再屏蔽 Agent 上报 |
 | （索引） | `host_deletion_tombstone_expiry_idx` | `(tenant_id, project_id, expires_at)` | 过期墓碑清理与匹配 |
 
 ### cloud_resource
