@@ -22,7 +22,7 @@ public final class CloudSyncDtos {
             @NotBlank String provider,
             @NotEmpty List<String> regions,
             @NotBlank String credentialAlias,
-            Integer perfDays) {
+            Integer perfDays, UUID sourceTaskId) {
     }
 
     public record CloudResourceResponse(

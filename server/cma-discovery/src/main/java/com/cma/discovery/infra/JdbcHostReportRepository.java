@@ -42,14 +42,15 @@ public class JdbcHostReportRepository implements HostReportRepository {
 
     private static final int MAX_PROCESS_LENGTH = 128;
     private static final String HOST_SELECT = "select id, host(ip) as ip, hostname, os_name, os_version, vcpu,"
-            + " mem_gb, sources, field_sources::text as field_sources from host";
+            + " mem_gb, sources, field_sources::text as field_sources,"
+            + " (select array_agg(host(pub)) from unnest(host.public_ips) pub) as public_ips from host";
     private static final String HOST_INSERT = "insert into host (id, tenant_id, project_id, ip, hostname, os_name,"
-            + " os_version, vcpu, mem_gb, sources, field_sources, updated_at)"
-            + " values (?, ?, ?, nullif(?, '')::inet, ?, ?, ?, ?, ?, ?::varchar(16)[], ?::jsonb, now())"
+            + " os_version, vcpu, mem_gb, sources, field_sources, public_ips, updated_at)"
+            + " values (?, ?, ?, nullif(?, '')::inet, ?, ?, ?, ?, ?, ?::varchar(16)[], ?::jsonb, ?::inet[], now())"
             + " on conflict do nothing";
     private static final String HOST_UPDATE = "update host set ip = nullif(?, '')::inet, hostname = ?, os_name = ?,"
             + " os_version = ?, vcpu = ?, mem_gb = ?, sources = ?::varchar(16)[], field_sources = ?::jsonb,"
-            + " updated_at = now() where id = ? and tenant_id = ?";
+            + " public_ips = ?::inet[], updated_at = now() where id = ? and tenant_id = ?";
     private static final String SNAPSHOT_INSERT = "insert into host_snapshot (id, tenant_id, host_id, source,"
             + " collected_at, payload) values (?, ?, ?, ?, ?, ?::jsonb)";
 
@@ -78,27 +79,40 @@ public class JdbcHostReportRepository implements HostReportRepository {
         String payload = payloadJson == null || payloadJson.isBlank() ? "{}" : payloadJson;
         HostPayload.CloudIdentity cloudIdentity = source == HostSource.CLOUD_API
                 ? HostPayload.parseCloudIdentity(payload, mapper) : null;
-        UUID hostId = upsertHost(tenantId, projectId, normalizedIp, fields, source, cloudIdentity);
+        List<String> publicIps = source == HostSource.CLOUD_API
+                ? HostPayload.parsePublicIps(payload, mapper) : null;
+        UUID hostId = upsertHost(tenantId, projectId, normalizedIp, fields, source, cloudIdentity, publicIps);
         jdbc.update(SNAPSHOT_INSERT, Ids.uuidv7(), tenantId, hostId, source.code(), Timestamp.from(at), payload);
         return hostId;
     }
 
     /**
      * 找到或创建主机并按优先级合并字段；云 API 主机优先按 cloud.instance_id 匹配已有主机（允许 IP/主机名等
-     * 字段刷新），未命中时回退按 IP/主机名匹配；插入遇到并发唯一冲突时重查已有主机再合并。
+     * 字段刷新），未命中时按 IP 精确 → 云侧公网地址（public_ips）→ 主机名回退匹配；公网地址命中时
+     * 私网 IP 保持主机身份（候选 IP 置空）；插入遇到并发唯一冲突时重查已有主机再合并。
      */
     private UUID upsertHost(UUID tenantId, UUID projectId, String normalizedIp, HostFields fields,
-                            HostSource source, HostPayload.CloudIdentity cloudIdentity) {
+                            HostSource source, HostPayload.CloudIdentity cloudIdentity, List<String> publicIps) {
         for (int attempt = 0; attempt < 2; attempt++) {
             Host existing = null;
+            boolean matchedViaPublicIp = false;
             if (cloudIdentity != null) {
                 existing = findExistingByCloudIdentity(tenantId, projectId, cloudIdentity, normalizedIp);
             }
-            if (existing == null) {
-                existing = findExisting(tenantId, projectId, normalizedIp, fields.hostname());
+            if (existing == null && normalizedIp != null) {
+                existing = findExistingByIp(tenantId, projectId, normalizedIp);
             }
+            if (existing == null && normalizedIp != null) {
+                existing = findExistingByPublicIp(tenantId, projectId, normalizedIp);
+                matchedViaPublicIp = existing != null;
+            }
+            if (existing == null) {
+                existing = findExistingByHostname(tenantId, projectId, normalizedIp, fields.hostname());
+            }
+            // 公网地址命中：公网 IP 仅作辅助匹配，私网 IP 保持主机身份，避免高优先级来源覆盖 host.ip
+            String candidateIp = matchedViaPublicIp ? null : normalizedIp;
             HostMerger.Merged merged = HostMerger.merge(existing, source,
-                    new HostMerger.Candidate(normalizedIp, fields));
+                    new HostMerger.Candidate(candidateIp, fields, publicIps));
             if (existing != null && merged.ip() != null && !merged.ip().equals(existing.ip())
                     && ipOwnedByOtherHost(tenantId, projectId, merged.ip(), existing.id())) {
                 // 目标 IP 已被项目内其他主机占用：保留原 IP，避免命中唯一约束 (project_id, ip) 导致整批上报回滚
@@ -109,13 +123,15 @@ public class JdbcHostReportRepository implements HostReportRepository {
             if (existing != null) {
                 jdbc.update(HOST_UPDATE, nullToEmpty(merged.ip()), merged.hostname(), merged.osName(),
                         merged.osVersion(), merged.vcpu(), merged.memGb(), sourceArray(merged.sources()),
-                        fieldSourcesJson(merged.fieldSources()), existing.id(), tenantId);
+                        fieldSourcesJson(merged.fieldSources()), publicIpsArray(merged.publicIps()),
+                        existing.id(), tenantId);
                 return existing.id();
             }
             UUID id = Ids.uuidv7();
             int inserted = jdbc.update(HOST_INSERT, id, tenantId, projectId, nullToEmpty(merged.ip()),
                     merged.hostname(), merged.osName(), merged.osVersion(), merged.vcpu(), merged.memGb(),
-                    sourceArray(merged.sources()), fieldSourcesJson(merged.fieldSources()));
+                    sourceArray(merged.sources()), fieldSourcesJson(merged.fieldSources()),
+                    publicIpsArray(merged.publicIps()));
             if (inserted > 0) {
                 return id;
             }
@@ -139,7 +155,8 @@ public class JdbcHostReportRepository implements HostReportRepository {
             fieldSources.put(HostMerger.FIELD_IP, previousSource);
         }
         return new HostMerger.Merged(existing.ip(), merged.hostname(), merged.osName(), merged.osVersion(),
-                merged.vcpu(), merged.memGb(), merged.sources(), Collections.unmodifiableMap(fieldSources));
+                merged.vcpu(), merged.memGb(), merged.sources(), Collections.unmodifiableMap(fieldSources),
+                merged.publicIps());
     }
 
     private Host findExistingByCloudIdentity(UUID tenantId, UUID projectId, HostPayload.CloudIdentity identity,
@@ -159,24 +176,38 @@ public class JdbcHostReportRepository implements HostReportRepository {
         return matches.isEmpty() ? null : matches.get(0);
     }
 
-    private Host findExisting(UUID tenantId, UUID projectId, String normalizedIp, String normalizedHostname) {
+    private Host findExistingByIp(UUID tenantId, UUID projectId, String normalizedIp) {
+        List<Host> byIp = jdbc.query(HOST_SELECT + " where tenant_id = ? and project_id = ? and ip = ?::inet",
+                (rs, rowNum) -> mapHost(rs, tenantId, projectId), tenantId, projectId, normalizedIp);
+        return byIp.isEmpty() ? null : byIp.get(0);
+    }
+
+    /** 云侧公网地址辅助匹配：同一公网 IP 挂多台主机（EIP 迁移中间态）时取最近更新的一台并告警。 */
+    private Host findExistingByPublicIp(UUID tenantId, UUID projectId, String normalizedIp) {
+        List<Host> matches = jdbc.query(HOST_SELECT + " where tenant_id = ? and project_id = ?"
+                        + " and public_ips @> array[?::inet] order by updated_at desc, id desc limit 2",
+                (rs, rowNum) -> mapHost(rs, tenantId, projectId), tenantId, projectId, normalizedIp);
+        if (matches.isEmpty()) {
+            return null;
+        }
+        if (matches.size() > 1) {
+            log.warn("public ip {} belongs to multiple hosts in project {}, picking the most recently updated {}",
+                    normalizedIp, projectId, matches.get(0).id());
+        }
+        return matches.get(0);
+    }
+
+    private Host findExistingByHostname(UUID tenantId, UUID projectId, String normalizedIp,
+                                        String normalizedHostname) {
+        if (normalizedHostname == null) {
+            return null;
+        }
         if (normalizedIp != null) {
-            List<Host> byIp = jdbc.query(HOST_SELECT + " where tenant_id = ? and project_id = ? and ip = ?::inet",
-                    (rs, rowNum) -> mapHost(rs, tenantId, projectId), tenantId, projectId, normalizedIp);
-            if (!byIp.isEmpty()) {
-                return byIp.get(0);
-            }
-            if (normalizedHostname == null) {
-                return null;
-            }
             // 带 IP 的采集记录：若此前仅有按主机名入库（IP 为空，如导入清单）的同名主机，则补齐 IP 合并
             List<Host> byName = jdbc.query(HOST_SELECT + " where tenant_id = ? and project_id = ? and ip is null"
                             + " and lower(hostname) = ? order by updated_at desc limit 1",
                     (rs, rowNum) -> mapHost(rs, tenantId, projectId), tenantId, projectId, normalizedHostname);
             return byName.isEmpty() ? null : byName.get(0);
-        }
-        if (normalizedHostname == null) {
-            return null;
         }
         List<Host> byName = jdbc.query(HOST_SELECT + " where tenant_id = ? and project_id = ?"
                         + " and lower(hostname) = ? order by updated_at desc limit 1",
@@ -194,8 +225,27 @@ public class JdbcHostReportRepository implements HostReportRepository {
         Integer memGb = (Integer) rs.getObject("mem_gb");
         List<HostSource> sources = readSources(rs);
         Map<String, String> fieldSources = parseFieldSources(rs.getString("field_sources"));
+        List<String> publicIps = readPublicIps(rs);
         return new Host(id, tenantId, projectId, ip, hostname, osName, osVersion, vcpu, memGb, sources,
-                fieldSources);
+                fieldSources, publicIps);
+    }
+
+    private static List<String> readPublicIps(ResultSet rs) throws SQLException {
+        List<String> ips = new ArrayList<>();
+        Array array = rs.getArray("public_ips");
+        if (array != null) {
+            try {
+                Object[] values = (Object[]) array.getArray();
+                for (Object value : values) {
+                    if (value != null && !value.toString().isBlank()) {
+                        ips.add(value.toString());
+                    }
+                }
+            } finally {
+                array.free();
+            }
+        }
+        return ips;
     }
 
     private static List<HostSource> readSources(ResultSet rs) throws SQLException {
@@ -224,10 +274,11 @@ public class JdbcHostReportRepository implements HostReportRepository {
             return;
         }
         List<UUID> hosts = jdbc.query(
-                "select id from host where tenant_id = ? and project_id = ? and ip = ?::inet"
+                "select id from host where tenant_id = ? and project_id = ?"
+                        + " and (ip = ?::inet or public_ips @> array[?::inet])"
                         + " order by updated_at desc limit 1",
                 (rs, rowNum) -> rs.getObject(1, UUID.class),
-                tenantId, projectId, normalizedSrc);
+                tenantId, projectId, normalizedSrc, normalizedSrc);
         if (hosts.isEmpty()) {
             return;
         }
@@ -376,6 +427,14 @@ public class JdbcHostReportRepository implements HostReportRepository {
             builder.append(sources.get(i).code());
         }
         return builder.append('}').toString();
+    }
+
+    /** 公网地址已经规范化为 IP 字面量，可安全拼入数组字面量。 */
+    private static String publicIpsArray(List<String> publicIps) {
+        if (publicIps == null || publicIps.isEmpty()) {
+            return "{}";
+        }
+        return "{" + String.join(",", publicIps) + "}";
     }
 
     private static String normalizeIp(String value) {

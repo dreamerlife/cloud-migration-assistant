@@ -134,13 +134,14 @@ func TestRegisterWritesMaterialAndConfig(t *testing.T) {
 	configPath := filepath.Join(dir, "etc", "node.yaml")
 
 	result, err := Run(context.Background(), Options{
-		Console:            srv.URL,
-		Token:              "good-token",
-		Name:               "web-01",
-		ConfigPath:         configPath,
-		DataDir:            dataDir,
-		AgentAdvertiseAddr: "10.0.0.9:8443",
-		Proxy:              "http://proxy.internal:3128",
+		Console:              srv.URL,
+		Token:                "good-token",
+		Name:                 "web-01",
+		ConfigPath:           configPath,
+		DataDir:              dataDir,
+		AgentAdvertiseAddr:   "10.0.0.9:8443",
+		AgentInstallInsecure: true,
+		Proxy:                "http://proxy.internal:3128",
 		// 代理只验证写入配置，不参与本次请求（httptest 服务不在该代理后面）。
 		HTTPClient: srv.Client(),
 	})
@@ -196,12 +197,18 @@ func TestRegisterWritesMaterialAndConfig(t *testing.T) {
 		"ca: " + result.CAFile,
 		"data_dir: " + dataDir,
 		"https_proxy: http://proxy.internal:3128",
+		"ssh_known_hosts: " + filepath.Join(dir, "etc", "known_hosts"),
 		"agent_listen: :8443",
+		"agent_install_console: " + srv.URL,
+		"agent_install_insecure: true",
 		"agent_advertise_addr: 10.0.0.9:8443",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("config missing %q:\n%s", want, text)
 		}
+	}
+	if info, err := os.Stat(filepath.Join(dir, "etc", "known_hosts")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("known_hosts not initialized: %v", err)
 	}
 	// 控制台地址写入 gRPC 握手地址（host:port），不含 scheme。
 	if !strings.Contains(text, "console: "+strings.TrimPrefix(srv.URL, "http://")) {
@@ -216,11 +223,12 @@ func TestRegisterRejectsInvalidToken(t *testing.T) {
 
 	dir := t.TempDir()
 	_, err := Run(context.Background(), Options{
-		Console:    srv.URL,
-		Token:      "wrong-token",
-		Name:       "web-01",
-		ConfigPath: filepath.Join(dir, "node.yaml"),
-		DataDir:    filepath.Join(dir, "data"),
+		Console:            srv.URL,
+		Token:              "wrong-token",
+		AgentAdvertiseAddr: "agent.example.com:8443",
+		Name:               "web-01",
+		ConfigPath:         filepath.Join(dir, "node.yaml"),
+		DataDir:            filepath.Join(dir, "data"),
 	})
 	if err == nil {
 		t.Fatal("expected error for invalid token")
@@ -262,16 +270,24 @@ func TestRegisterValidation(t *testing.T) {
 	}
 }
 
-func TestRenderConfigOmitsBlankAgentAdvertiseAddr(t *testing.T) {
-	config := renderConfig("node-1", "console:443", "/var/lib/cma/node.crt", "/var/lib/cma/node.key",
-		"/var/lib/cma/ca.crt", Options{DataDir: "/var/lib/cma"})
-	if strings.Contains(config, "agent_advertise_addr") {
-		t.Fatalf("blank agent advertise address must not be written:\n%s", config)
+func TestRegistrationAddressPrecedence(t *testing.T) {
+	t.Setenv("CMA_NODE_AGENT_ADVERTISE_ADDR", "node.lan:8443")
+	if got := (Options{Mode: "collect"}).normalized().AgentAdvertiseAddr; got != "node.lan:8443" {
+		t.Fatal(got)
 	}
-	config = renderConfig("node-1", "console:443", "/var/lib/cma/node.crt", "/var/lib/cma/node.key",
-		"/var/lib/cma/ca.crt", Options{DataDir: "/var/lib/cma", AgentAdvertiseAddr: " 10.0.0.9:8443 "})
-	if !strings.Contains(config, "agent_advertise_addr: 10.0.0.9:8443\n") {
-		t.Fatalf("configured agent advertise address missing:\n%s", config)
+	if got := (Options{AgentAdvertiseAddr: "vip.lan:443"}).normalized().AgentAdvertiseAddr; got != "vip.lan:443" {
+		t.Fatal(got)
+	}
+	if got := (Options{Mode: "migrate"}).normalized().AgentAdvertiseAddr; got != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestMigrationNodeOmitsAgentConfig(t *testing.T) {
+	config := renderConfig("node-1", "console:443", "node.crt", "node.key", "ca.crt",
+		Options{Mode: "migrate", AgentAdvertiseAddr: "10.0.0.9:8443", AgentInstallInsecure: true})
+	if strings.Contains(config, "agent_") {
+		t.Fatalf("migration config contains agent settings: %s", config)
 	}
 }
 
@@ -293,15 +309,21 @@ func TestRegisterAppliesDefaults(t *testing.T) {
 
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "node.yaml")
+	knownHosts := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(knownHosts, []byte("# preserve\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	result, err := Run(context.Background(), Options{
-		Console:    srv.URL,
-		GRPCAddr:   "grpc.example.com:9443",
-		Token:      "good-token",
-		Name:       "web-01",
-		ConfigPath: configPath,
-		DataDir:    filepath.Join(dir, "data"),
-		HTTPClient: srv.Client(),
-		Warnf:      func(string, ...any) {},
+		Console:            srv.URL,
+		GRPCAddr:           "grpc.example.com:9443",
+		Insecure:           true,
+		AgentAdvertiseAddr: "agent.internal:8443",
+		Token:              "good-token",
+		Name:               "web-01",
+		ConfigPath:         configPath,
+		DataDir:            filepath.Join(dir, "data"),
+		HTTPClient:         srv.Client(),
+		Warnf:              func(string, ...any) {},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -312,6 +334,12 @@ func TestRegisterAppliesDefaults(t *testing.T) {
 	}
 	if !strings.Contains(string(config), "console: grpc.example.com:9443") {
 		t.Fatalf("grpc address override missing:\n%s", config)
+	}
+	if !strings.Contains(string(config), "agent_install_console: "+srv.URL+"\n") || strings.Contains(string(config), "agent_install_insecure: true") {
+		t.Fatalf("wrong install origin or inherited registration bypass: %s", config)
+	}
+	if content, err := os.ReadFile(knownHosts); err != nil || string(content) != "# preserve\n" {
+		t.Fatal("existing known_hosts was overwritten")
 	}
 	_ = result
 }
@@ -325,13 +353,14 @@ func TestRegisterWarnsOnPlainHTTP(t *testing.T) {
 	dir := t.TempDir()
 	var warnings []string
 	if _, err := Run(context.Background(), Options{
-		Console:    srv.URL,
-		Token:      "good-token",
-		Name:       "web-01",
-		ConfigPath: filepath.Join(dir, "node.yaml"),
-		DataDir:    filepath.Join(dir, "data"),
-		HTTPClient: srv.Client(),
-		Warnf:      func(format string, args ...any) { warnings = append(warnings, format) },
+		AgentAdvertiseAddr: "agent.example.com:8443",
+		Console:            srv.URL,
+		Token:              "good-token",
+		Name:               "web-01",
+		ConfigPath:         filepath.Join(dir, "node.yaml"),
+		DataDir:            filepath.Join(dir, "data"),
+		HTTPClient:         srv.Client(),
+		Warnf:              func(format string, args ...any) { warnings = append(warnings, format) },
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -474,6 +474,11 @@ func TestFailureDetailIsProductText(t *testing.T) {
 	if len(logs) == 0 || !strings.Contains(logs[0], "authentication failed") {
 		t.Fatal("raw error should be kept in node log")
 	}
+	for _, cause := range []error{ErrSSHHostUnknown, ErrSSHHostChanged, ErrAgentAddressMissing} {
+		if got := e.failure("host", fmt.Errorf("private error: %w", cause)).Detail; got != cause.Error() {
+			t.Fatalf("expected safe detail, got %q", got)
+		}
+	}
 	denied := New(nil, nil, Options{Classifier: customClassifier{}, Logf: func(string, ...any) {}})
 	if got := denied.failure("host", errors.New("permission denied")).Detail; got != "账号权限不足" {
 		t.Fatalf("denied detail = %q", got)

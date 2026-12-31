@@ -209,6 +209,38 @@ describe('采集节点面板', () => {
     const command = wrapper.find<HTMLTextAreaElement>('.el-dialog textarea').element.value
     expect(command).toContain('curl -fsSL -k ')
     expect(command).toContain('--insecure')
+    expect(command).not.toContain('--agent-install-insecure')
+  })
+
+  it('Linux Agent 下载证书校验独立于节点注册', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await openRegister(wrapper)
+    await dialogInput(wrapper, 'web-01').setValue('web-01')
+    await wrapper.findAll('.el-dialog input[type="checkbox"]')[1].setValue(true)
+    await wrapper.findAll('.el-dialog button').find((item) => item.text().includes('生成'))?.trigger('click')
+    await flushPromises()
+    const command = wrapper.find<HTMLTextAreaElement>('.el-dialog textarea').element.value
+    expect(command).toContain('--agent-install-insecure')
+    expect(command).not.toContain('--insecure')
+    expect(command).not.toContain('curl -fsSL -k')
+  })
+
+  it('迁移节点不携带采集模式的 Agent 参数', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await openRegister(wrapper)
+    await dialogInput(wrapper, 'web-01').setValue('web-01')
+    await dialogInput(wrapper, '10.0.0.9:8443').setValue('invalid')
+    await wrapper.findAll('.el-dialog input[type="checkbox"]')[1].setValue(true)
+    await wrapper.findAll('.el-dialog input[type="radio"]')[1].setValue(true)
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Agent 接入地址')
+    await wrapper.findAll('.el-dialog button').find((item) => item.text().includes('生成'))?.trigger('click')
+    await flushPromises()
+    const command = wrapper.find<HTMLTextAreaElement>('.el-dialog textarea').element.value
+    expect(command).toContain("--mode 'migrate'")
+    expect(command).not.toContain('--agent-')
   })
 
   it('缺少节点名称或接入地址时不调用接口', async () => {

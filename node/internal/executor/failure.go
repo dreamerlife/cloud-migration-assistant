@@ -10,6 +10,10 @@ import (
 	"cma/node/internal/whitelist"
 )
 
+var ErrSSHHostUnknown = errors.New("SSH 主机指纹未确认，请在采集节点核对后重试")
+var ErrSSHHostChanged = errors.New("SSH 主机指纹已变更，请核实主机身份")
+var ErrAgentAddressMissing = errors.New("采集节点未启用 Agent 接入或缺少接入地址")
+
 // FailureError 是带结构化原因码的错误（采集器在传输边界把库错误转换为原因码，
 // 业务层只读取 FailureReason，不解析错误字符串）。
 type FailureError struct {

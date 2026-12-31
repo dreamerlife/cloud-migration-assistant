@@ -4,6 +4,27 @@
 
 ## [未发布]
 
+### 新增（跨网采集公网 IP 匹配）
+
+- 云同步主机记录云侧公网地址（EIP/固定公网 IP），资源清单 IP 列主从展示、详情展示完整列表，只读并随云同步刷新。采集节点在客户 VPC 外时，以公网 IP 进行的 SSH/WinRM/Agent 采集自动合并到对应私网 IP 主机，不再产生重复资产；连接归并与 Agent 安装定位同样识别公网地址。
+
+### 新增（云 API 再次同步）
+
+- 成功的云 API 任务可从列表或详情再次同步，沿用原节点、厂商、全部地域和性能周期。每次手动选择或录入凭据，支持完成后删除。同步创建新任务并保留原记录，审计详情展示原任务名称。
+
+### 改进（资源清单主机状态）
+
+- 主机列表默认展示「运行状态」和「Agent 状态」，支持组合筛选、独立列设置及详情查看。运行状态来自最近一次云 API 快照，详情同步显示云端采集时间。无云端数据时显示「—」，历史来源与 Agent 状态分列展示。
+
+### 改进（使用说明）
+
+- 使用说明按项目准备、采集或导入、结果核对和维护组织。快速开始提供四条操作路径，章节内可继续下一步或打开有权限的业务页面。原有节点注册、节点升级与 Agent 安装链接保持可用。
+
+### 改进（采集节点注册与 SSH 信任）
+
+- 采集节点注册自动保存 Web 下载地址，自动探测或指定一个 Agent 接入地址供批量下发和一键命令共用。节点注册与 Linux Agent 下载的证书选项独立。旧地址配置自动合并，存在冲突时保留原文件并提示处理。
+- 自动初始化 SSH 信任文件。新增 `cma-node trust-ssh` 按已核实的 SHA256 指纹确认主机和跳板机，下次连接立即生效。未知或变更的密钥继续拒绝。详见 [节点配置](docs/ops/configuration.md)。
+
 ### 新增（主机当前 Agent 状态与历史来源解耦）
 
 - **Agent 状态模型与迁移**：新增 Flyway `V28__host_agent_status.sql`，为 `host` 增加可空列 `agent_status`（`installed` / `stopped` / `uninstalled`，检查约束）、`agent_last_seen_at`、`agent_control_at`，并按租户回填历史 `sources` 含 `agent` 的主机为 `installed`；`sources`、`field_sources`、历史快照与指标不因卸载动作删除或篡改。`AgentStatus` 定义取值；`AgentHostSupportRepository` 增加当前状态查询与更新（收到 `source=agent` 上报置为 `installed` 并记录上报时间；`stop`/`uninstall` 成功回执置为 `stopped`/`uninstalled` 并记录控制时间；失败回执不改变状态）。
@@ -13,7 +34,7 @@
 
 ### 新增（使用说明更新与注册时填写 Agent 接入地址）
 
-- **注册时填写 Agent 接入地址并自动写入节点配置**：控制台「采集任务 → 采集节点 → 生成注册命令」弹窗新增可选字段「Agent 接入地址」（`host:port`，私有化填内网可达地址，公网采集填公网 IP 或域名:8443，标签旁 Tooltip 提示，允许留空）；非空时前端按 `host:port` 与端口范围校验，并在注册命令中附加 `--agent-advertise-addr '<地址>'`。节点安装脚本 `node-install.sh` 接收该参数并转交 `cma-node register`；`cma-node register` 新增 `--agent-advertise-addr` flag，注册前与 `Hello` 同规则校验格式，校验通过后写入 `/etc/cma/node.yaml` 的 `agent_advertise_addr`（留空不写），节点启动后的首次握手自动上报并更新 `node.agent_advertise_addr`。无需新增数据库字段或 REST 接口；补充 Go `register` 单测与前端 `NodesPanel` 单测。
+- **注册时填写 Agent 接入地址并自动写入节点配置**：控制台「采集任务 → 采集节点 → 生成注册命令」弹窗新增可选字段「Agent 接入地址」（`host:port`，私有化填内网可达地址，公网采集填公网 IP 或域名:8443，标签旁 Tooltip 提示，允许留空）；非空时前端按 `host:port` 与端口范围校验，并在注册命令中附加 `--agent-advertise-addr '<地址>'`。节点安装脚本 `node-install.sh` 接收该参数并转交 `cma-node register`；`cma-node register` 新增 `--agent-advertise-addr` flag，注册前与 `Hello` 同规则校验格式，校验通过后写入 `/etc/cma/node.yaml` 的 `agent_advertise_addr`（现已支持留空自动探测），节点启动后的首次握手自动上报并更新 `node.agent_advertise_addr`。无需新增数据库字段或 REST 接口；补充 Go `register` 单测与前端 `NodesPanel` 单测。
 - **使用说明页面更新**：`web/src/views/help/index.vue` 新增并扩充「采集节点接入」「更新采集节点程序」「Windows 安装 Agent 与证书要求」三节：补充注册时自动签发节点证书与 Agent 接入地址填写/修改说明、`cma-node` 手工升级步骤（下载校验、替换二进制、重启与回滚，强调不要复用注册命令、`cma-agent` 需单独升级）、Windows 一键安装与 WinRM 批量下发不支持跳过 TLS（须先将控制台 HTTPS 证书加入目标机受信任根证书，给出 `certutil` / `Import-Certificate` 命令，区分控制台 Web 证书与 8443 使用的 `ca.crt`）。
 
 ### 修复（Agent 接入地址按节点上报与远程卸载）

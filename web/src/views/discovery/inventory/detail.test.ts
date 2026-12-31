@@ -129,6 +129,15 @@ describe('资源详情页', () => {
     })
   })
 
+  it('概览展示云侧公网 IP 完整列表', async () => {
+    const detail = makeDetail()
+    hostApi.detail.mockResolvedValue({ ...detail, host: { ...detail.host, publicIps: ['47.1.2.3', '47.1.2.4'] } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('公网 IP')
+    expect(wrapper.text()).toContain('47.1.2.3、47.1.2.4')
+  })
+
   it('Agent 主机展示控制入口和采样异常信息', async () => {
     hostApi.detail.mockResolvedValue({ ...makeDetail(), sampling: {
       status: 'stopped', method: 'winrm', failureCount: 3, failureReason: 'connect_timeout', stopReason: 'agent_takeover'
@@ -188,7 +197,20 @@ describe('资源详情页', () => {
     expect(wrapper.text()).toContain('已安装')
   })
 
-  it('无 Agent 记录的主机不显示控制入口与状态', async () => {
+  it('详情独立展示云主机运行状态、采集时间与 Agent 状态', async () => {
+    const detail = makeDetail()
+    hostApi.detail.mockResolvedValue({
+      ...detail,
+      host: { ...detail.host, powerStatus: 'starting', powerStatusAt: '2026-12-17T09:00:00Z', agentStatus: 'stopped' }
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    for (const text of ['运行状态', '启动中', '云端采集时间', '2026-12-17', 'Agent 状态', '已停止']) {
+      expect(wrapper.text()).toContain(text)
+    }
+  })
+
+  it('无 Agent 记录显示未安装，不展示控制入口', async () => {
     const detail = makeDetail()
     hostApi.detail.mockResolvedValue({
       ...detail,
@@ -198,7 +220,10 @@ describe('资源详情页', () => {
     await flushPromises()
 
     expect(wrapper.findAll('button').some(b => b.text().includes('Agent 控制'))).toBe(false)
-    expect(wrapper.text()).not.toContain('Agent 状态')
+    expect(wrapper.text()).toContain('Agent 状态')
+    expect(wrapper.text()).toContain('未安装')
+    expect(wrapper.text()).toContain('运行状态')
+    expect(wrapper.text()).not.toContain('已关机')
     expect(wrapper.text()).toContain('SSH')
   })
 

@@ -43,9 +43,10 @@ public class HostController {
     public ApiResponse<PageResult<HostDtos.SummaryResponse>> list(
             @AuthenticationPrincipal TenantAware principal, @PathVariable UUID projectId, @Valid PageQuery page,
             @RequestParam(required = false) String keyword, @RequestParam(required = false) String source,
-            @RequestParam(required = false) UUID appId, @RequestParam(required = false) String tag) {
+            @RequestParam(required = false) UUID appId, @RequestParam(required = false) String tag,
+            @RequestParam(required = false) String powerStatus, @RequestParam(required = false) String agentStatus) {
         PageResult<HostSummary> result = hosts.list(principal.tenantId(), projectId, page, keyword, source, appId,
-                tag);
+                tag, powerStatus, agentStatus);
         return ApiResponse.ok(new PageResult<>(result.items().stream()
                 .map(HostDtos.SummaryResponse::of).toList(), result.total(), result.page(), result.size()));
     }

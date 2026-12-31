@@ -139,6 +139,76 @@ class HostQueryIT extends IntegrationTestBase {
     }
 
     @Test
+    void listAndDetailExposeCloudPublicIps() {
+        Account manager = account("host-public-ips");
+        String project = createProject(manager, "公网地址展示");
+        UUID tenant = manager.tenantId();
+        UUID projectId = UUID.fromString(project);
+        UUID host = insertHost(tenant, projectId, "ecs-pub", "10.2.0.5", "linux", 2, 4, null,
+                "{cloud_api}", "{}", "{}", "{}");
+        insertHost(tenant, projectId, "ecs-priv", "10.2.0.6", "linux", 2, 4, null, "{ssh}", "{}", "{}", "{}");
+        TenantContext.runAs(tenant.toString(), null, () -> jdbc.update(
+                "update host set public_ips = '{47.3.4.5,47.3.4.6}'::inet[] where id = ?", host));
+
+        JsonNode page = call(HttpMethod.GET, hostsPath(project) + "?keyword=ecs-pub", manager.token(), null)
+                .getBody().path("data");
+        assertEquals(1, page.path("total").asInt());
+        JsonNode row = page.path("items").get(0);
+        assertEquals(List.of("47.3.4.5", "47.3.4.6"), ipList(row.path("publicIps")));
+        JsonNode detail = call(HttpMethod.GET, hostsPath(project) + "/" + host, manager.token(), null)
+                .getBody().path("data").path("host");
+        assertEquals(row.path("publicIps"), detail.path("publicIps"));
+
+        JsonNode priv = call(HttpMethod.GET, hostsPath(project) + "?keyword=ecs-priv", manager.token(), null)
+                .getBody().path("data").path("items").get(0);
+        assertTrue(priv.path("publicIps").isEmpty());
+    }
+
+    private static List<String> ipList(JsonNode array) {
+        return java.util.stream.StreamSupport.stream(array.spliterator(), false)
+                .map(JsonNode::asText)
+                .toList();
+    }
+
+    @Test
+    void filtersCurrentCloudAndAgentStatusIndependentlyAcrossPages() {
+        Account manager = account("host-status");
+        String project = createProject(manager, "主机状态");
+        UUID tenant = manager.tenantId();
+        UUID projectId = UUID.fromString(project);
+        UUID host = insertHost(tenant, projectId, "mixed", "10.1.0.8", "linux", 2, 4, null,
+                "{agent,cloud_api}", "{}", "{}", "{}");
+        insertHost(tenant, projectId, "local", "10.1.0.9", "linux", 2, 4, null, "{ssh}", "{}", "{}", "{}");
+        TenantContext.runAs(tenant.toString(), null, () -> {
+            jdbc.update("update host set agent_status = 'installed' where tenant_id = ? and id = ?", tenant, host);
+            String sql = "insert into host_snapshot (id, tenant_id, host_id, source, collected_at, payload)"
+                    + " values (?, ?, ?, ?, now() - (? * interval '1 hour'), ?::jsonb)";
+            jdbc.update(sql, Ids.uuidv7(), tenant, host, "cloud_api", 1, "{\"cloud\":{\"status\":\"SHUTOFF\"}}");
+            jdbc.update(sql, Ids.uuidv7(), tenant, host, "cloud_api", 2, "{\"cloud\":{\"status\":\"ACTIVE\"}}");
+            jdbc.update(sql, Ids.uuidv7(), tenant, host, "agent", 0, "{}");
+        });
+        String path = hostsPath(project);
+        String filter = "?powerStatus=stopped&agentStatus=installed&size=1";
+        JsonNode page = call(HttpMethod.GET, path + filter, manager.token(), null).getBody().path("data");
+        assertEquals(1, page.path("total").asInt());
+        JsonNode row = page.path("items").get(0);
+        assertEquals("stopped", row.path("powerStatus").asText());
+        assertEquals("installed", row.path("agentStatus").asText());
+        assertTrue(row.path("powerStatusAt").isTextual());
+        JsonNode detail = call(HttpMethod.GET, path + "/" + host, manager.token(), null)
+                .getBody().path("data").path("host");
+        assertEquals(row, detail);
+        JsonNode next = call(HttpMethod.GET, path + filter + "&page=2", manager.token(), null)
+                .getBody().path("data");
+        assertEquals(1, next.path("total").asInt());
+        assertTrue(next.path("items").isEmpty());
+        assertEquals(0, call(HttpMethod.GET, path + "?powerStatus=running", manager.token(), null)
+                .getBody().path("data").path("total").asInt());
+        assertEquals(1, call(HttpMethod.GET, path + "?powerStatus=none&agentStatus=none", manager.token(), null)
+                .getBody().path("data").path("total").asInt());
+    }
+
+    @Test
     void lists2000HostsWithFiltersWithinTwoSeconds() {
         Account manager = account("hosts");
         String projectId = createProject(manager, "资源清单项目");

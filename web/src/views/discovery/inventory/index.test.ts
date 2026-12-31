@@ -54,6 +54,7 @@ function makeHost(overrides: Partial<HostSummary> = {}): HostSummary {
     roles: ['database'],
     fieldSources: { os_name: 'ssh', vcpu: 'agent' },
     updatedAt: '2026-12-18T00:00:00Z',
+    powerStatus: 'running',
     ...overrides
   }
 }
@@ -242,6 +243,25 @@ describe('资源清单页', () => {
     expect(panel.text()).toContain('42')
   })
 
+  it('IP 列主从展示云侧公网地址，多个显示 +N', async () => {
+    hostApi.list.mockResolvedValue({
+      items: [
+        makeHost({ publicIps: ['47.1.2.3', '47.1.2.4'] }),
+        makeHost({ id: 'h2', ip: '10.0.0.6', hostname: 'db-02', publicIps: ['47.5.6.7'] }),
+        makeHost({ id: 'h3', ip: '10.0.0.7', hostname: 'db-03' })
+      ],
+      total: 3, page: 1, size: 20
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('公网 47.1.2.3 +1')
+    expect(text).toContain('公网 47.5.6.7')
+    expect(text.match(/公网 /g)?.length).toBe(2)
+    expect(wrapper.findAllComponents({ name: 'ElTooltip' })
+      .some((t) => t.props('content') === '47.1.2.3、47.1.2.4')).toBe(true)
+  })
+
   it('加载主机与筛选项，默认隐藏次要列', async () => {
     const { wrapper } = mountView()
     await flushPromises()
@@ -259,6 +279,10 @@ describe('资源清单页', () => {
     expect(header).toContain('主机名')
     expect(header).toContain('IP')
     expect(header).toContain('操作系统')
+    expect(header).toContain('运行状态')
+    expect(header).toContain('Agent 状态')
+    expect(wrapper.get('.el-table__body').text()).toContain('运行中')
+    expect(wrapper.get('.el-table__body').text()).toContain('已安装')
     expect(header).toContain('标签')
     expect(header).not.toContain('应用')
     expect(header).not.toContain('更新时间')
@@ -273,6 +297,17 @@ describe('资源清单页', () => {
 
     const group = wrapper.findAllComponents({ name: 'ElCheckboxGroup' })[0]
     expect(group).toBeTruthy()
+    const defaults = group.props('modelValue') as string[]
+    for (const key of ['powerStatus', 'agentStatus']) {
+      group.vm.$emit('update:modelValue', defaults.filter(name => name !== key))
+      await flushPromises()
+      const header = wrapper.get('.el-table__header').text()
+      expect(header.includes('运行状态')).toBe(key !== 'powerStatus')
+      expect(header.includes('Agent 状态')).toBe(key !== 'agentStatus')
+    }
+    group.vm.$emit('update:modelValue', defaults)
+    await flushPromises()
+    expect(wrapper.get('.el-table__header').text()).toContain('Agent 状态')
     group.vm.$emit('update:modelValue', ['hostname', 'ip', 'os', 'spec', 'roles', 'sources', 'tags', 'app'])
     await flushPromises()
 
@@ -288,6 +323,8 @@ describe('资源清单页', () => {
     selects[0].vm.$emit('update:modelValue', 'agent')
     selects[1].vm.$emit('update:modelValue', 'a1')
     selects[2].vm.$emit('update:modelValue', '闲置')
+    selects[3].vm.$emit('update:modelValue', 'stopped')
+    selects[4].vm.$emit('update:modelValue', 'none')
     await flushPromises()
 
     await button(wrapper, '查询').trigger('click')
@@ -299,9 +336,31 @@ describe('资源清单页', () => {
       keyword: 'db',
       source: 'agent',
       appId: 'a1',
-      tag: '闲置'
+      tag: '闲置',
+      powerStatus: 'stopped',
+      agentStatus: 'none'
     })
 
+    await button(wrapper, '重置').trigger('click')
+    await flushPromises()
+    expect(hostApi.list).toHaveBeenLastCalledWith('p1', { page: 1, size: 20 })
+  })
+
+  it('筛选状态保持到下一页，重置回第一页', async () => {
+    hostApi.list.mockResolvedValue({ items: [makeHost({ powerStatus: 'stopped', agentStatus: 'stopped' })], total: 45 })
+    const { wrapper } = mountView()
+    await flushPromises()
+    const selects = wrapper.findAllComponents({ name: 'ElSelect' })
+    selects.find(s => s.props('placeholder') === '运行状态')?.vm.$emit('update:modelValue', 'stopped')
+    selects.find(s => s.props('placeholder') === 'Agent 状态')?.vm.$emit('update:modelValue', 'stopped')
+    await button(wrapper, '查询').trigger('click')
+    await flushPromises()
+    wrapper.getComponent({ name: 'ElPagination' }).vm.$emit('current-change', 2)
+    await flushPromises()
+    expect(hostApi.list).toHaveBeenLastCalledWith('p1', { page: 2, size: 20, powerStatus: 'stopped', agentStatus: 'stopped' })
+    const body = wrapper.get('.el-table__body').text()
+    expect(body).toContain('已关机')
+    expect(body.match(/已停止/g)).toHaveLength(1)
     await button(wrapper, '重置').trigger('click')
     await flushPromises()
     expect(hostApi.list).toHaveBeenLastCalledWith('p1', { page: 1, size: 20 })

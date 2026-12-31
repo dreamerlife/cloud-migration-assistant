@@ -440,3 +440,59 @@ func TestHostKeyVerificationSecureDefaultAndConfiguration(t *testing.T) {
 	}
 	waitFor(t, func() bool { return target.activeConns.Load() == 0 }, "connections should be closed")
 }
+
+func TestTrustSSHHostTakesEffectWithoutRestart(t *testing.T) {
+	target := startTestSSHServer(t, "user", "pass", nil)
+	path := writeKnownHosts(t)
+	provider := &mapCredentials{creds: map[string]Credential{
+		"cred": {Type: CredentialSSHPassword, Username: "user", Secret: []byte("pass")},
+	}}
+	c := New(Options{KnownHostsPath: path, Credentials: provider})
+	req := executor.Request{Target: target.addr(), CredentialAlias: "cred"}
+	if _, err := c.Open(context.Background(), req); !errors.Is(err, executor.ErrSSHHostUnknown) {
+		t.Fatalf("unknown host = %v", err)
+	}
+	key := target.hostKey.PublicKey()
+	fp := ssh.FingerprintSHA256(key)
+	other := startTestSSHServer(t, "user", "pass", nil)
+	otherKey := other.hostKey.PublicKey()
+	badFP := ssh.FingerprintSHA256(otherKey)
+	if err := TrustSSHHost(path, target.addr(), badFP, ""); err == nil {
+		t.Fatal("incorrect fingerprint accepted")
+	}
+	for range 2 {
+		if err := TrustSSHHost(path, target.addr(), fp, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if target.authCount.Load() != 0 {
+		t.Fatal("unexpected authentication during verification")
+	}
+	if data, err := os.ReadFile(path); err != nil || strings.Count(string(data), knownhosts.Normalize(target.addr())) != 1 {
+		t.Fatalf("unexpected known_hosts %q: %v", data, err)
+	}
+	session, err := c.Open(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = session.Close()
+	pub := filepath.Join(t.TempDir(), "host.pub")
+	if err := os.WriteFile(pub, ssh.MarshalAuthorizedKey(otherKey), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := TrustSSHHost(path, target.addr(), badFP, pub); !errors.Is(err, executor.ErrSSHHostChanged) {
+		t.Fatalf("conflicting key = %v", err)
+	}
+	if err := TrustSSHHost(path, "*.internal", badFP, pub); err == nil {
+		t.Fatal("wildcard accepted")
+	}
+	if err := TrustSSHHost(path, "jump.internal", badFP, pub); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(knownhosts.Line([]string{target.addr()}, otherKey)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Open(context.Background(), req); !errors.Is(err, executor.ErrSSHHostChanged) {
+		t.Fatalf("changed key = %v", err)
+	}
+}

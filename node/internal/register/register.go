@@ -17,12 +17,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	"cma/node/internal/certkit"
+	"cma/node/internal/config"
 )
 
 // DefaultTimeout 注册请求超时。
@@ -39,8 +38,12 @@ type Options struct {
 	Token string
 	// Name 节点名称，最长 64 字符。
 	Name string
-	// AgentAdvertiseAddr 供 Agent 接入的可达地址 host:port；为空时不写入节点配置。
+	// Mode 用于注册前准备；最终模式以控制台签发结果为准。
+	Mode string
+	// AgentAdvertiseAddr 供 Agent 接入的可达地址 host:port。
 	AgentAdvertiseAddr string
+	// AgentInstallInsecure 仅用于 Linux Agent 下载，独立于节点注册校验。
+	AgentInstallInsecure bool
 	// ConfigPath 节点配置文件路径（默认 /etc/cma/node.yaml）。
 	ConfigPath string
 	// DataDir 证书与数据目录（默认 /var/lib/cma）。
@@ -61,13 +64,14 @@ type Options struct {
 
 // Result 注册结果。
 type Result struct {
-	NodeID    string
-	Mode      string
-	CertFile  string
-	KeyFile   string
-	CAFile    string
-	Config    string
-	ExpiresAt time.Time
+	AgentAdvertiseAddr string
+	NodeID             string
+	Mode               string
+	CertFile           string
+	KeyFile            string
+	CAFile             string
+	Config             string
+	ExpiresAt          time.Time
 }
 
 type registerRequest struct {
@@ -100,6 +104,12 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	if opts.GRPCAddr != "" {
 		consoleAddr = opts.GRPCAddr
+	}
+	if opts.Mode != "migrate" && opts.AgentAdvertiseAddr == "" {
+		opts.AgentAdvertiseAddr = config.DetectAgentAddress(ctx, consoleAddr, opts.Proxy)
+		if opts.AgentAdvertiseAddr == "" {
+			return nil, errors.New("无法确定 Agent 接入地址，请指定 --agent-advertise-addr host:port 后重试")
+		}
 	}
 	if strings.HasPrefix(endpoint, "http://") {
 		opts.warn("注册令牌将经明文 HTTP 提交，生产环境应通过 HTTPS 访问控制台")
@@ -160,6 +170,13 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, fmt.Errorf("parse certificate expiry %q: %w", parsed.Data.ExpiresAt, err)
 	}
 
+	if opts.Mode != "" && parsed.Data.Mode != opts.Mode {
+		return nil, errors.New("节点模式与注册令牌不匹配，请使用对应模式的注册命令")
+	}
+	opts.Mode = parsed.Data.Mode
+	if opts.Mode != "collect" {
+		opts.AgentAdvertiseAddr = ""
+	}
 	certPEM := []byte(parsed.Data.CertificatePem)
 	keyPEM, err := certkit.EncodeKey(key)
 	if err != nil {
@@ -186,24 +203,30 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 
-	config := renderConfig(parsed.Data.NodeID, consoleAddr, certFile, keyFile, caFile, opts)
-	if err := writeConfig(opts.ConfigPath, config); err != nil {
+	opts.Console = req.URL.Scheme + "://" + req.URL.Host
+	content := renderConfig(parsed.Data.NodeID, consoleAddr, certFile, keyFile, caFile, opts)
+	if err := writeConfig(opts.ConfigPath, content, opts.Mode); err != nil {
 		return nil, err
 	}
 
 	return &Result{
-		NodeID:    parsed.Data.NodeID,
-		Mode:      parsed.Data.Mode,
-		CertFile:  certFile,
-		KeyFile:   keyFile,
-		CAFile:    caFile,
-		Config:    opts.ConfigPath,
-		ExpiresAt: expiresAt,
+		AgentAdvertiseAddr: opts.AgentAdvertiseAddr,
+		NodeID:             parsed.Data.NodeID,
+		Mode:               parsed.Data.Mode,
+		CertFile:           certFile,
+		KeyFile:            keyFile,
+		CAFile:             caFile,
+		Config:             opts.ConfigPath,
+		ExpiresAt:          expiresAt,
 	}, nil
 }
 
 // normalized 返回补齐默认值后的副本。
 func (o Options) normalized() Options {
+	o.AgentAdvertiseAddr = strings.TrimSpace(o.AgentAdvertiseAddr)
+	if o.Mode != "migrate" && o.AgentAdvertiseAddr == "" {
+		o.AgentAdvertiseAddr = strings.TrimSpace(os.Getenv("CMA_NODE_AGENT_ADVERTISE_ADDR"))
+	}
 	if o.ConfigPath == "" {
 		o.ConfigPath = "/etc/cma/node.yaml"
 	}
@@ -211,17 +234,6 @@ func (o Options) normalized() Options {
 		o.DataDir = "/var/lib/cma"
 	}
 	return o
-}
-
-// adveriseAddrPattern 限制 Agent 接入地址为 host:port，避免非法字符写入节点配置。
-var advertiseAddrPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:[0-9]{1,5}$`)
-
-func validAgentAdvertiseAddr(addr string) bool {
-	if !advertiseAddrPattern.MatchString(addr) {
-		return false
-	}
-	port, err := strconv.Atoi(addr[strings.LastIndex(addr, ":")+1:])
-	return err == nil && port >= 1 && port <= 65535
 }
 
 func (o Options) warn(format string, args ...any) {
@@ -233,6 +245,14 @@ func (o Options) warn(format string, args ...any) {
 }
 
 func (o Options) validate() error {
+	if o.Mode != "" && o.Mode != "collect" && o.Mode != "migrate" {
+		return errors.New("节点模式必须为 collect 或 migrate")
+	}
+	for _, v := range []string{o.GRPCAddr, o.DataDir, o.ConfigPath, o.Proxy} {
+		if strings.ContainsAny(v, "\r\n") {
+			return errors.New("节点配置参数不能包含换行")
+		}
+	}
 	if strings.TrimSpace(o.Console) == "" {
 		return errors.New("console address is required")
 	}
@@ -246,7 +266,7 @@ func (o Options) validate() error {
 	if len([]rune(name)) > 64 {
 		return errors.New("node name must not exceed 64 characters")
 	}
-	if addr := strings.TrimSpace(o.AgentAdvertiseAddr); addr != "" && !validAgentAdvertiseAddr(addr) {
+	if addr := strings.TrimSpace(o.AgentAdvertiseAddr); addr != "" && !config.ValidAgentAdvertiseAddr(addr) {
 		return errors.New("agent advertise address must be host:port")
 	}
 	return nil
@@ -332,9 +352,14 @@ func renderConfig(nodeID, consoleAddr, certFile, keyFile, caFile string, opts Op
 	fmt.Fprintf(&b, "key: %s\n", keyFile)
 	fmt.Fprintf(&b, "ca: %s\n", caFile)
 	fmt.Fprintf(&b, "data_dir: %s\n", opts.DataDir)
-	b.WriteString("agent_listen: :8443\n")
-	if advertise := strings.TrimSpace(opts.AgentAdvertiseAddr); advertise != "" {
-		fmt.Fprintf(&b, "agent_advertise_addr: %s\n", advertise)
+	if opts.Mode == "collect" {
+		fmt.Fprintf(&b, "ssh_known_hosts: %s\n", config.DefaultKnownHosts(opts.ConfigPath))
+		b.WriteString("agent_listen: :8443\n")
+		fmt.Fprintf(&b, "agent_advertise_addr: %s\n", opts.AgentAdvertiseAddr)
+		fmt.Fprintf(&b, "agent_install_console: %s\n", opts.Console)
+		if opts.AgentInstallInsecure {
+			b.WriteString("agent_install_insecure: true\n")
+		}
 	}
 	if proxy := strings.TrimSpace(opts.Proxy); proxy != "" {
 		fmt.Fprintf(&b, "https_proxy: %s\n", proxy)
@@ -342,10 +367,15 @@ func renderConfig(nodeID, consoleAddr, certFile, keyFile, caFile string, opts Op
 	return b.String()
 }
 
-func writeConfig(path, content string) error {
+func writeConfig(path, content, mode string) error {
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create config dir %s: %w", dir, err)
+		}
+	}
+	if mode == "collect" {
+		if err := config.EnsureKnownHosts(config.DefaultKnownHosts(path)); err != nil {
+			return fmt.Errorf("初始化 SSH 主机信任文件失败: %w", err)
 		}
 	}
 	if err := certkit.WriteFileAtomic(path, []byte(content), 0o600); err != nil {

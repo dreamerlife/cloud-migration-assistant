@@ -3,6 +3,7 @@ package com.cma.discovery.infra;
 import com.cma.discovery.domain.HostDetail;
 import com.cma.discovery.domain.HostFilter;
 import com.cma.discovery.domain.HostFilterOptions;
+import com.cma.discovery.domain.HostPowerStatus;
 import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.HostSummary;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -59,7 +60,7 @@ class JdbcHostQueryRepositoryTest {
                 any(Object[].class))).thenReturn(List.of(summary()));
 
         List<HostSummary> rows = repository.findPage(TENANT, PROJECT,
-                new HostFilter("50%_x\\", HostSource.SSH, APP, "闲置"), 20, 10);
+                new HostFilter("50%_x\\", HostSource.SSH, APP, "闲置", null, null), 20, 10);
 
         assertEquals(1, rows.size());
         verify(jdbc).query(contains("h.hostname ilike ? escape '\\'"), any(RowMapper.class), eq(TENANT), eq(PROJECT),
@@ -72,11 +73,32 @@ class JdbcHostQueryRepositoryTest {
         when(jdbc.queryForObject(contains("select count(*) from host h"), eq(Long.class), any(Object[].class)))
                 .thenReturn(42L);
 
-        long total = repository.count(TENANT, PROJECT, new HostFilter("db", null, null, null));
+        long total = repository.count(TENANT, PROJECT, new HostFilter("db", null, null, null, null, null));
 
         assertEquals(42L, total);
         verify(jdbc).queryForObject(contains("select count(*) from host h"), eq(Long.class), eq(TENANT), eq(PROJECT),
                 eq("%db%"), eq("%db%"), eq("%db%"));
+    }
+
+    @Test
+    void filtersLatestCloudAndAgentStateBeforePaginationAndCount() {
+        HostFilter filter = new HostFilter(null, null, null, null, HostPowerStatus.STOPPED, "installed");
+        repository.findPage(TENANT, PROJECT, filter, 20, 10);
+        repository.count(TENANT, PROJECT, filter);
+        String predicate = "cloud.raw_status in (?,?) and h.agent_status = ?";
+        verify(jdbc).query(contains(predicate), any(RowMapper.class), eq(TENANT), eq(PROJECT),
+                eq("stopped"), eq("shutoff"), eq("installed"), eq(10), eq(20L));
+        verify(jdbc).queryForObject(contains(predicate), eq(Long.class), eq(TENANT), eq(PROJECT),
+                eq("stopped"), eq("shutoff"), eq("installed"));
+    }
+
+    @Test
+    void filtersMissingStatesSeparatelyFromUnknownStates() {
+        repository.count(TENANT, PROJECT, new HostFilter(null, null, null, null, HostPowerStatus.NONE, "none"));
+        verify(jdbc).queryForObject(contains("cloud.raw_status is null and h.agent_status is null"),
+                eq(Long.class), eq(TENANT), eq(PROJECT));
+        repository.count(TENANT, PROJECT, new HostFilter(null, null, null, null, HostPowerStatus.UNKNOWN, null));
+        verify(jdbc).queryForObject(contains("cloud.raw_status not in ("), eq(Long.class), any(Object[].class));
     }
 
     @Test

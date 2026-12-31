@@ -602,6 +602,11 @@ public class AgentInstallService {
             if (h.hostname() != null && !h.hostname().isBlank()) {
                 map.put(h.hostname().trim().toLowerCase(Locale.ROOT), h);
             }
+            for (String publicIp : h.publicIps()) {
+                if (publicIp != null && !publicIp.isBlank()) {
+                    map.put(publicIp.trim().toLowerCase(Locale.ROOT), h);
+                }
+            }
         }
         return map;
     }

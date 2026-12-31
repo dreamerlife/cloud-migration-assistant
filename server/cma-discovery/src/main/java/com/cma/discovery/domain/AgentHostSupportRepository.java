@@ -11,7 +11,17 @@ import java.util.UUID;
  */
 public interface AgentHostSupportRepository {
 
-    record KnownHost(UUID id, String ip, String hostname, String osName, String osVersion, boolean agentFallback) {
+    record KnownHost(UUID id, String ip, String hostname, String osName, String osVersion, boolean agentFallback,
+                     List<String> publicIps) {
+
+        public KnownHost {
+            publicIps = publicIps == null ? List.of() : List.copyOf(publicIps);
+        }
+
+        /** 兼容历史构造：无云侧公网地址。 */
+        public KnownHost(UUID id, String ip, String hostname, String osName, String osVersion, boolean agentFallback) {
+            this(id, ip, hostname, osName, osVersion, agentFallback, List.of());
+        }
     }
 
     /** 主机当前 Agent 状态及最近上报/控制时间；未安装过 Agent 时字段为空。 */

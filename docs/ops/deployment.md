@@ -79,7 +79,7 @@ V25 变更成员列的名称和类型，旧版控制台无法读取新结构。�
 - GitHub Environment `production` 配置变量 `AWS_ROLE_ARN`、`AWS_REGION`、`EC2_INSTANCE_ID`；分支策略限制 `main`。
 - `.github/workflows/deploy.yml` 在 `ci` 对 `main` 成功后触发，将 `docker-compose.app.yml` 与 `deploy-app.sh` 经 SSM 下发到应用主机 `/opt/cma` 执行；支持 `workflow_dispatch` 手动重试/指定 SHA。
 - 应用主机 `.env` 中 `DB_HOST`、`REDIS_HOST`、`MINIO_ENDPOINT` 指向中间件主机内网 IP；中间件主机 `.env` 设置 `CMA_MIDDLEWARE_BIND_IP`，端口只对应用主机安全组/内网开放，不暴露公网。
-- Agent 一键安装（`CMA_AGENT_*`）：`deploy-app.sh` 在 `CMA_AGENT_DEFAULT_CONSOLE_URL` 为空时按 EC2 公网域名（无则公网 IP）写入 `https://<host>`；采集节点可达地址写入 `CMA_AGENT_DEFAULT_SERVER_ADDR=<节点可达地址>:8443`（多节点或跨网络环境按实际组织，页面表单可修改）；控制台为自签证书时设置 `CMA_AGENT_DEFAULT_INSECURE=true`，生成命令附带 `curl -k` 与 `--insecure`。节点侧批量下发需在 `node.yaml` 配置 `agent_server_addr`、`agent_install_console` 与（自签时）`agent_install_insecure: true`。
+- Agent 一键安装（`CMA_AGENT_*`）：`deploy-app.sh` 在 `CMA_AGENT_DEFAULT_CONSOLE_URL` 为空时按 EC2 公网域名（无则公网 IP）写入 `https://<host>`；采集节点可达地址写入 `CMA_AGENT_DEFAULT_SERVER_ADDR=<节点可达地址>:8443`（多节点或跨网络环境按实际组织，页面表单可修改）；控制台为自签证书时设置 `CMA_AGENT_DEFAULT_INSECURE=true`，生成命令附带 `curl -k` 与 `--insecure`。批量下发使用注册时自动保存的 Agent 接入地址和控制台 Web 地址。Linux Agent 批量下载跳过校验需单独选择。
 - 应用主机首次部署前需准备 `.env`、自签或正式 TLS 证书 `certs/tls.crt`/`tls.key` 与节点 CA `data/console/ca`；SSM 角色须附加 `AmazonSSMManagedInstanceCore`。
 - `deploy-app.sh` 每次部署用节点 CA 自动签发节点 gRPC 服务端证书到 `certs/node-tls/`（SAN 覆盖 `CMA_NODE_PUBLIC_GRPC_ADDR` 与 EC2 公/私网地址），并在 `.env` 启用 `GRPC_TLS_ENABLED=true`；节点连接报 `tls: first record does not look like a TLS handshake` 时先检查部署日志与 `certs/node-tls`（见 `deploy/aws/README.md`）。
 - 部署失败时 `deploy-app.sh` 自动恢复上一 `CMA_VERSION` 并重新启动；Flyway 已执行新迁移时回滚旧应用镜像可能不兼容新 schema，需按迁移兼容策略处理。
@@ -89,7 +89,7 @@ V25 变更成员列的名称和类型，旧版控制台无法读取新结构。�
 控制台「采集任务 → 采集节点」页由交付工程师生成注册命令（权限码 `TASK`），复制到客户服务器执行即可：
 
 1. 确认客户服务器能访问控制台 HTTPS 地址（REST 与安装包下载）及 gRPC 端口（默认 9090，mTLS）。私有化 compose 已暴露 `${CMA_NODE_GRPC_PORT:-9090}:9090`；把节点可达的地址写入 `CMA_NODE_PUBLIC_GRPC_ADDR`，页面生成命令时据此填 `--grpc-addr`。
-2. 在页面选择节点模式（采集 / 迁移）、填写节点名称，按需填写「Agent 接入地址」（私有化环境填内网可达地址，公网采集填公网 IP 或域名:8443，格式 `host:8443`；会写入节点 `/etc/cma/node.yaml` 的 `agent_advertise_addr` 并用于后续一键安装命令预填），确认接入地址后生成命令。**注册令牌只显示一次，24 小时内单次有效。**控制台使用自签证书时勾选「跳过校验」（仅跳过下载与注册阶段控制台 Web 证书校验，不影响 8443 的 TLS/mTLS）。
+2. 在页面选择节点模式（采集 / 迁移）、填写节点名称，采集模式的「Agent 接入地址」默认自动探测，多网卡或 NAT 时填写目标可达的 `host:port`，批量下发和一键命令共用，确认接入地址后生成命令。**注册令牌只显示一次，24 小时内单次有效。**控制台使用自签证书时勾选「节点安装与注册时跳过校验」（仅跳过下载与注册阶段控制台 Web 证书校验，不影响 8443 的 TLS/mTLS）。
 3. 在客户服务器执行命令：命令从控制台下载并校验 `cma-node`（Linux amd64 / arm64），安装到 `/usr/local/bin/cma-node`，在节点本地生成私钥并完成注册，随后安装并启动 systemd 服务 `cma-node.service`（按所选模式执行 `--mode collect|migrate`，`Restart=always`，日志 `journalctl -u cma-node -f`）；无 systemd 时打印手动启动命令。节点主机需要 `curl`、`sudo`（或 root）与 `sha256sum`/`shasum`。
 4. 节点上线后列表 5 秒内自动刷新（SSE）；注销节点会立即吊销证书并断开其长连接。
 

@@ -24,19 +24,38 @@ export interface HostSummary {
   roles: string[]
   fieldSources: Record<string, string>
   updatedAt: string
+  powerStatus?: HostPowerStatus
+  powerStatusAt?: string | null
   /** 当前 Agent 状态（与历史来源 sources 解耦）：installed / stopped / uninstalled；未安装为空 */
   agentStatus?: HostAgentStatus | null
   agentLastSeenAt?: string | null
   agentControlAt?: string | null
+  /** 云侧公网地址（EIP/固定公网 IP），仅云 API 同步刷新；旧接口无此字段时按空处理 */
+  publicIps?: string[]
+}
+
+export type HostPowerStatus = NonNullable<components['schemas']['SummaryResponse']['powerStatus']>
+
+export const HOST_POWER_STATUS_LABEL: Record<HostPowerStatus, string> = {
+  running: '运行中',
+  stopped: '已关机',
+  starting: '启动中',
+  stopping: '关机中',
+  restarting: '重启中',
+  creating: '创建中',
+  error: '异常',
+  unknown: '未知',
+  none: '无数据'
 }
 
 export type HostAgentStatus = 'installed' | 'stopped' | 'uninstalled'
 export type HostAgentState = HostAgentStatus | 'none'
 
-export const HOST_AGENT_STATUS_LABEL: Record<string, string> = {
+export const HOST_AGENT_STATUS_LABEL: Record<HostAgentState, string> = {
   installed: '已安装',
   stopped: '已停止',
-  uninstalled: '已卸载'
+  uninstalled: '已卸载',
+  none: '未安装'
 }
 
 /** 当前 Agent 状态：旧接口无 agentStatus 时仅以 sources 兼容历史 Agent 主机 */
@@ -44,7 +63,7 @@ export function hostAgentState(host: Pick<HostSummary, 'agentStatus' | 'sources'
   if (host.agentStatus === 'installed' || host.agentStatus === 'stopped' || host.agentStatus === 'uninstalled') {
     return host.agentStatus
   }
-  return host.sources.includes('agent') ? 'installed' : 'none'
+  return host.agentStatus === undefined && host.sources.includes('agent') ? 'installed' : 'none'
 }
 
 /** 控制入口禁用原因；空串表示可控制 */
@@ -141,6 +160,8 @@ export interface HostQueryParams {
   source?: string
   appId?: string
   tag?: string
+  powerStatus?: HostPowerStatus
+  agentStatus?: HostAgentState
 }
 
 export const HOST_SOURCE_LABEL: Record<string, string> = {

@@ -1226,9 +1226,9 @@ export interface components {
             failed?: number;
             /** Format: int32 */
             skipped?: number;
-            status?: string;
             /** Format: int32 */
             total?: number;
+            status?: string;
         };
         TaskResponse: {
             /** Format: uuid */
@@ -1271,6 +1271,8 @@ export interface components {
             credentialAlias: string;
             /** Format: int32 */
             perfDays?: number;
+            /** Format: uuid */
+            sourceTaskId?: string;
         };
         InstallTokenRequest: {
             /** Format: uuid */
@@ -1597,6 +1599,11 @@ export interface components {
             agentLastSeenAt?: string;
             /** Format: date-time */
             agentControlAt?: string;
+            /** @enum {string} */
+            powerStatus?: "running" | "stopped" | "starting" | "stopping" | "restarting" | "creating" | "error" | "unknown" | "none";
+            /** Format: date-time */
+            powerStatusAt?: string;
+            publicIps?: string[];
         };
         ApiResponseDetailResponse: {
             /** Format: int32 */
@@ -2997,6 +3004,8 @@ export interface operations {
                 source?: string;
                 appId?: string;
                 tag?: string;
+                powerStatus?: string;
+                agentStatus?: string;
             };
             header?: never;
             path: {

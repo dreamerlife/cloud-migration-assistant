@@ -3,11 +3,16 @@ package com.cma.discovery.infra;
 import com.cma.discovery.domain.AgentHostSupportRepository;
 import com.cma.discovery.domain.AgentOsSupport;
 import com.cma.discovery.domain.AgentStatus;
+import com.cma.discovery.domain.IpAddresses;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -30,7 +35,8 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
     @Override
     public List<KnownHost> findByProject(UUID tenantId, UUID projectId) {
         return jdbc.query(
-                "select id, host(ip) as ip_text, hostname, os_name, os_version, agent_fallback"
+                "select id, host(ip) as ip_text, hostname, os_name, os_version, agent_fallback,"
+                        + " (select array_agg(host(pub)) from unnest(host.public_ips) pub) as public_ips"
                         + " from host where tenant_id = ? and project_id = ?",
                 (rs, rowNum) -> new KnownHost(
                         rs.getObject("id", UUID.class),
@@ -38,8 +44,28 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
                         rs.getString("hostname"),
                         rs.getString("os_name"),
                         rs.getString("os_version"),
-                        rs.getBoolean("agent_fallback")),
+                        rs.getBoolean("agent_fallback"),
+                        readStringArray(rs, "public_ips")),
                 tenantId, projectId);
+    }
+
+    private static List<String> readStringArray(ResultSet rs, String column) throws SQLException {
+        List<String> values = new ArrayList<>();
+        Array array = rs.getArray(column);
+        if (array == null) {
+            return values;
+        }
+        try {
+            Object[] items = (Object[]) array.getArray();
+            for (Object item : items) {
+                if (item != null && !item.toString().isBlank()) {
+                    values.add(item.toString());
+                }
+            }
+        } finally {
+            array.free();
+        }
+        return values;
     }
 
     @Override
@@ -62,7 +88,9 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
             }
             boolean ipMatch = h.ip() != null && targetSet.contains(h.ip().trim().toLowerCase());
             boolean nameMatch = h.hostname() != null && targetSet.contains(h.hostname().trim().toLowerCase());
-            if (ipMatch || nameMatch) {
+            boolean publicIpMatch = h.publicIps().stream()
+                    .anyMatch(ip -> targetSet.contains(ip.trim().toLowerCase()));
+            if (ipMatch || nameMatch || publicIpMatch) {
                 count++;
             }
         }
@@ -80,7 +108,19 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
                         + " and (host(ip) = ? or lower(hostname) = lower(?)) limit 1",
                 (rs, rowNum) -> rs.getObject("id", UUID.class),
                 tenantId, projectId, value, value);
-        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+        if (!rows.isEmpty()) {
+            return Optional.of(rows.get(0));
+        }
+        // 公网 IP 目标：回退按云侧公网地址匹配（仅 IP 字面量，避免主机名触发 inet 转换错误）
+        if (!IpAddresses.isIpLiteral(value)) {
+            return Optional.empty();
+        }
+        List<UUID> byPublicIp = jdbc.query(
+                "select id from host where tenant_id = ? and project_id = ? and public_ips @> array[?::inet]"
+                        + " order by updated_at desc, id desc limit 1",
+                (rs, rowNum) -> rs.getObject("id", UUID.class),
+                tenantId, projectId, IpAddresses.normalizeIp(value));
+        return byPublicIp.isEmpty() ? Optional.empty() : Optional.of(byPublicIp.get(0));
     }
 
     @Override

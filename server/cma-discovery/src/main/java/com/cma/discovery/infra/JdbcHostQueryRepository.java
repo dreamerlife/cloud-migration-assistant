@@ -3,6 +3,7 @@ package com.cma.discovery.infra;
 import com.cma.discovery.domain.HostDetail;
 import com.cma.discovery.domain.HostFilter;
 import com.cma.discovery.domain.HostFilterOptions;
+import com.cma.discovery.domain.HostPowerStatus;
 import com.cma.discovery.domain.HostQueryRepository;
 import com.cma.discovery.domain.HostSummary;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -17,6 +18,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -32,11 +34,20 @@ import java.util.UUID;
 @Repository
 public class JdbcHostQueryRepository implements HostQueryRepository {
 
+    // 先取最新云快照再判定状态，避免旧状态命中筛选或被其他来源的快照遮盖。
+    private static final String LATEST_CLOUD = " left join lateral ("
+            + "select nullif(lower(btrim(s.payload->'cloud'->>'status')), '') as raw_status, s.collected_at"
+            + " from host_snapshot s where s.tenant_id = h.tenant_id and s.host_id = h.id and s.source = 'cloud_api'"
+            + " order by s.collected_at desc, s.id desc limit 1) cloud on true";
+    private static final List<String> KNOWN_CLOUD_VALUES = Arrays.stream(HostPowerStatus.values())
+            .flatMap(status -> status.cloudValues().stream()).toList();
     private static final String SUMMARY_SELECT = "select h.id, h.project_id, host(h.ip) as ip, h.hostname,"
             + " h.os_name, h.os_version, h.vcpu, h.mem_gb, h.app_id, a.name as app_name, h.sources, h.flags,"
             + " h.roles, h.field_sources::text as field_sources, h.updated_at,"
-            + " h.agent_status, h.agent_last_seen_at, h.agent_control_at"
-            + " from host h left join application a on a.id = h.app_id and a.tenant_id = h.tenant_id";
+            + " h.agent_status, h.agent_last_seen_at, h.agent_control_at, cloud.raw_status, cloud.collected_at as power_status_at,"
+            + " (select array_agg(host(pub)) from unnest(h.public_ips) pub) as public_ips"
+            + " from host h left join application a on a.id = h.app_id and a.tenant_id = h.tenant_id"
+            + LATEST_CLOUD;
     private static final String COUNT_SELECT = "select count(*) from host h";
     private static final TypeReference<Map<String, String>> STRING_MAP = new TypeReference<>() {};
     private static final TypeReference<Map<String, Object>> OBJECT_MAP = new TypeReference<>() {};
@@ -62,7 +73,8 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
     @Override
     public long count(UUID tenantId, UUID projectId, HostFilter filter) {
         SqlParts parts = filterWhere(tenantId, projectId, filter);
-        Long total = jdbc.queryForObject(COUNT_SELECT + parts.where(), Long.class, parts.params().toArray());
+        String join = filter != null && filter.powerStatus() != null ? LATEST_CLOUD : "";
+        Long total = jdbc.queryForObject(COUNT_SELECT + join + parts.where(), Long.class, parts.params().toArray());
         return total == null ? 0 : total;
     }
 
@@ -152,6 +164,22 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
                 where.append(" and ? = any(h.flags)");
                 params.add(filter.tag());
             }
+            HostPowerStatus power = filter.powerStatus();
+            if (power == HostPowerStatus.NONE) {
+                where.append(" and cloud.raw_status is null");
+            } else if (power != null) {
+                boolean unknown = power == HostPowerStatus.UNKNOWN;
+                List<String> values = unknown ? KNOWN_CLOUD_VALUES : power.cloudValues();
+                where.append(unknown ? " and cloud.raw_status not in (" : " and cloud.raw_status in (")
+                        .append(String.join(",", Collections.nCopies(values.size(), "?"))).append(")");
+                params.addAll(values);
+            }
+            if (HostFilter.NO_AGENT.equals(filter.agentStatus())) {
+                where.append(" and h.agent_status is null");
+            } else if (filter.agentStatus() != null) {
+                where.append(" and h.agent_status = ?");
+                params.add(filter.agentStatus());
+            }
         }
         return new SqlParts(where.toString(), params);
     }
@@ -175,7 +203,10 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
                 instant(rs.getTimestamp("updated_at")),
                 rs.getString("agent_status"),
                 instant(rs.getTimestamp("agent_last_seen_at")),
-                instant(rs.getTimestamp("agent_control_at")));
+                instant(rs.getTimestamp("agent_control_at")),
+                HostPowerStatus.fromCloud(rs.getString("raw_status")),
+                instant(rs.getTimestamp("power_status_at")),
+                readStringArray(rs, "public_ips"));
     }
 
     private static List<String> readStringArray(ResultSet rs, String column) throws SQLException {
