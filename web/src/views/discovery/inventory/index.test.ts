@@ -243,6 +243,25 @@ describe('资源清单页', () => {
     expect(panel.text()).toContain('42')
   })
 
+  it('IP 列主从展示云侧公网地址，多个显示 +N', async () => {
+    hostApi.list.mockResolvedValue({
+      items: [
+        makeHost({ publicIps: ['47.1.2.3', '47.1.2.4'] }),
+        makeHost({ id: 'h2', ip: '10.0.0.6', hostname: 'db-02', publicIps: ['47.5.6.7'] }),
+        makeHost({ id: 'h3', ip: '10.0.0.7', hostname: 'db-03' })
+      ],
+      total: 3, page: 1, size: 20
+    })
+    const { wrapper } = mountView()
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('公网 47.1.2.3 +1')
+    expect(text).toContain('公网 47.5.6.7')
+    expect(text.match(/公网 /g)?.length).toBe(2)
+    expect(wrapper.findAllComponents({ name: 'ElTooltip' })
+      .some((t) => t.props('content') === '47.1.2.3、47.1.2.4')).toBe(true)
+  })
+
   it('加载主机与筛选项，默认隐藏次要列', async () => {
     const { wrapper } = mountView()
     await flushPromises()

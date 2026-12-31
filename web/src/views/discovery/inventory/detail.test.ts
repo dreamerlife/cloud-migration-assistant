@@ -129,6 +129,15 @@ describe('资源详情页', () => {
     })
   })
 
+  it('概览展示云侧公网 IP 完整列表', async () => {
+    const detail = makeDetail()
+    hostApi.detail.mockResolvedValue({ ...detail, host: { ...detail.host, publicIps: ['47.1.2.3', '47.1.2.4'] } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('公网 IP')
+    expect(wrapper.text()).toContain('47.1.2.3、47.1.2.4')
+  })
+
   it('Agent 主机展示控制入口和采样异常信息', async () => {
     hostApi.detail.mockResolvedValue({ ...makeDetail(), sampling: {
       status: 'stopped', method: 'winrm', failureCount: 3, failureReason: 'connect_timeout', stopReason: 'agent_takeover'

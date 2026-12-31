@@ -103,7 +103,15 @@
                 <template v-if="column.key === 'hostname'">
                   <el-button link type="primary" @click="openDetail(row)">{{ row.hostname || '—' }}</el-button>
                 </template>
-                <template v-else-if="column.key === 'ip'">{{ row.ip || '—' }}</template>
+                <template v-else-if="column.key === 'ip'">
+                  <div>{{ row.ip || '—' }}</div>
+                  <div v-if="row.publicIps?.length" class="public-ip-sub">
+                    <el-tooltip v-if="row.publicIps.length > 1" :content="row.publicIps.join('、')" placement="top">
+                      <span>公网 {{ row.publicIps[0] }} +{{ row.publicIps.length - 1 }}</span>
+                    </el-tooltip>
+                    <span v-else>公网 {{ row.publicIps[0] }}</span>
+                  </div>
+                </template>
                 <HostStatusTag v-else-if="column.key === 'powerStatus'" :host="row" kind="power" />
                 <HostStatusTag v-else-if="column.key === 'agentStatus'" :host="row" kind="agent" />
                 <template v-else-if="column.key === 'os'">{{ osLabel(row) }}</template>
@@ -667,6 +675,12 @@
     flex-wrap: wrap;
     gap: 4px;
     align-items: center;
+  }
+
+  .public-ip-sub {
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--el-text-color-secondary);
   }
 
   .pagination {
