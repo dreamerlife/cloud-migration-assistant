@@ -53,9 +53,12 @@ testlab-verify:
 	@bash deploy/testlab/verify.sh
 
 proto:
-	@if [ "$(CMA_SKIP_PROTO)" = "1" ]; then echo "跳过协议生成（CMA_SKIP_PROTO=1，使用已有生成代码）"; exit 0; fi
+ifeq ($(CMA_SKIP_PROTO),1)
+	@echo "跳过协议生成（CMA_SKIP_PROTO=1，使用已有生成代码）"
+else
 	@mkdir -p node/internal/pb
 	protoc -I proto --go_out=node --go_opt=module=cma/node --go-grpc_out=node --go-grpc_opt=module=cma/node proto/cma/node/v1/node.proto
+endif
 
 openapi:
 	cd server && mvn -B -q -pl cma-app -am test -Dtest=OpenApiExportTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false -Dopenapi.output=$(CURDIR)/docs/api/openapi.json
