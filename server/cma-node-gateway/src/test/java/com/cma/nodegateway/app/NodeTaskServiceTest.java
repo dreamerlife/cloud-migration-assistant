@@ -122,9 +122,8 @@ class NodeTaskServiceTest {
     }
 
     @Test
-    void agentControlBroadcastsToOnlineCollectNodesAndRequiresOnlineNode() {
-        when(nodes.findByProject(TENANT, PROJECT))
-                .thenReturn(java.util.List.of(node("collect", PROJECT, null)));
+    void agentControlTargetsReportingNodeAndRequiresItOnline() {
+        when(nodes.findById(NODE)).thenReturn(Optional.of(node("collect", PROJECT, null)));
         AtomicReference<ConsoleMessage> sent = new AtomicReference<>();
         sessions.register(new NodeSession(NODE.toString(), "collect", "1.0.0", "cma.node.v1", NOW), () -> { },
                 message -> {
@@ -135,7 +134,7 @@ class NodeTaskServiceTest {
         java.util.UUID controlId = java.util.UUID.randomUUID();
         java.time.Instant issuedAt = java.time.Instant.parse("2026-12-20T02:00:00Z");
         java.time.Instant expiresAt = issuedAt.plusSeconds(120);
-        service.agentControl(TENANT, PROJECT, "10.0.1.4", "stop", controlId, issuedAt, expiresAt);
+        service.agentControl(TENANT, PROJECT, NODE, "10.0.1.4", "stop", controlId, issuedAt, expiresAt);
 
         assertTrue(sent.get().hasAgentControlRequest());
         assertEquals("10.0.1.4", sent.get().getAgentControlRequest().getHostIp());
@@ -146,13 +145,13 @@ class NodeTaskServiceTest {
 
         sessions.close(NODE.toString());
         assertEquals(ErrorCode.NODE_OFFLINE, assertThrows(BizException.class,
-                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "uninstall", controlId, issuedAt, expiresAt))
+                () -> service.agentControl(TENANT, PROJECT, NODE, "10.0.1.4", "uninstall", controlId, issuedAt, expiresAt))
                 .errorCode());
         assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
-                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "reboot", controlId, issuedAt, expiresAt))
+                () -> service.agentControl(TENANT, PROJECT, NODE, "10.0.1.4", "reboot", controlId, issuedAt, expiresAt))
                 .errorCode());
         assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
-                () -> service.agentControl(TENANT, PROJECT, "10.0.1.4", "stop", controlId, issuedAt, issuedAt))
+                () -> service.agentControl(TENANT, PROJECT, NODE, "10.0.1.4", "stop", controlId, issuedAt, issuedAt))
                 .errorCode());
     }
 

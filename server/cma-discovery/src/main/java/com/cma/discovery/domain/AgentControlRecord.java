@@ -13,6 +13,7 @@ public record AgentControlRecord(
         UUID tenantId,
         UUID projectId,
         UUID hostId,
+        UUID nodeId,
         String hostIp,
         String action,
         String status,

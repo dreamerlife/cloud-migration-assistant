@@ -240,7 +240,16 @@ describe('资源清单页', () => {
     await flushPromises()
     await panel.findAll('button').find(b => b.text() === '详情')!.trigger('click')
     await flushPromises()
-    expect(panel.text()).toContain('42')
+    const dialog = panel.getComponent({ name: 'ElDialog' })
+    expect(dialog.props('modelValue')).toBe(true)
+    expect(document.body.querySelector('.resource-detail')?.textContent).toContain('42')
+    dialog.vm.$emit('close')
+    await flushPromises()
+    expect(document.body.querySelector('.resource-detail')?.textContent).toContain('42')
+    dialog.vm.$emit('closed')
+    await flushPromises()
+    expect(document.body.querySelector('.resource-detail')).toBeNull()
+    wrapper.unmount()
   })
 
   it('IP 列主从展示云侧公网地址，多个显示 +N', async () => {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"runtime"
@@ -100,29 +101,46 @@ func (r LocalCommandRunner) RunBatch(ctx context.Context, commands []string) (ma
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	results := make(map[string]executor.CommandResult, len(commands))
-	// 基础系统和容量字段走本机只读接口，避免为这些高频字段冷启动 CIM。
-	// 保留相同的返回字段，单项不可用时仍由原来的白名单命令采集。
+	// 先读原生数据。整轮使用同一个截止时间，未完成项显式失败，避免再次逐条冷启动。
 	var pending []string
 	for _, cmd := range commands {
-		if err := runCtx.Err(); err != nil {
-			return nil, err
+		results[cmd] = executor.CommandResult{ExitCode: 1}
+		if runCtx.Err() != nil {
+			continue
 		}
-		if cmd == wc.CmdOS || cmd == wc.CmdComputerSystem {
-			if data, err := nativeSystemInfo(cmd); err == nil {
-				results[cmd] = executor.CommandResult{Stdout: data}
-				continue
-			}
+		var data []byte
+		var err error
+		switch cmd {
+		case wc.CmdOS, wc.CmdComputerSystem:
+			data, err = nativeSystemInfo(cmd)
+		case wc.CmdProcess:
+			data, err = nativeProcesses(runCtx)
+		case wc.CmdTCP, wc.CmdUDP:
+			data, err = nativeSockets(runCtx, cmd == wc.CmdTCP)
+		default:
+			pending = append(pending, cmd)
+			continue
 		}
-		pending = append(pending, cmd)
+		if err != nil {
+			pending = append(pending, cmd)
+			continue
+		}
+		results[cmd] = executor.CommandResult{Stdout: data}
 	}
 	for _, chunk := range chunkBatchCommands(pending, maxBatchScriptChars) {
+		if runCtx.Err() != nil {
+			break
+		}
 		parsed, err := runPowerShellBatch(runCtx, chunk)
-		if err != nil {
-			return nil, err
+		for i, result := range parsed {
+			results[chunk[i]] = result
 		}
-		for i, command := range chunk {
-			results[command] = parsed[i]
+		if err != nil && ctx.Err() == nil {
+			log.Printf("agent: Windows configuration batch incomplete: %v", err)
 		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return results, nil
 }
@@ -181,23 +199,19 @@ func runPowerShellBatch(ctx context.Context, commands []string) ([]executor.Comm
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	err := runWindowsCommand(ctx, cmd)
-	if stdout.overflow || stderr.overflow {
-		return nil, errors.New("agent: batch config output exceeds limit")
-	}
+	// 超时或输出截断时，已收到结束标记的完整帧仍然有效。
+	parsed, frames := parsePowerShellBatchOutput(stdout.buf.Bytes(), len(commands))
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return parsed, ctx.Err()
+	}
+	if stdout.overflow || stderr.overflow {
+		return parsed, errors.New("agent: batch config output exceeds limit")
 	}
 	if err != nil {
-		var exitErr *exec.ExitError
-		var execErr *exec.Error
-		if !errors.As(err, &exitErr) && !errors.As(err, &execErr) {
-			return nil, fmt.Errorf("agent: batch powershell: %w", err)
-		}
+		return parsed, fmt.Errorf("agent: batch powershell: %w", err)
 	}
-	parsed, frames := parsePowerShellBatchOutput(stdout.buf.Bytes(), len(commands))
-	// 外层 PowerShell 未正常完成且没有任何有效帧时，交由调用方回退逐条执行。
-	if frames == 0 {
-		return nil, errors.New("agent: batch powershell produced no complete output")
+	if frames != len(commands) {
+		return parsed, fmt.Errorf("agent: batch powershell returned %d/%d frames", frames, len(commands))
 	}
 	return parsed, nil
 }

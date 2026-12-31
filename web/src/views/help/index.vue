@@ -100,11 +100,80 @@
           <footer>项目准备好后 <router-link to="#start">选择采集或导入方式 →</router-link></footer>
         </template>
 
+        <template v-else-if="topic.id === 'network'">
+          <NetworkDiagram />
+          <p>
+            采集节点主动与云迁移助手平台建立长连接。平台通过这条连接下发任务、接收结果，无需主动访问采集节点或目标主机。
+            Agent 主动连接采集节点，目标主机无需为 Agent 开放入向端口。
+          </p>
+          <ol>
+            <li>
+              <strong>网络访问控制清单</strong>
+              在接收端的安全组和防火墙中，仅允许对应的源 IP 或网段访问下表中的 TCP 端口。若发起端限制出站，也需放行到该目的地址和端口的连接。
+              <div class="table-wrap">
+                <table class="net-table" aria-label="网络访问控制清单">
+                  <thead>
+                    <tr>
+                      <th v-for="column in networkColumns" :key="column" scope="col">{{ column }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="rule in networkRules" :key="rule[3]">
+                      <td v-for="(value, i) in rule" :key="networkColumns[i]" :data-label="networkColumns[i]">{{ value }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p>端口以实际部署为准。若负载均衡在 443 端口接收节点的 gRPC 连接并转发到平台 9090，采集节点无需直连 9090。</p>
+            </li>
+            <li>
+              <strong>按采集方式放行</strong>
+              在线采集先放通采集节点到平台的注册和长连接端口，再按实际方式配置。仅导入 Excel 时无需接入采集节点。
+              <dl>
+                <dt>云 API 同步</dt>
+                <dd>采集节点访问云厂商 API，无需连接目标主机。</dd>
+                <dt>无代理采集</dt>
+                <dd>Linux 开放 SSH，Windows 按已启用的 WinRM 端口放行，来源限定为采集节点。</dd>
+                <dt>手动安装 Agent</dt>
+                <dd>目标主机访问平台下载程序，再连接采集节点。无需为安装开放 SSH 或 WinRM。</dd>
+                <dt>批量安装 Agent</dt>
+                <dd>在手动安装所需连接的基础上，允许采集节点通过 SSH 或 WinRM 访问目标主机。</dd>
+                <dt>Agent 日常运行</dt>
+                <dd>仅需目标主机访问采集节点的 Agent 接入端口（默认 8443）。无需继续远程采集时，可收回为安装临时放行的规则。</dd>
+              </dl>
+            </li>
+          </ol>
+          <h3>常见问题</h3>
+          <details>
+            <summary>跨网、使用 NAT 或跳板机时，来源地址填什么？</summary>
+            <p>以接收端实际看到的源 IP 或网段为准。经过 NAT 时填写转换后的地址。采集节点的 8443 仅允许 Agent 所在主机或其出口地址访问。不要将管理端口向整个公网开放。</p>
+            <p>SSH 经跳板机时逐跳放行，目标主机只允许最后一级跳板机访问。WinRM 由采集节点直接发起，不经过 SSH 跳板机。</p>
+            <p>多网卡或端口映射环境下，「节点接入地址」填写采集节点能访问的平台地址，「Agent 接入地址」填写目标主机能访问的采集节点地址。</p>
+          </details>
+          <details>
+            <summary>注册失败、节点离线或 Agent 无法上报，在哪里检查？</summary>
+            <p>在采集节点检查平台 Web 和节点接入端口。无代理采集或批量安装时，再检查对应目标主机的 SSH 或 WinRM 端口。将示例域名和端口替换为实际值。</p>
+            <pre><code>curl -I https://console.example.com
+nc -vz gateway.example.com 9090
+nc -vz linux.example.com 22
+nc -vz windows.example.com 5985</code></pre>
+            <p>目标主机安装时检查平台 HTTPS 和证书信任，上报时检查采集节点的 Agent 接入地址。Windows 在 PowerShell 中执行以下命令，Linux 可用 <code>nc -vz collector.example.com 8443</code>。</p>
+            <pre><code>Test-NetConnection console.example.com -Port 443
+Test-NetConnection collector.example.com -Port 8443</code></pre>
+            <p>端口可达仅表示 TCP 连接成功。节点认证和 Agent 上报结果请分别核对节点心跳和主机数据更新时间。</p>
+          </details>
+          <details>
+            <summary>平台内部端口需要对外开放吗？</summary>
+            <p>无需对采集网络或公网开放。私有化部署中，若相关组件位于不同服务器，仅在对应组件间放行 Web 到控制台服务的 8080，以及控制台服务到 PostgreSQL 5432、Redis 6379 和 MinIO 9000 的内部连接。</p>
+          </details>
+          <footer>下一步 <router-link to="#node-register">接入采集节点 →</router-link> <router-link to="#agent-install">安装 Agent →</router-link></footer>
+        </template>
+
         <template v-else-if="topic.id === 'node-register'">
           <ol>
             <li>
               <strong>选一台能访问目标资源的 Linux 服务器</strong>
-              支持 amd64 和 arm64。准备 curl、sha256sum 或 shasum，以及 sudo 或 root 权限。服务器需能下载控制台程序并主动连接控制台的 gRPC 端口。
+              支持 amd64 和 arm64。准备 curl、sha256sum 或 shasum，以及 sudo 或 root 权限。服务器需能下载控制台程序并主动连接控制台的 gRPC 端口，端口和放通范围见<router-link to="#network">网络架构与端口</router-link>。
             </li>
             <li>
               <strong>在控制台生成注册命令</strong>
@@ -416,6 +485,7 @@ work=$(mktemp -d) &amp;&amp; (
   import IconOpen from '~icons/ri/arrow-right-up-line'
   import { menuRoutes, visibleMenus } from '@/router/menu'
   import { useSession } from '@/stores/session'
+  import NetworkDiagram from './NetworkDiagram.vue'
 
   const groups = [
     {
@@ -429,6 +499,7 @@ work=$(mktemp -d) &amp;&amp; (
     {
       title: '采集准备',
       items: [
+        { id: 'network', title: '网络架构与端口', page: 'discovery-tasks' },
         { id: 'node-register', title: '接入采集节点', page: 'discovery-tasks' },
         { id: 'credentials', title: '凭据与 SSH 指纹', page: 'discovery-tasks' }
       ]
@@ -453,6 +524,18 @@ work=$(mktemp -d) &amp;&amp; (
       ]
     }
   ]
+  const networkColumns = ['源地址', '目的地址', '协议与目的端口', '用途']
+  const networkRules = [
+    ['用户终端', '平台 Web', 'HTTPS 443', '登录与操作'],
+    ['采集节点', '平台 Web', 'HTTPS 443', '节点注册、程序下载'],
+    ['采集节点', '平台节点接入地址', 'gRPC 9090（mTLS）', '心跳、任务下发、数据上报'],
+    ['采集节点', 'Linux 目标主机', 'SSH 22', 'Linux 采集、批量安装'],
+    ['采集节点', 'Windows 目标主机', 'WinRM 5985（HTTP）或 5986（HTTPS）', 'Windows 采集、批量安装'],
+    ['采集节点', '云厂商 API', 'HTTPS 443', '云资源同步'],
+    ['目标主机', '平台 Web', 'HTTPS 443', '下载 Agent 安装脚本、程序和证书'],
+    ['目标主机 Agent', '采集节点', 'gRPC 8443（TLS / mTLS）', '申请证书、持续上报、接收控制指令']
+  ]
+
   const choices = [
     { id: 'direct', name: 'SSH / WinRM', use: '已有主机登录权限，采集配置或持续观察性能' },
     { id: 'agent-install', name: 'Agent', use: '允许在主机安装程序，需要持续上报性能和连接数据' },
@@ -619,6 +702,67 @@ work=$(mktemp -d) &amp;&amp; (
       font-size: 15px;
       font-weight: 600;
       color: var(--art-gray-900);
+    }
+  }
+
+  .table-wrap {
+    position: relative;
+    container-type: inline-size;
+    margin-top: 12px;
+    overflow: hidden;
+    border: 1px solid var(--art-card-border);
+    border-radius: var(--radius-page);
+  }
+
+  .net-table {
+    width: 100%;
+    font-size: 13px;
+    line-height: 1.6;
+    border-collapse: collapse;
+
+    th, td {
+      padding: 8px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      font-weight: 600;
+      color: var(--art-gray-900);
+      white-space: nowrap;
+      background: var(--art-gray-100);
+    }
+
+    td:nth-child(-n + 2) { white-space: nowrap; }
+
+    tr + tr td {
+      border-top: 1px solid var(--art-card-border);
+    }
+  }
+
+  @container (width < 650px) {
+    .net-table {
+      display: block;
+
+      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      td:nth-child(-n + 2) { white-space: normal; }
+      tbody, tr { display: block; }
+      tr { padding-block: 6px; }
+      tr + tr { border-top: 1px solid var(--art-card-border); }
+      tr + tr td { border-top: 0; }
+
+      td {
+        display: grid;
+        grid-template-columns: 104px minmax(0, 1fr);
+        gap: 6px;
+        padding-block: 3px;
+
+        &::before {
+          content: attr(data-label);
+          color: var(--art-gray-700);
+          font-weight: 500;
+        }
+      }
     }
   }
 

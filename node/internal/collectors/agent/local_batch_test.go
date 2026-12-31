@@ -32,7 +32,8 @@ func TestPowerShellBatchScriptFramesAndRoundTrip(t *testing.T) {
 }
 
 func TestPowerShellBatchMissingFrameIsFailure(t *testing.T) {
-	stdout := strings.Join([]string{batchBeginMarker(0), "0", "ok", "", batchEndMarker(0)}, "\n")
+	stdout := strings.Join([]string{batchBeginMarker(0), "0", "ok", "", batchEndMarker(0),
+		batchBeginMarker(1), "0", "unfinished"}, "\n")
 	results, frames := parsePowerShellBatchOutput([]byte(stdout), 2)
 	if frames != 1 {
 		t.Fatalf("frames = %d, want 1", frames)

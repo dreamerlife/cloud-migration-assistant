@@ -241,12 +241,12 @@ func (g *cpuGovernor) runCommand(ctx context.Context, cmd *exec.Cmd) error {
 			if !ok || allowed <= 0 {
 				continue
 			}
-			if !suspended && used >= allowed*55/100 {
+			if !suspended && used >= allowed {
 				if status, _, _ := procNtSuspendProcess.Call(uintptr(procHandle)); status == 0 {
 					suspended = true
 					ticker.Reset(cpuGovernorSampleInterval)
 				}
-			} else if suspended && used <= allowed*30/100 {
+			} else if suspended && used <= allowed*3/5 {
 				resume()
 			}
 		}

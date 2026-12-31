@@ -344,9 +344,10 @@ class AgentInstallServiceTest {
     }
 
     @Test
-    void controlAgentBroadcastsToProjectAndAudits() {
+    void controlAgentTargetsReportingNodeAndAudits() {
         UUID hostId = UUID.randomUUID();
-        when(hostRepo.findHostIp(tenantId, projectId, hostId)).thenReturn(Optional.of("10.0.1.4"));
+        when(hostRepo.findAgentState(tenantId, projectId, hostId)).thenReturn(Optional.of(
+                new AgentHostSupportRepository.HostAgentState(AgentStatus.INSTALLED, nodeId, "10.0.1.4")));
         AgentInstallService.AgentControlResult result = service.controlAgent(
                 tenantId, projectId, actor, hostId, "uninstall");
         // 下发成功仅返回 issued（待 Agent 确认），不把下发等同于执行成功。
@@ -360,7 +361,7 @@ class AgentInstallServiceTest {
         assertNull(result.error());
         assertNull(result.completedAt());
         verify(guard).requireWritable(projectId);
-        verify(channel).broadcastAgentControl(tenantId, projectId, "10.0.1.4", "uninstall",
+        verify(channel).agentControl(tenantId, projectId, nodeId, "10.0.1.4", "uninstall",
                 UUID.fromString(result.controlId()), NOW, NOW.plus(AgentInstallService.CONTROL_TTL));
         ArgumentCaptor<AgentControlRecord> recordCap = ArgumentCaptor.forClass(AgentControlRecord.class);
         verify(controlRepo).insert(recordCap.capture());
@@ -372,7 +373,7 @@ class AgentInstallServiceTest {
         BizException badAction = assertThrows(BizException.class, () ->
                 service.controlAgent(tenantId, projectId, actor, hostId, "reboot"));
         assertEquals(ErrorCode.BAD_REQUEST, badAction.errorCode());
-        when(hostRepo.findHostIp(tenantId, projectId, hostId)).thenReturn(Optional.empty());
+        when(hostRepo.findAgentState(tenantId, projectId, hostId)).thenReturn(Optional.empty());
         BizException missing = assertThrows(BizException.class, () ->
                 service.controlAgent(tenantId, projectId, actor, hostId, "stop"));
         assertEquals(ErrorCode.NOT_FOUND, missing.errorCode());
@@ -383,7 +384,7 @@ class AgentInstallServiceTest {
         UUID hostId = UUID.randomUUID();
         UUID controlId = UUID.randomUUID();
         when(controlRepo.find(tenantId, projectId, controlId)).thenReturn(Optional.of(new AgentControlRecord(
-                controlId, tenantId, projectId, hostId, "10.0.1.4", "stop",
+                controlId, tenantId, projectId, hostId, nodeId, "10.0.1.4", "stop",
                 AgentControlRecord.STATUS_ISSUED, null, actor, NOW.minusSeconds(200),
                 NOW.minusSeconds(80), null)));
         AgentInstallService.AgentControlResult expired = service.controlStatus(tenantId, projectId, controlId);
@@ -391,7 +392,7 @@ class AgentInstallServiceTest {
         assertNull(expired.completedAt());
 
         when(controlRepo.find(tenantId, projectId, controlId)).thenReturn(Optional.of(new AgentControlRecord(
-                controlId, tenantId, projectId, hostId, "10.0.1.4", "stop",
+                controlId, tenantId, projectId, hostId, nodeId, "10.0.1.4", "stop",
                 AgentControlRecord.STATUS_COMPLETED, null, actor, NOW.minusSeconds(30),
                 NOW.plusSeconds(90), NOW.minusSeconds(20))));
         AgentInstallService.AgentControlResult completed = service.controlStatus(tenantId, projectId, controlId);
@@ -406,48 +407,46 @@ class AgentInstallServiceTest {
     @Test
     void applyControlResultCompletesMatchingInstructionOnly() {
         UUID controlId = UUID.randomUUID();
-        when(controlRepo.complete(tenantId, projectId, controlId, "10.0.1.4", false,
+        when(controlRepo.complete(tenantId, projectId, controlId, nodeId, "10.0.1.4", false,
                 "Agent 目录归属校验未通过", NOW)).thenReturn(1);
-        assertTrue(service.applyControlResult(tenantId, projectId, controlId.toString(), "10.0.1.4",
+        assertTrue(service.applyControlResult(tenantId, projectId, nodeId, controlId.toString(), "10.0.1.4",
                 false, "Agent 目录归属校验未通过"));
         // 重复/乱序回执、非法标识与主机不匹配不生效
-        when(controlRepo.complete(tenantId, projectId, controlId, "10.0.1.4", true, null, NOW)).thenReturn(0);
-        assertFalse(service.applyControlResult(tenantId, projectId, controlId.toString(), "10.0.1.4", true, null));
-        assertFalse(service.applyControlResult(tenantId, projectId, "not-a-uuid", "10.0.1.4", true, null));
-        assertFalse(service.applyControlResult(tenantId, projectId, controlId.toString(), "", true, null));
-        verify(controlRepo, never()).complete(eq(tenantId), eq(projectId), eq(controlId), eq("10.0.1.5"), anyBoolean(),
-                any(), any());
-        verify(hostRepo, never()).recordAgentControl(any(), any(), any(), any(), any());
+        when(controlRepo.complete(tenantId, projectId, controlId, nodeId, "10.0.1.4", true, null, NOW)).thenReturn(0);
+        assertFalse(service.applyControlResult(tenantId, projectId, nodeId, controlId.toString(), "10.0.1.4", true, null));
+        assertFalse(service.applyControlResult(tenantId, projectId, nodeId, "not-a-uuid", "10.0.1.4", true, null));
+        assertFalse(service.applyControlResult(tenantId, projectId, nodeId, controlId.toString(), "", true, null));
+        verify(controlRepo, never()).complete(eq(tenantId), eq(projectId), eq(controlId), eq(nodeId), eq("10.0.1.5"),
+                anyBoolean(), any(), any());
+        verify(hostRepo, never()).recordAgentControl(any(), any(), any());
     }
 
     @Test
     void controlAgentRejectsUninstalledHost() {
         UUID hostId = UUID.randomUUID();
-        when(hostRepo.findHostIp(tenantId, projectId, hostId)).thenReturn(Optional.of("10.0.1.4"));
         when(hostRepo.findAgentState(tenantId, projectId, hostId)).thenReturn(Optional.of(
-                new AgentHostSupportRepository.HostAgentState(AgentStatus.UNINSTALLED, NOW, NOW)));
+                new AgentHostSupportRepository.HostAgentState(AgentStatus.UNINSTALLED, nodeId, "10.0.1.4")));
 
         BizException error = assertThrows(BizException.class,
                 () -> service.controlAgent(tenantId, projectId, actor, hostId, "uninstall"));
 
         assertEquals(ErrorCode.CONFLICT, error.errorCode());
         assertEquals("Agent 已卸载，请重新安装后再操作", error.getMessage());
-        verify(channel, never()).broadcastAgentControl(any(), any(), any(), any(), any(), any(), any());
+        verify(channel, never()).agentControl(any(), any(), any(), any(), any(), any(), any(), any());
         verify(controlRepo, never()).insert(any());
     }
 
     @Test
     void controlAgentStillAllowsStopForInstalledAndStoppedHosts() {
         UUID hostId = UUID.randomUUID();
-        when(hostRepo.findHostIp(tenantId, projectId, hostId)).thenReturn(Optional.of("10.0.1.4"));
         when(hostRepo.findAgentState(tenantId, projectId, hostId)).thenReturn(Optional.of(
-                new AgentHostSupportRepository.HostAgentState(AgentStatus.STOPPED, NOW, NOW)));
+                new AgentHostSupportRepository.HostAgentState(AgentStatus.STOPPED, nodeId, "10.0.1.4")));
 
         AgentInstallService.AgentControlResult result = service.controlAgent(tenantId, projectId, actor, hostId,
                 "uninstall");
 
         assertEquals(AgentControlRecord.STATUS_ISSUED, result.status());
-        verify(channel).broadcastAgentControl(eq(tenantId), eq(projectId), eq("10.0.1.4"), eq("uninstall"),
+        verify(channel).agentControl(eq(tenantId), eq(projectId), eq(nodeId), eq("10.0.1.4"), eq("uninstall"),
                 eq(UUID.fromString(result.controlId())), eq(NOW), eq(NOW.plus(AgentInstallService.CONTROL_TTL)));
     }
 
@@ -455,21 +454,21 @@ class AgentInstallServiceTest {
     void successfulControlResultsUpdateHostAgentStatus() {
         UUID hostId = UUID.randomUUID();
         UUID stopId = UUID.randomUUID();
-        when(controlRepo.complete(tenantId, projectId, stopId, "10.0.1.4", true, null, NOW)).thenReturn(1);
+        when(controlRepo.complete(tenantId, projectId, stopId, nodeId, "10.0.1.4", true, null, NOW)).thenReturn(1);
         when(controlRepo.find(tenantId, projectId, stopId)).thenReturn(Optional.of(new AgentControlRecord(
-                stopId, tenantId, projectId, hostId, "10.0.1.4", "stop", AgentControlRecord.STATUS_ISSUED,
+                stopId, tenantId, projectId, hostId, nodeId, "10.0.1.4", "stop", AgentControlRecord.STATUS_ISSUED,
                 null, actor, NOW.minusSeconds(10), NOW.plusSeconds(90), null)));
 
-        assertTrue(service.applyControlResult(tenantId, projectId, stopId.toString(), "10.0.1.4", true, null));
-        verify(hostRepo).recordAgentControl(tenantId, projectId, hostId, AgentStatus.STOPPED, NOW);
+        assertTrue(service.applyControlResult(tenantId, projectId, nodeId, stopId.toString(), "10.0.1.4", true, null));
+        verify(hostRepo).recordAgentControl(any(AgentControlRecord.class), eq(AgentStatus.STOPPED), eq(NOW));
 
         UUID uninstallId = UUID.randomUUID();
-        when(controlRepo.complete(tenantId, projectId, uninstallId, "10.0.1.4", true, null, NOW)).thenReturn(1);
+        when(controlRepo.complete(tenantId, projectId, uninstallId, nodeId, "10.0.1.4", true, null, NOW)).thenReturn(1);
         when(controlRepo.find(tenantId, projectId, uninstallId)).thenReturn(Optional.of(new AgentControlRecord(
-                uninstallId, tenantId, projectId, hostId, "10.0.1.4", "uninstall",
+                uninstallId, tenantId, projectId, hostId, nodeId, "10.0.1.4", "uninstall",
                 AgentControlRecord.STATUS_ISSUED, null, actor, NOW.minusSeconds(10), NOW.plusSeconds(90), null)));
 
-        assertTrue(service.applyControlResult(tenantId, projectId, uninstallId.toString(), "10.0.1.4", true, null));
-        verify(hostRepo).recordAgentControl(tenantId, projectId, hostId, AgentStatus.UNINSTALLED, NOW);
+        assertTrue(service.applyControlResult(tenantId, projectId, nodeId, uninstallId.toString(), "10.0.1.4", true, null));
+        verify(hostRepo).recordAgentControl(any(AgentControlRecord.class), eq(AgentStatus.UNINSTALLED), eq(NOW));
     }
 }

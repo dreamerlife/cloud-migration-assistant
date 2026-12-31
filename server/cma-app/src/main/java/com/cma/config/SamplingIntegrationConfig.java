@@ -1,6 +1,7 @@
 package com.cma.config;
 
 import com.cma.discovery.app.SamplingService;
+import com.cma.discovery.domain.AgentHostSupportRepository;
 import com.cma.discovery.domain.PerfSampling;
 import com.cma.discovery.domain.PerfSamplingRepository;
 import com.cma.perf.domain.AgentMetricObserver;
@@ -38,8 +39,11 @@ public class SamplingIntegrationConfig {
     }
 
     @Bean
-    public AgentMetricObserver agentMetricObserver(SamplingService sampling) {
-        return (tenantId, projectId, hostId, ts) -> sampling.onAgentMetric(tenantId, projectId, hostId, ts);
+    public AgentMetricObserver agentMetricObserver(SamplingService sampling, AgentHostSupportRepository hosts) {
+        return (tenantId, projectId, hostId, nodeId, hostIp, ts) -> {
+            hosts.recordAgentMetric(tenantId, projectId, hostId, nodeId, hostIp, ts);
+            sampling.onAgentMetric(tenantId, projectId, hostId, ts);
+        };
     }
 
     @Bean

@@ -25,13 +25,19 @@ public class JdbcMetricHostLookup implements MetricHostLookup {
         if (hostIps == null || hostIps.isEmpty()) {
             return Map.of();
         }
-        String[] ips = hostIps.toArray(String[]::new);
+        // 保留上报原文供节点精确匹配。私网主地址优先，多个公网候选时拒绝猜测。
+        String[] ips = hostIps.stream().distinct().toArray(String[]::new);
         Map<String, UUID> result = new HashMap<>(ips.length);
         jdbc.query(con -> {
             var ps = con.prepareStatement("""
-                    select host(ip), id
-                    from host
-                    where tenant_id = ? and project_id = ? and ip = any (?::inet[])
+                    with scoped as (
+                        select id, ip, public_ips from host where tenant_id = ? and project_id = ?
+                    )
+                    select a.addr, (array_agg(h.id order by (h.ip = a.addr::inet) desc nulls last))[1]
+                    from unnest(?::text[]) as a(addr)
+                    join scoped h on h.ip = a.addr::inet or h.public_ips @> array[a.addr::inet]
+                    group by a.addr
+                    having count(*) = 1 or bool_or(h.ip = a.addr::inet)
                     """);
             ps.setObject(1, tenantId);
             ps.setObject(2, projectId);

@@ -152,7 +152,7 @@ public class AgentInstallService {
     }
 
     /**
-     * 远程控制 Agent（stop | uninstall）：按主机 IP 经项目在线采集节点下发，写审计。
+     * 远程控制 Agent（stop | uninstall）：按 Agent 上报地址定向发往所属采集节点，写审计。
      * 下发前生成 controlId 与有效期并落库；返回 status=issued（已下发待 Agent 确认），
      * 执行结果由 Agent 经采集节点回传后更新，通过 {@link #controlStatus} 查询。
      */
@@ -165,23 +165,35 @@ public class AgentInstallService {
         if (!"stop".equals(normalizedAction) && !"uninstall".equals(normalizedAction)) {
             throw invalid("action", "取值为 stop 或 uninstall");
         }
-        String hostIp = hostSupportRepository.findHostIp(tenantId, projectId, hostId)
-                .filter(value -> value != null && !value.isBlank())
-                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "主机不存在或缺少 IP"));
-        AgentHostSupportRepository.HostAgentState agentState =
-                hostSupportRepository.findAgentState(tenantId, projectId, hostId).orElse(null);
-        if (agentState != null && AgentStatus.UNINSTALLED.equals(agentState.status())) {
+        AgentHostSupportRepository.HostAgentState agentState = hostSupportRepository
+                .findAgentState(tenantId, projectId, hostId)
+                .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "主机不存在"));
+        if (AgentStatus.UNINSTALLED.equals(agentState.status())) {
             throw new BizException(ErrorCode.CONFLICT, "Agent 已卸载，请重新安装后再操作");
+        }
+        UUID nodeId = agentState.nodeId();
+        String hostIp = agentState.hostIp();
+        if (nodeId == null || hostIp == null || hostIp.isBlank()) {
+            throw new BizException(ErrorCode.CONFLICT, "尚未确认 Agent 连接信息，请等待 Agent 上报后重试");
         }
         Instant now = clock.instant();
         UUID controlId = Ids.uuidv7();
         Instant expiresAt = now.plus(CONTROL_TTL);
-        nodeTaskChannel.broadcastAgentControl(tenantId, projectId, hostIp, normalizedAction, controlId, now, expiresAt);
-        controlRepository.insert(new AgentControlRecord(controlId, tenantId, projectId, hostId, hostIp,
+        // 节点可能立即拒单，先保存指令及目标节点，避免回执早于指令到达。
+        controlRepository.insert(new AgentControlRecord(controlId, tenantId, projectId, hostId, nodeId, hostIp,
                 normalizedAction, AgentControlRecord.STATUS_ISSUED, null, actor, now, expiresAt, null));
+        try {
+            nodeTaskChannel.agentControl(tenantId, projectId, nodeId, hostIp, normalizedAction, controlId,
+                    now, expiresAt);
+        } catch (BizException ex) {
+            controlRepository.complete(tenantId, projectId, controlId, nodeId, hostIp, false,
+                    ex.getMessage(), clock.instant());
+            throw ex;
+        }
         auditService.record(tenantId, actor, projectId, AuditActions.AGENT_CONTROL, hostId.toString(),
-                Map.of("hostId", hostId.toString(), "hostIp", hostIp, "action", normalizedAction,
-                        "controlId", controlId.toString(), "expiresAt", expiresAt.toString()));
+                Map.of("hostId", hostId.toString(), "nodeId", nodeId.toString(), "hostIp", hostIp,
+                        "action", normalizedAction, "controlId", controlId.toString(),
+                        "expiresAt", expiresAt.toString()));
         return new AgentControlResult(hostId, hostIp, normalizedAction, controlId.toString(),
                 AgentControlRecord.STATUS_ISSUED, null, now, expiresAt, null);
     }
@@ -203,11 +215,11 @@ public class AgentInstallService {
 
     /**
      * 记录 Agent 经采集节点回传的控制指令执行结果（幂等：仅 issued 状态的首个结果生效）。
-     * 结果仅接受与指令主机 IP、租户、项目匹配的记录。
+     * 结果仅接受与指令采集节点、上报地址、租户、项目匹配的记录。
      */
-    public boolean applyControlResult(UUID tenantId, UUID projectId, String controlId, String hostIp,
-                                      boolean ok, String error) {
-        if (controlId == null || controlId.isBlank() || hostIp == null || hostIp.isBlank()) {
+    public boolean applyControlResult(UUID tenantId, UUID projectId, UUID nodeId, String controlId,
+                                      String hostIp, boolean ok, String error) {
+        if (nodeId == null || controlId == null || controlId.isBlank() || hostIp == null || hostIp.isBlank()) {
             return false;
         }
         UUID id;
@@ -217,17 +229,16 @@ public class AgentInstallService {
             return false;
         }
         Instant now = clock.instant();
-        boolean updated = controlRepository.complete(tenantId, projectId, id, hostIp.trim(), ok, error, now) > 0;
+        boolean updated = controlRepository.complete(tenantId, projectId, id, nodeId, hostIp.trim(),
+                ok, error, now) > 0;
         if (!updated || !ok) {
             return updated;
         }
         controlRepository.find(tenantId, projectId, id).ifPresent(record -> {
             if ("stop".equals(record.action())) {
-                hostSupportRepository.recordAgentControl(tenantId, projectId, record.hostId(),
-                        AgentStatus.STOPPED, now);
+                hostSupportRepository.recordAgentControl(record, AgentStatus.STOPPED, now);
             } else if ("uninstall".equals(record.action())) {
-                hostSupportRepository.recordAgentControl(tenantId, projectId, record.hostId(),
-                        AgentStatus.UNINSTALLED, now);
+                hostSupportRepository.recordAgentControl(record, AgentStatus.UNINSTALLED, now);
             }
         });
         return true;

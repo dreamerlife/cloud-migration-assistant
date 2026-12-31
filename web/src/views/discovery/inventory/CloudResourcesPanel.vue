@@ -23,7 +23,7 @@
       <template #default="{ row }">{{ row.syncedAt ? dayjs(row.syncedAt).format('YYYY-MM-DD HH:mm:ss') : '—' }}</template>
     </el-table-column>
     <el-table-column label="操作" width="84">
-      <template #default="{ row }"><el-button link type="primary" @click="selected = row">详情</el-button></template>
+      <template #default="{ row }"><el-button link type="primary" @click="showDetail(row)">详情</el-button></template>
     </el-table-column>
     <template #empty>
       <el-empty :description="failed ? '云资源加载失败' : '暂无数据'" :image-size="64">
@@ -33,16 +33,26 @@
   </el-table>
   <el-pagination v-if="filtered.length > size" v-model:current-page="page" :total="filtered.length"
     :page-size="size" layout="total, prev, pager, next" class="mt-3" />
-  <el-drawer :model-value="!!selected" :title="kinds[kind]" size="min(520px, 96vw)" @close="selected = null">
-    <el-descriptions v-if="selected" :column="1" border>
-      <el-descriptions-item label="名称">{{ selected.name || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="资源 ID">{{ selected.resourceId }}</el-descriptions-item>
-      <el-descriptions-item v-for="field in fields" :key="field.label" :label="field.label">
-        {{ field.value }}
-      </el-descriptions-item>
-    </el-descriptions>
-    <el-empty v-if="!fields.length" description="暂无扩展信息" />
-  </el-drawer>
+  <el-dialog
+    v-model="detailOpen"
+    :title="kinds[kind]"
+    width="min(560px, 94vw)"
+    align-center
+    append-to-body
+    destroy-on-close
+    @closed="selected = null"
+  >
+    <div v-if="selected" class="resource-detail">
+      <el-descriptions :column="1" label-width="104px" border>
+        <el-descriptions-item label="名称">{{ selected.name || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="资源 ID">{{ selected.resourceId }}</el-descriptions-item>
+        <el-descriptions-item v-for="field in fields" :key="field.label" :label="field.label">
+          {{ field.value }}
+        </el-descriptions-item>
+      </el-descriptions>
+      <el-empty v-if="!fields.length" description="暂无扩展信息" :image-size="64" />
+    </div>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
@@ -68,7 +78,12 @@
   const loading = ref(false)
   const failed = ref(false)
   const resources = ref<CloudResource[]>([])
+  const detailOpen = ref(false)
   const selected = ref<CloudResource | null>(null)
+  function showDetail(row: CloudResource) {
+    selected.value = row
+    detailOpen.value = true
+  }
   const fields = computed(() => {
     let data: Record<string, unknown>
     try {
@@ -102,7 +117,7 @@
     loading.value = true
     failed.value = false
     resources.value = []
-    selected.value = null
+    detailOpen.value = false
     page.value = 1
     try {
       const data = await cloudSyncApi.listResources(props.projectId, {
@@ -124,4 +139,17 @@
 
 <style scoped>
   .filters { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+
+  .resource-detail {
+    max-height: 70vh;
+    max-height: 70dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .resource-detail :deep(.el-descriptions__table) { table-layout: fixed; }
+  .resource-detail :deep(.el-descriptions__content) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 </style>

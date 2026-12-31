@@ -51,6 +51,6 @@ class CollectTaskReportCapabilitiesTest {
 
         verify(agentSupport).recordCapabilities(
                 tenantId, projectId, hostId, "poll", true, "kernel < 4.18");
-        verify(agentSupport).recordAgentReport(tenantId, projectId, hostId, now);
+        verify(agentSupport).recordAgentReport(tenantId, projectId, hostId, nodeId, "10.0.1.9", now, now);
     }
 }

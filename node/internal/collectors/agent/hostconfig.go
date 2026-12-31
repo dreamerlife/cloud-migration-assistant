@@ -45,7 +45,7 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 
 // LocalCommandRunner 在 Agent 所在主机本机执行白名单只读命令，
 // 与无代理采集复用同一白名单与 payload 解析器（PRD 3.2.1 全部配置项）。
-// Linux 按 linux 白名单经 argv 直接执行（不经 shell）；Windows 按 windows 白名单经 PowerShell 执行。
+// Linux 按 linux 白名单经 argv 直接执行（不经 shell）；Windows 校验白名单后优先使用原生接口，其余经 PowerShell 执行。
 type LocalCommandRunner struct {
 	Timeout time.Duration
 	// BatchTimeout 批量执行一轮配置命令的超时（Windows；零值使用默认预算）。
@@ -110,7 +110,7 @@ func SplitCommand(command string) ([]string, error) {
 }
 
 // CollectHostPayload 采集本机 PRD 3.2.1 配置项，输出与无代理采集一致的 payload_json（source=agent）。
-// Linux 复用 linux 采集器；Windows 复用 windows 采集器（与 WinRM 采集字段一致），仅执行白名单只读 PowerShell。
+// Linux 复用 linux 采集器；Windows 复用 windows 采集器（与 WinRM 采集字段一致），原生采集与 PowerShell 共用只读白名单。
 func (collector *Collector) CollectHostPayload(ctx context.Context, host string, now time.Time, runner executor.CommandRunner) ([]byte, error) {
 	nowFn := func() time.Time { return now }
 	var c executor.Collector

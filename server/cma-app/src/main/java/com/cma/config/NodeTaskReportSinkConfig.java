@@ -68,8 +68,8 @@ public class NodeTaskReportSinkConfig {
 
             @Override
             public void agentControlResult(NodeRecord node, AgentControlResultReport report) {
-                agentInstallService.applyControlResult(node.tenantId(), node.projectId(), report.controlId(),
-                        report.hostIp(), report.ok(), report.error());
+                agentInstallService.applyControlResult(node.tenantId(), node.projectId(), node.id(),
+                        report.controlId(), report.hostIp(), report.ok(), report.error());
             }
         };
     }

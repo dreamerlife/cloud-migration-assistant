@@ -74,22 +74,30 @@ func processCommFromHandle(h windows.Handle) string {
 	return filepath.Base(windows.UTF16ToString(buf[:size]))
 }
 
-func processArgsFromHandle(h windows.Handle) ([]string, error) {
+func processCommandLineFromHandle(h windows.Handle) (string, error) {
 	var required uint32
 	_ = windows.NtQueryInformationProcess(h, processCommandLineInformation, nil, 0, &required)
 	if required == 0 || required > 1<<17 {
-		return nil, fmt.Errorf("query command line length: required=%d", required)
+		return "", fmt.Errorf("query command line length: required=%d", required)
 	}
 	buf := make([]byte, required)
 	var returned uint32
 	if err := windows.NtQueryInformationProcess(h, processCommandLineInformation, unsafe.Pointer(&buf[0]), required, &returned); err != nil {
-		return nil, fmt.Errorf("query command line: %w", err)
+		return "", fmt.Errorf("query command line: %w", err)
 	}
 	us := (*unicodeString)(unsafe.Pointer(&buf[0]))
 	if us.Length == 0 || us.Buffer == nil {
-		return nil, nil
+		return "", nil
 	}
 	cmd := windows.UTF16ToString(unsafe.Slice(us.Buffer, int(us.Length)/2))
+	return cmd, nil
+}
+
+func processArgsFromHandle(h windows.Handle) ([]string, error) {
+	cmd, err := processCommandLineFromHandle(h)
+	if err != nil {
+		return nil, err
+	}
 	return splitWindowsCommandLine(cmd), nil
 }
 

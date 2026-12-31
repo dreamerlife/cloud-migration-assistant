@@ -415,3 +415,25 @@ func TestCollectUsesBatchRunnerAndMatchesIndividualResult(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentRetainsProcessAndNumericTCPWhenOSQueryFails(t *testing.T) {
+	file := loadFixture(t, "windows2019")
+	file.Commands[CmdOS] = fixtureResult{Exit: 1}
+	file.Commands[CmdTCP] = fixtureResult{Stdout: `[{"State":2,"LocalPort":443,"OwningProcess":1000},
+		{"State":5,"RemotePort":8443,"OwningProcess":1000}]`}
+	runner := &batchFixtureRunner{fixture: &fixtureRunner{commands: file.Commands}}
+	result, err := New(Options{Source: "agent"}).Collect(context.Background(),
+		executor.Request{Target: "10.0.0.20"}, nil, runner)
+	if err != nil || len(result.Hosts) != 1 || runner.individualCalls != 0 {
+		t.Fatalf("partial batch failed: hosts=%d retries=%d err=%v", len(result.Hosts), runner.individualCalls, err)
+	}
+	var payload Payload
+	if err := json.Unmarshal(result.Hosts[0].PayloadJSON, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Software.Processes) == 0 || len(payload.Network.ListeningPorts) == 0 ||
+		payload.Network.ListeningPorts[0].Port != 443 || len(payload.Network.Connections) != 1 ||
+		payload.Network.Connections[0].State != "established" {
+		t.Fatal("missing processes, numeric TCP listener or established connection")
+	}
+}
