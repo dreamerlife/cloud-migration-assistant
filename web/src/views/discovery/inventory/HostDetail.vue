@@ -66,6 +66,13 @@
             <el-descriptions-item label="规格">{{ specLabel(detail.host) }}</el-descriptions-item>
             <el-descriptions-item label="应用">{{ detail.host.appName || '—' }}</el-descriptions-item>
             <el-descriptions-item label="更新时间">{{ formatTime(detail.host.updatedAt) }}</el-descriptions-item>
+            <el-descriptions-item label="运行状态">
+              <HostStatusTag :host="detail.host" kind="power" />
+            </el-descriptions-item>
+            <el-descriptions-item label="Agent 状态">
+              <HostStatusTag :host="detail.host" kind="agent" />
+            </el-descriptions-item>
+            <el-descriptions-item label="云端采集时间">{{ formatTime(detail.host.powerStatusAt ?? null) }}</el-descriptions-item>
             <el-descriptions-item label="角色">
               <div class="tag-list">
                 <el-tag v-for="role in detail.host.roles" :key="role" size="small">{{ roleLabel(role) }}</el-tag>
@@ -79,11 +86,6 @@
                 </el-tag>
                 <span v-if="!detail.host.sources.length">—</span>
               </div>
-            </el-descriptions-item>
-            <el-descriptions-item v-if="hostAgentState(detail.host) !== 'none'" label="Agent 状态">
-              <el-tag size="small" :type="agentStateTagType(detail.host)">
-                {{ HOST_AGENT_STATUS_LABEL[hostAgentState(detail.host)] }}
-              </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="标签">
               <div class="tag-list">
@@ -262,7 +264,6 @@
   import dayjs from 'dayjs'
   import IconArrowLeft from '~icons/ri/arrow-left-line'
   import {
-    HOST_AGENT_STATUS_LABEL,
     HOST_FIELD_LABEL,
     HOST_MIDDLEWARE_LABEL,
     HOST_ROLE_LABEL,
@@ -278,6 +279,7 @@
   import { SAMPLING_REASON_LABEL, SAMPLING_STATUS_LABEL, SAMPLING_STATUS_TAG } from '@/api/collectTasks'
   import { useSession } from '@/stores/session'
   import AgentControlDialog from './AgentControlDialog.vue'
+  import HostStatusTag from './HostStatusTag.vue'
   import HostMetricsPanel from './HostMetricsPanel.vue'
 
   const route = useRoute()
@@ -373,13 +375,6 @@
 
   function sourceLabel(source: string): string {
     return HOST_SOURCE_LABEL[source] ?? '其他'
-  }
-
-  function agentStateTagType(host: HostSummary): 'success' | 'warning' | 'info' {
-    const state = hostAgentState(host)
-    if (state === 'installed') return 'success'
-    if (state === 'stopped') return 'warning'
-    return 'info'
   }
 
   function roleLabel(role: string): string {

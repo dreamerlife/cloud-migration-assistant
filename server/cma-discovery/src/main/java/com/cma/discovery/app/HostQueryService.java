@@ -6,6 +6,7 @@ import com.cma.common.ErrorCode;
 import com.cma.common.FieldViolation;
 import com.cma.common.PageQuery;
 import com.cma.common.PageResult;
+import com.cma.discovery.domain.AgentStatus;
 import com.cma.discovery.domain.CloudResource;
 import com.cma.discovery.domain.CloudResourceRepository;
 import com.cma.discovery.domain.HostDetail;
@@ -13,6 +14,7 @@ import com.cma.discovery.domain.HostDetectionRepository;
 import com.cma.discovery.domain.HostFilter;
 import com.cma.discovery.domain.HostFilterOptions;
 import com.cma.discovery.domain.HostInventory;
+import com.cma.discovery.domain.HostPowerStatus;
 import com.cma.discovery.domain.HostQueryRepository;
 import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.HostSummary;
@@ -58,9 +60,9 @@ public class HostQueryService {
     }
 
     public PageResult<HostSummary> list(UUID tenantId, UUID projectId, PageQuery page, String keyword, String source,
-                                        UUID appId, String tag) {
+                                        UUID appId, String tag, String powerStatus, String agentStatus) {
         CustomerScope.requireFrozen();
-        HostFilter filter = filter(keyword, source, appId, tag);
+        HostFilter filter = filter(keyword, source, appId, tag, powerStatus, agentStatus);
         List<HostSummary> items = hosts.findPage(tenantId, projectId, filter, page.offset(), page.size());
         long total = hosts.count(tenantId, projectId, filter);
         return PageResult.of(items, total, page);
@@ -131,7 +133,8 @@ public class HostQueryService {
         return hosts.findFilterOptions(tenantId, projectId);
     }
 
-    private static HostFilter filter(String keyword, String source, UUID appId, String tag) {
+    private static HostFilter filter(String keyword, String source, UUID appId, String tag,
+                                     String powerStatus, String agentStatus) {
         String normalizedKeyword = trimToNull(keyword);
         String normalizedTag = trimToNull(tag);
         HostSource parsedSource = null;
@@ -139,7 +142,17 @@ public class HostQueryService {
         if (normalizedSource != null) {
             parsedSource = HostSource.parse(normalizedSource).orElseThrow(() -> invalid("source", "来源不合法"));
         }
-        return new HostFilter(normalizedKeyword, parsedSource, appId, normalizedTag);
+        String power = trimToNull(powerStatus);
+        HostPowerStatus parsedPower = power == null ? null : HostPowerStatus.parse(power)
+                .orElseThrow(() -> invalid("powerStatus", "运行状态不合法"));
+        String agent = trimToNull(agentStatus);
+        if (agent != null) {
+            agent = agent.toLowerCase(Locale.ROOT);
+            if (!HostFilter.NO_AGENT.equals(agent) && !AgentStatus.isKnown(agent)) {
+                throw invalid("agentStatus", "Agent 状态不合法");
+            }
+        }
+        return new HostFilter(normalizedKeyword, parsedSource, appId, normalizedTag, parsedPower, agent);
     }
 
     private static String trimToNull(String value) {

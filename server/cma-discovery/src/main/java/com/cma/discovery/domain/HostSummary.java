@@ -9,7 +9,8 @@ import java.util.UUID;
 public record HostSummary(UUID id, UUID projectId, String ip, String hostname, String osName, String osVersion,
                           Integer vcpu, Integer memGb, UUID appId, String appName, List<String> sources,
                           List<String> flags, List<String> roles, Map<String, String> fieldSources,
-                          Instant updatedAt, String agentStatus, Instant agentLastSeenAt, Instant agentControlAt) {
+                          Instant updatedAt, String agentStatus, Instant agentLastSeenAt, Instant agentControlAt,
+                          HostPowerStatus powerStatus, Instant powerStatusAt) {
 
     /** 兼容历史构造：未提供 Agent 状态时为空。 */
     public HostSummary(UUID id, UUID projectId, String ip, String hostname, String osName, String osVersion,
@@ -17,7 +18,7 @@ public record HostSummary(UUID id, UUID projectId, String ip, String hostname, S
                        List<String> flags, List<String> roles, Map<String, String> fieldSources,
                        Instant updatedAt) {
         this(id, projectId, ip, hostname, osName, osVersion, vcpu, memGb, appId, appName, sources, flags, roles,
-                fieldSources, updatedAt, null, null, null);
+                fieldSources, updatedAt, null, null, null, HostPowerStatus.NONE, null);
     }
 
     public HostSummary {

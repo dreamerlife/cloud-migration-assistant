@@ -12,6 +12,7 @@ import com.cma.discovery.domain.HostDetail;
 import com.cma.discovery.domain.HostDetectionRepository;
 import com.cma.discovery.domain.HostFilter;
 import com.cma.discovery.domain.HostFilterOptions;
+import com.cma.discovery.domain.HostPowerStatus;
 import com.cma.discovery.domain.HostQueryRepository;
 import com.cma.discovery.domain.HostSource;
 import com.cma.discovery.domain.HostSummary;
@@ -80,7 +81,7 @@ class HostQueryServiceTest {
         when(repository.count(eq(TENANT), eq(PROJECT), any(HostFilter.class))).thenReturn(21L);
 
         PageResult<HostSummary> result = service.list(TENANT, PROJECT, PageQuery.of(2, 20, null),
-                "  db-01  ", " SSH ", APP, " 闲置 ");
+                "  db-01  ", " SSH ", APP, " 闲置 ", " Running ", " stopped ");
 
         assertEquals(21L, result.total());
         assertEquals(1, result.items().size());
@@ -90,6 +91,8 @@ class HostQueryServiceTest {
         assertEquals(HostSource.SSH, filter.getValue().source());
         assertEquals(APP, filter.getValue().appId());
         assertEquals("闲置", filter.getValue().tag());
+        assertEquals(HostPowerStatus.RUNNING, filter.getValue().powerStatus());
+        assertEquals("stopped", filter.getValue().agentStatus());
     }
 
     @Test
@@ -98,16 +101,23 @@ class HostQueryServiceTest {
                 .thenReturn(List.of());
         when(repository.count(eq(TENANT), eq(PROJECT), any(HostFilter.class))).thenReturn(0L);
 
-        service.list(TENANT, PROJECT, PageQuery.of(1, 20, null), " ", " ", null, " ");
+        service.list(TENANT, PROJECT, PageQuery.of(1, 20, null), " ", " ", null, " ", " ", " ");
 
         ArgumentCaptor<HostFilter> filter = ArgumentCaptor.forClass(HostFilter.class);
         verify(repository).findPage(eq(TENANT), eq(PROJECT), filter.capture(), eq(0L), eq(20));
         assertNull(filter.getValue().keyword());
         assertNull(filter.getValue().source());
         assertNull(filter.getValue().tag());
+        assertNull(filter.getValue().powerStatus());
+        assertNull(filter.getValue().agentStatus());
+        PageQuery page = PageQuery.of(1, 20, null);
+        assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
+                () -> service.list(TENANT, PROJECT, page, null, null, null, null, "active", null)).errorCode());
+        assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BizException.class,
+                () -> service.list(TENANT, PROJECT, page, null, null, null, null, null, "running")).errorCode());
 
         BizException invalid = assertThrows(BizException.class,
-                () -> service.list(TENANT, PROJECT, PageQuery.of(1, 20, null), null, "bogus", null, null));
+                () -> service.list(TENANT, PROJECT, PageQuery.of(1, 20, null), null, "bogus", null, null, null, null));
         assertEquals(ErrorCode.BAD_REQUEST, invalid.errorCode());
     }
 
@@ -230,7 +240,7 @@ class HostQueryServiceTest {
 
         ProjectRoleContext.set(PROJECT, List.of(Role.CUSTOMER));
         assertEquals(ErrorCode.CUSTOMER_FROZEN_ONLY, assertThrows(BizException.class,
-                () -> service.list(TENANT, PROJECT, PageQuery.of(1, 20, null), null, null, null, null)).errorCode());
+                () -> service.list(TENANT, PROJECT, PageQuery.of(1, 20, null), null, null, null, null, null, null)).errorCode());
         assertEquals(ErrorCode.CUSTOMER_FROZEN_ONLY, assertThrows(BizException.class,
                 () -> service.detail(TENANT, PROJECT, HOST)).errorCode());
         assertEquals(ErrorCode.CUSTOMER_FROZEN_ONLY, assertThrows(BizException.class,
