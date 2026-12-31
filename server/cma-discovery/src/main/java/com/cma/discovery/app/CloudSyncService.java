@@ -80,7 +80,7 @@ public class CloudSyncService {
     }
 
     public record TriggerCommand(UUID nodeId, String provider, List<String> regions,
-                                 String credentialAlias, Integer perfDays) {
+                                 String credentialAlias, Integer perfDays, UUID sourceTaskId) {
     }
 
     public CollectTask triggerSync(UUID tenantId, UUID projectId, UUID actor, TriggerCommand cmd) {
@@ -99,7 +99,7 @@ public class CloudSyncService {
         if (alias.isEmpty()) {
             throw invalid("credentialAlias", "不能为空");
         }
-        validateCloudCredential(tenantId, projectId, cmd.nodeId(), alias);
+        CredentialMetadata credential = validateCloudCredential(tenantId, projectId, cmd.nodeId(), alias);
 
         if (cmd.regions() == null || cmd.regions().isEmpty()) {
             throw invalid("regions", "至少指定一个地域");
@@ -119,9 +119,22 @@ public class CloudSyncService {
             throw invalid("perfDays", "取值为 7、14 或 30");
         }
 
+        if (cmd.sourceTaskId() != null) {
+            CollectTask source = tasks.find(tenantId, projectId, cmd.sourceTaskId())
+                    .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "原同步任务不存在"));
+            if (!"cloud_api".equals(source.method()) || source.status() != CollectTaskStatus.COMPLETED
+                    || !source.failures().isEmpty()) {
+                throw new BizException(ErrorCode.CONFLICT, "只能再次同步已成功的云 API 任务");
+            }
+            if (!source.nodeId().equals(cmd.nodeId()) || !source.targets().equals(List.copyOf(targets))
+                    || source.options().perfDays() != perfDays) {
+                throw invalid("sourceTaskId", "同步范围与原任务不一致，请重新打开任务");
+            }
+        }
         Instant now = clock.instant();
         CollectTaskOptions options = new CollectTaskOptions(
-                alias, List.of(), List.of("cloud_resources", "metrics"), perfDays, 10);
+                alias, List.of(), List.of("cloud_resources", "metrics"), perfDays, 10,
+                false, Map.of(alias, credential.version()));
         CollectTask task = new CollectTask(
                 Ids.uuidv7(), tenantId, projectId, cmd.nodeId(),
                 "云 API 同步（" + provider + "）", "cloud_api", List.copyOf(targets),
@@ -137,11 +150,15 @@ public class CloudSyncService {
             throw e;
         }
 
-        audit.record(tenantId, actor, projectId, AuditActions.CLOUD_SYNC, task.id().toString(), Map.of(
-                "provider", provider,
-                "nodeId", cmd.nodeId().toString(),
-                "regions", String.join(",", targets),
-                "perfDays", perfDays));
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("provider", provider);
+        details.put("nodeId", cmd.nodeId().toString());
+        details.put("regions", String.join(",", targets));
+        details.put("perfDays", perfDays);
+        if (cmd.sourceTaskId() != null) {
+            details.put("sourceTaskId", cmd.sourceTaskId().toString());
+        }
+        audit.record(tenantId, actor, projectId, AuditActions.CLOUD_SYNC, task.id().toString(), details);
         return task;
     }
 
@@ -265,15 +282,17 @@ public class CloudSyncService {
         }
     }
 
-    private void validateCloudCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias) {
+    private CredentialMetadata validateCloudCredential(UUID tenantId, UUID projectId, UUID nodeId, String alias) {
         CredentialMetadata metadata = credentials.find(tenantId, projectId, alias)
                 .orElseThrow(() -> invalid("credentialAlias", "凭据不存在"));
         if (!metadata.nodeId().equals(nodeId)) {
             throw invalid("credentialAlias", "凭据不在所选节点上");
         }
         if (metadata.type() != CredentialType.CLOUD_AK_SK) {
-            throw invalid("credentialAlias", "云 API 同步需使用 cloud_ak_sk 凭据");
+            throw invalid("credentialAlias", "请选择云 API 只读凭据");
         }
+        metadata.requireReady();
+        return metadata;
     }
 
     private static BizException invalid(String field, String message) {

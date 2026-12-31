@@ -1271,6 +1271,8 @@ export interface components {
             credentialAlias: string;
             /** Format: int32 */
             perfDays?: number;
+            /** Format: uuid */
+            sourceTaskId?: string;
         };
         InstallTokenRequest: {
             /** Format: uuid */

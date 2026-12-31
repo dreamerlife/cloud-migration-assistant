@@ -226,3 +226,8 @@ export const taskApi = {
   sampling: (projectId: string, taskId: string, params: { page?: number; size?: number } = {}) =>
     http.get<SamplingDetail>(`/projects/${projectId}/collect-tasks/${taskId}/sampling`, { params })
 }
+
+
+export function canResyncCloud(task: CollectTask): boolean {
+  return task.method === 'cloud_api' && task.status === 'completed' && !task.failures.length
+}

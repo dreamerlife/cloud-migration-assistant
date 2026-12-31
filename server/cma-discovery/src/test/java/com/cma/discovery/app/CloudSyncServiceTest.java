@@ -1,10 +1,13 @@
 package com.cma.discovery.app;
 
+import com.cma.common.BizException;
+import com.cma.common.CollectTaskStatus;
 import com.cma.discovery.domain.CloudResource;
 import com.cma.discovery.domain.CloudResourceRepository;
 import com.cma.discovery.domain.CloudSupplement;
 import com.cma.discovery.domain.CollectTask;
 import com.cma.discovery.domain.CollectTaskDispatch;
+import com.cma.discovery.domain.CollectTaskOptions;
 import com.cma.discovery.domain.CollectTaskRepository;
 import com.cma.discovery.domain.CredentialMetadata;
 import com.cma.discovery.domain.CredentialRepository;
@@ -28,10 +31,13 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -71,7 +77,7 @@ class CloudSyncServiceTest {
                         nodeId, false, NOW, NOW)));
 
         CollectTask task = service.triggerSync(tenantId, projectId, actor,
-                new CloudSyncService.TriggerCommand(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14));
+                new CloudSyncService.TriggerCommand(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14, null));
 
         verify(guard).requireWritable(projectId);
         verify(taskRepo).insert(task);
@@ -82,6 +88,38 @@ class CloudSyncServiceTest {
         assertEquals(14, cap.getValue().perfDays());
         verify(audit).record(eq(tenantId), eq(actor), eq(projectId),
                 eq(AuditActions.CLOUD_SYNC), eq(task.id().toString()), any());
+    }
+
+    @Test
+    void repeatRequiresAnExplicitReadyCredentialAndPreservesCompletedTaskScope() {
+        UUID sourceId = UUID.randomUUID();
+        CollectTask source = new CollectTask(sourceId, tenantId, projectId, nodeId, "旧任务", "cloud_api",
+                List.of("aliyun:cn-hangzhou", "aliyun:cn-beijing"),
+                new CollectTaskOptions("deleted", List.of(), List.of("cloud_resources", "metrics"), 30, 10),
+                CollectTaskStatus.COMPLETED, 100, List.of(), actor, null, NOW, NOW, NOW, NOW);
+        when(taskRepo.find(tenantId, projectId, sourceId)).thenReturn(Optional.of(source));
+        when(credRepo.find(tenantId, projectId, "fresh")).thenReturn(Optional.of(new CredentialMetadata(
+                tenantId, projectId, "fresh", CredentialType.CLOUD_AK_SK, nodeId, true, NOW, NOW, "v2", true, "ready")));
+        List<String> regions = List.of("cn-hangzhou", "cn-beijing");
+        assertThrows(BizException.class, () -> service.triggerSync(tenantId, projectId, actor,
+                new CloudSyncService.TriggerCommand(nodeId, "aliyun", regions, " ", 30, sourceId)));
+        assertThrows(BizException.class, () -> service.triggerSync(tenantId, projectId, actor,
+                new CloudSyncService.TriggerCommand(nodeId, "aliyun", regions, "fresh", 7, sourceId)));
+        assertThrows(BizException.class, () -> service.triggerSync(tenantId, projectId, actor,
+                new CloudSyncService.TriggerCommand(nodeId, "aliyun", List.of("cn-beijing"), "fresh", 30, sourceId)));
+        CloudSyncService.TriggerCommand command = new CloudSyncService.TriggerCommand(nodeId, "aliyun",
+                regions, "fresh", 30, sourceId);
+        CollectTask repeat = service.triggerSync(tenantId, projectId, actor, command);
+        assertNotEquals(source.id(), repeat.id());
+        assertEquals(source.targets(), repeat.targets());
+        assertEquals("fresh", repeat.options().credentialAlias());
+        assertEquals("v2", repeat.options().credentialVersions().get("fresh"));
+        assertEquals(CollectTaskStatus.PENDING, repeat.status());
+        assertEquals(CollectTaskStatus.COMPLETED, source.status());
+        verify(credRepo, never()).find(tenantId, projectId, "deleted");
+        when(taskRepo.find(tenantId, projectId, sourceId)).thenReturn(Optional.of(source.withCancelled(NOW)));
+        assertThrows(BizException.class, () -> service.triggerSync(tenantId, projectId, actor, command));
+        verify(taskRepo).insert(repeat);
     }
 
     @Test

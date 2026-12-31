@@ -63,6 +63,8 @@ vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: message 
 vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm } }))
 
 import TasksPanel from './TasksPanel.vue'
+import CloudResyncDialog from './CloudResyncDialog.vue'
+import CredentialDialog from './CredentialDialog.vue'
 import CloudSupplementsDialog from './CloudSupplementsDialog.vue'
 import SudoersDialog from './SudoersDialog.vue'
 import TaskFormDialog from './TaskFormDialog.vue'
@@ -166,6 +168,99 @@ describe('采集任务面板', () => {
     expect(wrapper.text()).toContain('采集节点-1')
     expect(wrapper.text()).toContain('50%')
     expect(wrapper.text()).not.toContain('创建时间')
+  })
+
+  function cloudTask(overrides: Partial<CollectTask> = {}) {
+    const task = makeTask({
+      method: 'cloud_api', status: 'completed', percent: 100,
+      targets: ['aliyun:cn-beijing', 'aliyun:cn-hangzhou'],
+      options: { credentialAlias: 'old', perfDays: 30, items: ['cloud_resources', 'metrics'], jumpHosts: [], concurrency: 10 },
+      ...overrides
+    })
+    taskApi.list.mockResolvedValue({ items: [task], total: 1, page: 1, size: 20 })
+    taskApi.detail.mockResolvedValue(task)
+    return task
+  }
+
+  it('再次同步不预选仍有效的旧凭据，使用原节点、全部地域及周期创建新任务', async () => {
+    cloudTask()
+    const key = { nodeId: 'n1', type: 'cloud_ak_sk', autoDelete: true }
+    credentialApi.list.mockResolvedValue([
+      { ...key, alias: 'old' }, { ...key, alias: 'second' }, { ...key, alias: 'other', nodeId: 'n2' },
+      { ...key, alias: 'deleting', cleanupStatus: 'pending' }, { ...key, alias: 'busy', inUse: true }
+    ])
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await button(wrapper, '再次同步').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.getComponent(CloudResyncDialog)
+    const select = dialog.getComponent({ name: 'ElSelect' })
+    expect(select.props('modelValue')).toBe('')
+    expect(dialog.findAllComponents({ name: 'ElOption' }).map(o => o.props('value'))).toEqual(['old', 'second'])
+    expect(button(wrapper, '开始同步').attributes('disabled')).toBeDefined()
+    expect(dialog.text()).toContain('阿里云')
+    expect(dialog.text()).toContain('cn-beijing')
+    expect(dialog.text()).toContain('30 天')
+    select.vm.$emit('update:modelValue', 'second')
+    await flushPromises()
+    await button(wrapper, '开始同步').trigger('click')
+    await flushPromises()
+    expect(cloudSyncApi.trigger).toHaveBeenCalledWith('p1', {
+      sourceTaskId: 't1', nodeId: 'n1', provider: 'aliyun', regions: ['cn-beijing', 'cn-hangzhou'],
+      perfDays: 30, credentialAlias: 'second'
+    })
+    expect(taskApi.retry).not.toHaveBeenCalled()
+    expect(wrapper.findComponent(CloudResyncDialog).exists()).toBe(false)
+    await button(wrapper, '再次同步').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(CloudResyncDialog).getComponent({ name: 'ElSelect' }).props('modelValue')).toBe('')
+  })
+
+  it('详情再次同步可在原凭据已删除时录入新凭据，提交失败后允许重试', async () => {
+    cloudTask()
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await button(wrapper, '详情').trigger('click')
+    await flushPromises()
+    const action = wrapper.findAll('.el-drawer button').find(b => b.text() === '再次同步')
+    expect(action).toBeTruthy()
+    await action!.trigger('click')
+    await flushPromises()
+    await button(wrapper, '录入凭据').trigger('click')
+    await flushPromises()
+    const form = wrapper.getComponent(CredentialDialog)
+    expect(form.props()).toMatchObject({ nodeId: 'n1', method: 'cloud_api', projectId: 'p1', sampling: false })
+    form.vm.$emit('saved', { alias: 'fresh', nodeId: 'n1', type: 'cloud_ak_sk', autoDelete: true })
+    await flushPromises()
+    cloudSyncApi.trigger.mockRejectedValueOnce(new Error('offline'))
+    await button(wrapper, '开始同步').trigger('click')
+    await flushPromises()
+    expect(cloudSyncApi.trigger).toHaveBeenCalledWith('p1', expect.objectContaining({ credentialAlias: 'fresh' }))
+    expect(wrapper.findComponent(CloudResyncDialog).exists()).toBe(true)
+    expect(message.success).not.toHaveBeenCalled()
+  })
+
+  it('仅成功且没有失败目标的云同步任务提供再次同步，切换项目清空弹窗', async () => {
+    const { wrapper, session } = mountPanel()
+    await flushPromises()
+    pushed?.([makeTask({ status: 'completed' }), makeTask({ method: 'cloud_api', status: 'failed', id: 't2' })])
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('再次同步')
+    pushed?.([cloudTask()])
+    await flushPromises()
+    await button(wrapper, '再次同步').trigger('click')
+    await flushPromises()
+    session.setProjects([makeProject({ id: 'p2', roles: ['ENGINEER'] })])
+    await flushPromises()
+    expect(wrapper.findComponent(CloudResyncDialog).exists()).toBe(false)
+    expect(cloudSyncApi.trigger).not.toHaveBeenCalled()
+  })
+
+  it.each([['PM', false], ['ENGINEER', true]] as const)('无写入权限或已归档时不能再次同步 %s', async (role, archived) => {
+    cloudTask()
+    const { wrapper } = mountPanel(role, archived)
+    await flushPromises()
+    expect(button(wrapper, '再次同步').attributes('disabled')).toBeDefined()
   })
 
   it('收到推送后更新任务状态与进度', async () => {
