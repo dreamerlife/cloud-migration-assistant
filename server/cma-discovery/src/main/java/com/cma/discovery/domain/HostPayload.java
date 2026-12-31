@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -42,6 +44,47 @@ public final class HostPayload {
                 return null;
             }
             return new CloudIdentity(provider.toLowerCase(Locale.ROOT), region, instanceId);
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 解析云侧公网地址（cloud.public_ips，字符串数组）：键缺失或非对象返回 null（保持原值，兼容旧节点），
+     * 空数组返回空列表（表达解绑清空）；逐项规范化为 IP 字面量，非法项丢弃、去重、保序。
+     */
+    public static List<String> parsePublicIps(String payloadJson, ObjectMapper mapper) {
+        if (payloadJson == null || payloadJson.isBlank() || mapper == null) {
+            return null;
+        }
+        try {
+            JsonNode root = mapper.readTree(payloadJson);
+            if (root == null || !root.isObject()) {
+                return null;
+            }
+            JsonNode cloud = root.path("cloud");
+            if (!cloud.isObject()) {
+                return null;
+            }
+            JsonNode node = cloud.get("public_ips");
+            if (node == null || node.isNull() || !node.isArray()) {
+                return null;
+            }
+            List<String> ips = new ArrayList<>();
+            for (JsonNode item : node) {
+                if (item == null || !item.isTextual()) {
+                    continue;
+                }
+                String value = item.asText().trim();
+                if (!IpAddresses.isIpLiteral(value)) {
+                    continue;
+                }
+                String normalized = IpAddresses.normalizeIp(value);
+                if (normalized != null && !ips.contains(normalized)) {
+                    ips.add(normalized);
+                }
+            }
+            return ips;
         } catch (JsonProcessingException e) {
             return null;
         }

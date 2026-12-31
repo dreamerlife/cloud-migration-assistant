@@ -15,6 +15,7 @@ import java.util.TreeMap;
  *   <li>逐字段在 {@code field_sources} 记录当前取值来源，所有贡献过的来源记入 {@code sources}；</li>
  *   <li>高优先级来源不被后续低优先级来源覆盖；同来源再次采集刷新字段值；字段为空时由任意来源补齐；</li>
  *   <li>原始采集结果始终保存在 {@code host_snapshot}，低优先级值不会丢失。</li>
+ *   <li>{@code public_ips} 仅由 cloud_api 快照整体刷新（候选为 null 表示旧节点未上报，保持原值；空列表表示解绑清空），其余来源不修改。</li>
  * </ul>
  */
 public final class HostMerger {
@@ -31,17 +32,22 @@ public final class HostMerger {
 
     private HostMerger() {}
 
-    /** 待合并的单个来源记录：规范 IP（可为空）与提取后的字段 */
-    public record Candidate(String ip, HostFields fields) {
+    /** 待合并的单个来源记录：规范 IP（可为空）、提取后的字段与云侧公网地址（null 表示未上报，不刷新） */
+    public record Candidate(String ip, HostFields fields, List<String> publicIps) {
 
         public Candidate {
             fields = fields == null ? HostFields.empty(null) : fields;
+            publicIps = publicIps == null ? null : List.copyOf(publicIps);
+        }
+
+        public Candidate(String ip, HostFields fields) {
+            this(ip, fields, null);
         }
     }
 
-    /** 合并后的主机字段、来源列表与逐字段来源 */
+    /** 合并后的主机字段、来源列表、逐字段来源与云侧公网地址 */
     public record Merged(String ip, String hostname, String osName, String osVersion, Integer vcpu, Integer memGb,
-                         List<HostSource> sources, Map<String, String> fieldSources) {
+                         List<HostSource> sources, Map<String, String> fieldSources, List<String> publicIps) {
     }
 
     public static Merged merge(Host existing, HostSource source, Candidate incoming) {
@@ -74,8 +80,12 @@ public final class HostMerger {
         }
         sources.add(source);
         List<HostSource> mergedSources = sources.stream().distinct().sorted(SOURCE_ORDER).toList();
+        // 公网地址只认云 API 快照：整体替换；键缺失（null）保持原值；非云来源不修改
+        List<String> publicIps = source == HostSource.CLOUD_API && candidate.publicIps() != null
+                ? candidate.publicIps()
+                : existing == null ? List.of() : existing.publicIps();
         return new Merged(ip, hostname, osName, osVersion, vcpu, memGb, mergedSources,
-                Collections.unmodifiableMap(fieldSources));
+                Collections.unmodifiableMap(fieldSources), publicIps);
     }
 
     private static <T> T pick(String field, T current, T incoming, HostSource source,

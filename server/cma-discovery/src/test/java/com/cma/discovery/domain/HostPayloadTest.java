@@ -3,6 +3,8 @@ package com.cma.discovery.domain;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -75,5 +77,21 @@ class HostPayloadTest {
         assertNull(HostPayload.parse("{\"resources\":{\"vcpu\":\"4\"}}", null, mapper).vcpu());
         assertEquals(new HostFields("db-01", null, null, null, null),
                 HostPayload.parse("{\"system\":{\"hostname\":\"  \"}}", "db-01", mapper));
+    }
+
+    @Test
+    void parsesPublicIpsWithNormalizeDedupeAndInvalidFilter() {
+        String payload = "{\"cloud\":{\"public_ips\":[\"47.1.2.3\",\" 47.1.2.3 \",\"bad\",\"47.1.2.4\"]}}";
+        assertEquals(List.of("47.1.2.3", "47.1.2.4"), HostPayload.parsePublicIps(payload, mapper));
+    }
+
+    @Test
+    void publicIpsKeyMissingKeepsNullAndEmptyArrayClears() {
+        assertNull(HostPayload.parsePublicIps("{\"cloud\":{\"provider\":\"aliyun\"}}", mapper));
+        assertNull(HostPayload.parsePublicIps("{}", mapper));
+        assertNull(HostPayload.parsePublicIps("not-json", mapper));
+        assertNull(HostPayload.parsePublicIps(null, mapper));
+        assertNull(HostPayload.parsePublicIps("{\"cloud\":{\"public_ips\":\"47.1.2.3\"}}", mapper));
+        assertEquals(List.of(), HostPayload.parsePublicIps("{\"cloud\":{\"public_ips\":[]}}", mapper));
     }
 }

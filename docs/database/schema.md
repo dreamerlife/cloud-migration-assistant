@@ -394,11 +394,13 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 | agent_status | `varchar(16)` | — | V28 新增；当前 Agent 状态：`installed` / `stopped` / `uninstalled`（与历史来源 `sources` 解耦）；未安装或仅无代理/云 API/导入发现为空，约束 `host_agent_status_check` |
 | agent_last_seen_at | `timestamptz` | — | V28 新增；最近一次收到 Agent 上报（`source=agent`）的时间 |
 | agent_control_at | `timestamptz` | — | V28 新增；最近一次 Agent 停止/卸载成功回执的时间 |
+| public_ips | `inet[]` | not null default '{}' | V29 新增；云侧公网地址集合（EIP/固定公网 IP），仅云 API 同步整体刷新（键缺失保持原值、空数组清空），只读；用于跨网采集辅助匹配与清单展示，`host.ip` 仍以私网 IP 为主身份 |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |
 | （索引） | `host_project_hostname_idx` | `(tenant_id, project_id, lower(hostname)) where hostname is not null` | 按主机名匹配（V9，T2-08） |
 | （约束） | `host_project_hostname_noip_uniq` | `unique (tenant_id, project_id, lower(hostname)) where ip is null and hostname is not null` | 同一项目仅一条无 IP 同名主机（V9，T2-08） |
 | （索引） | `host_project_updated_idx` | `(tenant_id, project_id, updated_at desc, id desc)` | 资源清单分页（V11，T2-11） |
+| （索引） | `host_public_ips_idx` | `gin (public_ips)` | 云侧公网地址辅助匹配（V29） |
 | （索引） | `host_project_app_idx` | `(tenant_id, project_id, app_id) where app_id is not null` | 按应用筛选（V11，T2-11） |
 | （索引） | `host_sources_gin_idx` | `gin (sources)` | 按来源筛选（V11，T2-11） |
 | （索引） | `host_flags_gin_idx` | `gin (flags)` | 按标签筛选（V11，T2-11） |

@@ -25,7 +25,8 @@ class HostMergerTest {
 
     private static Host asHost(HostMerger.Merged merged) {
         return new Host(HOST_ID, TENANT, PROJECT, merged.ip(), merged.hostname(), merged.osName(),
-                merged.osVersion(), merged.vcpu(), merged.memGb(), merged.sources(), merged.fieldSources());
+                merged.osVersion(), merged.vcpu(), merged.memGb(), merged.sources(), merged.fieldSources(),
+                merged.publicIps());
     }
 
     @Test
@@ -180,6 +181,45 @@ class HostMergerTest {
         assertEquals("ssh", merged.fieldSources().get("ip"));
         assertEquals("ubuntu", merged.osName());
         assertEquals(List.of(HostSource.SSH, HostSource.IMPORT), merged.sources());
+    }
+
+    @Test
+    void publicIpsOnlyRefreshedByCloudApiSnapshot() {
+        HostMerger.Merged cloud = HostMerger.merge(null, HostSource.CLOUD_API,
+                new HostMerger.Candidate("10.0.0.5", new HostFields("ecs", "centos", "7.9", 4, 8),
+                        List.of("47.1.2.3")));
+        assertEquals(List.of("47.1.2.3"), cloud.publicIps());
+
+        HostMerger.Merged withSsh = HostMerger.merge(asHost(cloud), HostSource.SSH,
+                candidate("47.1.2.3", "ecs", "centos", "7.9", 4, 8));
+        assertEquals(List.of("47.1.2.3"), withSsh.publicIps(), "非云来源不修改公网地址");
+
+        HostMerger.Merged missingKey = HostMerger.merge(asHost(withSsh), HostSource.CLOUD_API,
+                candidate("10.0.0.5", "ecs", null, null, null, null));
+        assertEquals(List.of("47.1.2.3"), missingKey.publicIps(), "旧节点未上报键保持原值");
+
+        HostMerger.Merged rebound = HostMerger.merge(asHost(missingKey), HostSource.CLOUD_API,
+                new HostMerger.Candidate("10.0.0.5", HostFields.empty(null), List.of("47.9.9.9")));
+        assertEquals(List.of("47.9.9.9"), rebound.publicIps(), "云快照整体替换");
+
+        HostMerger.Merged unbound = HostMerger.merge(asHost(rebound), HostSource.CLOUD_API,
+                new HostMerger.Candidate("10.0.0.5", HostFields.empty(null), List.of()));
+        assertEquals(List.of(), unbound.publicIps(), "空数组表示解绑清空");
+    }
+
+    @Test
+    void publicIpMatchKeepsPrivateIpIdentity() {
+        Host cloud = asHost(HostMerger.merge(null, HostSource.CLOUD_API,
+                new HostMerger.Candidate("10.0.0.5", new HostFields("ecs", "centos", "7.9", 4, 8),
+                        List.of("47.1.2.3"))));
+
+        HostMerger.Merged merged = HostMerger.merge(cloud, HostSource.SSH,
+                new HostMerger.Candidate(null, new HostFields("ecs", "centos", "7.9", 4, 8), null));
+
+        assertEquals("10.0.0.5", merged.ip(), "公网 IP 命中不改变私网 IP 身份");
+        assertEquals("cloud_api", merged.fieldSources().get("ip"));
+        assertEquals(List.of("47.1.2.3"), merged.publicIps());
+        assertEquals(List.of(HostSource.SSH, HostSource.CLOUD_API), merged.sources());
     }
 
     @Test
