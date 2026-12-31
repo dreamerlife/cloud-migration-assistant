@@ -12,7 +12,7 @@
           <el-descriptions-item label="采集节点">{{ nodeName(task.nodeId) }}</el-descriptions-item>
           <el-descriptions-item label="凭据">{{ task.options.credentialAlias || '—' }}</el-descriptions-item>
           <el-descriptions-item label="性能周期">
-            {{ task.options.samplingEnabled ? `${task.options.perfDays} 天` : '—' }}
+            {{ task.method === 'cloud_api' || task.options.samplingEnabled ? `${task.options.perfDays} 天` : '—' }}
           </el-descriptions-item>
           <el-descriptions-item v-if="task.sampling?.enabled" label="采样状态">
             <el-tag v-if="task.sampling.status" :type="samplingTag(task.sampling.status)" size="small">
@@ -129,6 +129,14 @@
         停止采样
       </el-button>
       <el-button
+        v-if="task && canResyncCloud(task)"
+        v-perm="'TASK'"
+        type="primary"
+        @click="emit('resync', task)"
+      >
+        再次同步
+      </el-button>
+      <el-button
         v-if="canRetry"
         v-perm="'TASK'"
         type="primary"
@@ -156,6 +164,7 @@
     SAMPLING_STATUS_TAG,
     TASK_STATUS_LABEL,
     TASK_STATUS_TAG,
+    canResyncCloud,
     isTerminalStatus,
     taskApi,
     type CollectTask,
@@ -176,6 +185,7 @@
   const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void
     (e: 'retry', task: CollectTask): void
+    (e: 'resync', task: CollectTask): void
     (e: 'use-agent', target: { nodeId: string; target: string }): void
     (e: 'cancel', task: CollectTask): void
     (e: 'stop-sampling', task: CollectTask): void

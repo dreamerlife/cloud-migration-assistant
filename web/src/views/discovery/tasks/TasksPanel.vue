@@ -77,6 +77,15 @@
             停止采样
           </el-button>
           <el-button
+            v-if="canResyncCloud(row)"
+            v-perm="'TASK'"
+            link
+            type="primary"
+            @click="openResync(row)"
+          >
+            再次同步
+          </el-button>
+          <el-button
             v-if="canRetry(row)"
             v-perm="'TASK'"
             link
@@ -127,6 +136,14 @@
       />
     </div>
 
+    <CloudResyncDialog
+      v-if="resyncTarget && resyncTarget.projectId === session.projectId && session.can('TASK')"
+      :task="resyncTarget"
+      :node="nodes.find(node => node.id === resyncTarget?.nodeId)"
+      @close="resyncTarget = null"
+      @created="onResynced"
+    />
+
     <RetryDialog v-if="retryTarget && retryTarget.projectId === session.projectId && session.can('TASK')"
       :task="retryTarget" @close="retryTarget = null" @created="onRetried" />
 
@@ -160,6 +177,7 @@
       :loading="detailLoading"
       :busy="!!detail && busyTaskId === detail.id"
       @retry="retryTarget = $event"
+      @resync="openResync"
       @use-agent="openCreate"
       @cancel="cancelTask"
       @stop-sampling="stopSampling"
@@ -179,6 +197,7 @@
     SAMPLING_STATUS_TAG,
     TASK_STATUS_LABEL,
     TASK_STATUS_TAG,
+    canResyncCloud,
     isTerminalStatus,
     taskApi,
     type CollectTask
@@ -191,6 +210,7 @@
   import SudoersDialog from './SudoersDialog.vue'
   import TaskDetailDrawer from './TaskDetailDrawer.vue'
   import RetryDialog from './RetryDialog.vue'
+  import CloudResyncDialog from './CloudResyncDialog.vue'
   import TaskFormDialog from './TaskFormDialog.vue'
 
   const emit = defineEmits<{
@@ -199,6 +219,7 @@
 
   const session = useSession()
 
+  const resyncTarget = ref<CollectTask | null>(null)
   const retryTarget = ref<CollectTask | null>(null)
   const agentTarget = ref<{ nodeId: string; target: string }>()
   const taskDialogVisible = ref(false)
@@ -317,7 +338,7 @@
     () => session.projectId,
     (projectId) => {
       taskDialogVisible.value = credentialsVisible.value = detailVisible.value = false
-      retryTarget.value = detail.value = null
+      resyncTarget.value = retryTarget.value = detail.value = null
       agentTarget.value = undefined
       tasks.value = []
       nodes.value = []
@@ -356,6 +377,18 @@
     page.value = 1
     void loadTasks()
     void loadSupplements()
+  }
+
+  function openResync(task: CollectTask) {
+    if (!canResyncCloud(task) || !session.can('TASK') || task.projectId !== session.projectId) return
+    detailVisible.value = false
+    resyncTarget.value = task
+    void loadNodes()
+  }
+
+  function onResynced() {
+    resyncTarget.value = null
+    onCreated()
   }
 
   function onCloudSynced() {

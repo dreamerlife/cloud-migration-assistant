@@ -362,11 +362,12 @@ A-00 在 T2-07 的任务与 SSE 上增加采样意图、校验及摘要；A-03 �
 
 | 方法 | 路径 | 说明 | 权限 | 状态 |
 |---|---|---|---|---|
-| POST | `/projects/{projectId}/cloud-sync` | 触发云 API 同步（AK/SK 仅经内存 + 节点 mTLS 流传递） | TASK | 已实现（T3-04） |
+| POST | `/projects/{projectId}/cloud-sync` | 触发云 API 同步或从成功任务再次同步（AK/SK 仅经内存 + 节点 mTLS 流传递） | TASK | 已实现（T3-04） |
 | GET | `/projects/{projectId}/cloud-resources` | 查询已同步云资源（支持 provider/resourceKind 筛选） | VIEW | 已实现（T3-04） |
 | GET | `/projects/{projectId}/cloud-supplements` | 查询 ADR-13 缺失项与补齐来源 | VIEW | 已实现（T3-04） |
 
-- 触发同步请求体 `{ "nodeId", "provider": "aliyun"|"huawei"|"tencent"|"ctyun", "regions": ["cn-hangzhou", ...], "credentialAlias", "perfDays"?: 7|14|30 }`（`perfDays` 默认 14）：`credentialAlias` 必须是绑定在该 `nodeId` 上的 `cloud_ak_sk` 凭据（AK/SK 只经内存与节点 mTLS 流进入节点 vault，控制台只存别名与元数据，不落库、不写日志/审计）；创建 `CollectTask(method=cloud_api, targets=[provider:region], items=[cloud_resources, metrics], perfDays)` 并下发到节点，返回任务；节点离线返回 `50301` 且回滚任务；写审计 `CLOUD_SYNC`（只记 provider/nodeId/regions/perfDays）。
+- 触发同步请求体 `{ "nodeId", "provider": "aliyun"|"huawei"|"tencent"|"ctyun", "regions": ["cn-hangzhou", ...], "credentialAlias", "perfDays"?: 7|14|30, "sourceTaskId"?: UUID }`（`perfDays` 默认 14）：`credentialAlias` 必须是绑定在该 `nodeId` 上的 `cloud_ak_sk` 凭据（AK/SK 只经内存与节点 mTLS 流进入节点 vault，控制台只存别名与元数据，不落库、不写日志/审计）；创建 `CollectTask(method=cloud_api, targets=[provider:region], items=[cloud_resources, metrics], perfDays)` 并下发到节点，返回任务；节点离线返回 `50301` 且回滚任务；写审计 `CLOUD_SYNC`（记 provider/nodeId/regions/perfDays，再次同步附 sourceTaskId，展示投影为原任务名称）。
+- 再次同步仍使用 `POST /projects/{projectId}/cloud-sync`，指定 `sourceTaskId`，并明确提交本次凭据别名。校验原任务属于当前项目、为已完成且无失败目标的云 API 任务，厂商、全部地域、节点、性能周期保持原样。原任务不存在返回 `40401`，不满足状态或类型要求返回 `40901`，范围不一致返回 `40001`。重新绑定所选凭据版本，成功后按凭据删除策略清理。新任务独立创建，审计记录原任务 ID，不占用失败重试关系。
 - 权限与归档：触发 `TASK`、查询 `VIEW`（客户角色未定版读取云资源/缺失项返回 `40303`）；非项目成员 `40301`，归档项目触发同步 `40302`；参数非法返回 `40001`。
 - 资源清单 → 云资源按类型查询云盘、VPC、子网、安全组、负载均衡与弹性公网 IP，支持厂商、地域与名称或 ID 筛选。对象存储保留独立页签。
 - 查询返回：`cloud-resources` 为 `{id, provider, region, resourceKind, resourceId, name, payloadJson, syncedAt}`（`resourceKind` 取 `disk`/`vpc`/`subnet`/`security_group`/`load_balancer`/`eip`/`bucket`）；`cloud-supplements` 为 `{id, provider, region, item, reason, fallback, updatedAt}`（`fallback` 取 `host_collect`/`customer_import`/`monitor_api`/`none`）。

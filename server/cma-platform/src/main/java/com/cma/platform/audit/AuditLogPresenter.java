@@ -311,7 +311,8 @@ public class AuditLogPresenter {
                     "厂商：" + codeLabel(text(detail, "provider"), CLOUD_LABELS),
                     "地域：" + orDash(text(detail, "regions")),
                     "性能周期：" + number(detail, "perfDays") + " 天",
-                    "采集节点：" + nodeName(detail, lookups)));
+                    "采集节点：" + nodeName(detail, lookups),
+                    text(detail, "sourceTaskId") != null ? "原任务：" + taskName(detail, "sourceTaskId", lookups) : ""));
             case AuditActions.CLOUD_SYNC_RECONCILE -> join(List.of(
                     "任务：" + taskName(detail, "taskId", lookups),
                     "删除主机 " + number(detail, "deletedHosts") + " 台",

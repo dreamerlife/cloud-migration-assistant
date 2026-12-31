@@ -47,6 +47,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -778,6 +779,79 @@ class CloudSyncIT extends IntegrationTestBase {
                 "/api/v1/projects/" + projectId + "/cloud-supplements?provider=ctyun", engineer.token(), null);
         assertEquals(HttpStatus.OK, supplements.getStatusCode(), String.valueOf(supplements.getBody()));
         assertEquals(2, supplements.getBody().path("data").size());
+    }
+
+    @Test
+    void resyncCompletedCloudTaskPreservesScopeAndValidatesSource() throws Exception {
+        Account manager = account("cloud-resync");
+        String projectId = createProject(manager, "云再次同步项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "cloud-resync-engineer");
+        Account architect = member(manager, projectId, "ARCHITECT", "cloud-resync-architect");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "ali-ro", "cloud_ak_sk", AK_MARKER, SK_MARKER);
+        UUID projectUuid = UUID.fromString(projectId);
+        String tenant = manager.tenantId().toString();
+        String path = "/api/v1/projects/" + projectId + "/cloud-sync";
+        List<String> regions = List.of("cn-hangzhou", "cn-beijing");
+
+        ResponseEntity<JsonNode> first = call(HttpMethod.POST, path, engineer.token(),
+                triggerBody(nodeId, "aliyun", regions, "ali-ro", 30));
+        assertEquals(HttpStatus.OK, first.getStatusCode(), String.valueOf(first.getBody()));
+        String sourceTaskId = first.getBody().path("data").path("id").asText();
+        Map<String, Object> body = triggerBody(nodeId, "aliyun", regions, "ali-ro", 30);
+        body.put("sourceTaskId", sourceTaskId);
+
+        // 未完成的原任务不可再次同步；原任务不存在返回 40401
+        assertEquals(40901, call(HttpMethod.POST, path, engineer.token(), body).getBody().path("code").asInt());
+        Map<String, Object> unknown = triggerBody(nodeId, "aliyun", regions, "ali-ro", 30);
+        unknown.put("sourceTaskId", UUID.randomUUID().toString());
+        assertEquals(40401, call(HttpMethod.POST, path, engineer.token(), unknown).getBody().path("code").asInt());
+
+        // 完成原任务（无失败目标）
+        TenantContext.callAs(tenant, null, () -> jdbc.update(
+                "update collect_task set status = 'completed', percent = 100 where id = ?",
+                UUID.fromString(sourceTaskId)));
+
+        // 范围不一致拒绝：地域子集、性能周期不同
+        Map<String, Object> scopeMismatch = triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 30);
+        scopeMismatch.put("sourceTaskId", sourceTaskId);
+        assertEquals(40001, call(HttpMethod.POST, path, engineer.token(), scopeMismatch).getBody().path("code").asInt());
+        Map<String, Object> perfMismatch = triggerBody(nodeId, "aliyun", regions, "ali-ro", 14);
+        perfMismatch.put("sourceTaskId", sourceTaskId);
+        assertEquals(40001, call(HttpMethod.POST, path, engineer.token(), perfMismatch).getBody().path("code").asInt());
+
+        // 权限：仅 TASK（交付工程师）
+        assertEquals(40301, call(HttpMethod.POST, path, architect.token(), body).getBody().path("code").asInt());
+
+        // 成功再次同步：新任务沿用范围，原任务保持完成，凭据版本绑定，审计记录原任务
+        ResponseEntity<JsonNode> repeat = call(HttpMethod.POST, path, engineer.token(), body);
+        assertEquals(HttpStatus.OK, repeat.getStatusCode(), String.valueOf(repeat.getBody()));
+        JsonNode repeatData = repeat.getBody().path("data");
+        String repeatId = repeatData.path("id").asText();
+        assertNotEquals(sourceTaskId, repeatId);
+        assertEquals(textList(first.getBody().path("data").path("targets")), textList(repeatData.path("targets")));
+        assertEquals("pending", repeatData.path("status").asText());
+        assertEquals(2, node.receivedTasks.size());
+        assertEquals(30, node.receivedTasks.get(1).getPerfDays());
+        assertEquals("completed", TenantContext.callAs(tenant, null, () -> jdbc.queryForObject(
+                "select status from collect_task where id = ?", String.class, UUID.fromString(sourceTaskId))));
+        assertEquals(2, countRows("collect_task", "project_id = ?", projectUuid));
+        assertEquals(2, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC'", projectUuid));
+        String options = TenantContext.callAs(tenant, null, () -> jdbc.queryForObject(
+                "select options::text from collect_task where id = ?", String.class, UUID.fromString(repeatId)));
+        assertTrue(options.contains("\"credentialVersions\""), "再次同步绑定所选凭据版本");
+        String auditDetail = TenantContext.callAs(tenant, null, () -> jdbc.queryForObject(
+                "select detail::text from audit_log where project_id = ? and action = 'CLOUD_SYNC' and target = ?",
+                String.class, projectUuid, repeatId));
+        assertTrue(auditDetail.contains(sourceTaskId), "审计记录原任务 ID");
+
+        // 有失败目标的已完成任务不可再次同步
+        TenantContext.callAs(tenant, null, () -> jdbc.update(
+                "update collect_task set failures = '[{\"target\":\"aliyun:cn-beijing\",\"reason\":\"x\"}]'::jsonb"
+                        + " where id = ?", UUID.fromString(sourceTaskId)));
+        assertEquals(40901, call(HttpMethod.POST, path, engineer.token(), body).getBody().path("code").asInt());
     }
 
     private int countRows(String table, String where, Object... args) {

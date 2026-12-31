@@ -3182,6 +3182,10 @@
           "perfDays" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "sourceTaskId" : {
+            "type" : "string",
+            "format" : "uuid"
           }
         },
         "required" : [ "credentialAlias", "nodeId", "provider", "regions" ]

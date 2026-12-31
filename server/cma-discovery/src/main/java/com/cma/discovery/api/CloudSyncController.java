@@ -41,7 +41,7 @@ public class CloudSyncController {
             @Valid @RequestBody CloudSyncDtos.TriggerRequest request) {
         CollectTask task = cloudSync.triggerSync(principal.tenantId(), projectId, principal.userId(),
                 new CloudSyncService.TriggerCommand(request.nodeId(), request.provider(),
-                        request.regions(), request.credentialAlias(), request.perfDays()));
+                        request.regions(), request.credentialAlias(), request.perfDays(), request.sourceTaskId()));
         return ApiResponse.ok(CollectTaskDtos.TaskResponse.of(task));
     }
 

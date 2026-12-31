@@ -120,6 +120,23 @@ class AuditLogPresenterTest {
     }
 
     @Test
+    void cloudSyncResyncProjectsSourceTaskNameWithoutRawIds() throws Exception {
+        AuditLogPresenter presenter = new AuditLogPresenter(new CountingDirectory());
+        List<AuditLogRecord> records = presenter.present(TENANT, PROJECT, List.of(
+                entry(ALICE.toString(), AuditActions.CLOUD_SYNC, TASK.toString(),
+                        "{\"provider\":\"aliyun\",\"regions\":\"cn-hangzhou\",\"perfDays\":14,\"nodeId\":\"" + NODE
+                                + "\",\"sourceTaskId\":\"" + TASK + "\"}"),
+                entry(ALICE.toString(), AuditActions.CLOUD_SYNC, TASK.toString(),
+                        "{\"provider\":\"aliyun\",\"regions\":\"cn-hangzhou\",\"perfDays\":14,\"nodeId\":\"" + NODE
+                                + "\"}")));
+        assertEquals("厂商：阿里云；地域：cn-hangzhou；性能周期：14 天；采集节点：采集节点一；原任务：首批采集",
+                records.get(0).detailSummary());
+        assertEquals("厂商：阿里云；地域：cn-hangzhou；性能周期：14 天；采集节点：采集节点一",
+                records.get(1).detailSummary());
+        assertFalse(records.get(0).detailSummary().contains(TASK.toString()));
+    }
+
+    @Test
     void neverFallsBackToRawIdentifiers() throws Exception {
         AuditLogPresenter presenter = new AuditLogPresenter(new CountingDirectory());
         UUID deletedUser = UUID.randomUUID();
