@@ -218,7 +218,7 @@ jobs:
       matrix:
         include:
           - { name: console,      context: server, file: server/Dockerfile,         platforms: 'linux/amd64,linux/arm64' }
-          - { name: web,          context: web,    file: web/Dockerfile,            platforms: 'linux/amd64,linux/arm64', cache_mode: max }
+          - { name: web,          context: web,    file: web/Dockerfile,            platforms: 'linux/amd64,linux/arm64' }
           - { name: node-collect, context: node,   file: node/Dockerfile.collector, platforms: 'linux/amd64,linux/arm64' }
           - { name: node-migrate, context: node,   file: node/Dockerfile.migrate,   platforms: 'linux/amd64' }
     steps:
@@ -257,7 +257,7 @@ jobs:
             ${{ steps.meta.outputs.image }}:${{ github.sha }}
             ${{ steps.meta.outputs.image }}:${{ github.ref_type == 'tag' && github.ref_name || 'edge' }}
           cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode={0},scope={1}', matrix.cache_mode || 'min', matrix.name) || '' }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode={0},scope={1}', matrix.name == 'web' && 'max' || 'min', matrix.name) || '' }}
 
   # 分支保护只需把这一项设为必需检查
   ci-ok:
