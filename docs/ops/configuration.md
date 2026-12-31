@@ -98,13 +98,24 @@ chmod 600 "$CA_DIR/ca.key"
 | `https_proxy` | （空） | 出网 HTTP CONNECT 代理 `http://[user:pass@]host:port`；设置后经 CONNECT 隧道建立 mTLS，支持 Basic 认证。未配置该项时回退读取环境变量 `HTTPS_PROXY` / `https_proxy`（配置项优先） |
 | `data_dir` | `/var/lib/cma` | 本地数据目录（SQLite 缓存、凭据保险箱） |
 | `agent_listen` | `:8443` | Agent 接入监听地址 |
-| `ssh_known_hosts` | （空） | 目标主机与跳板机的主机密钥校验文件（OpenSSH `known_hosts` 格式，T2-04）；**未配置且未显式跳过时默认拒绝未知主机密钥**。可用 `ssh-keyscan -p <端口> <主机> >> /etc/cma/known_hosts` 收集（非 22 端口条目形如 `[host]:port`） |
+| `ssh_known_hosts` | 配置同目录的 `known_hosts` | 注册时初始化，已有内容保留。目标和跳板机共用，每次 SSH 握手读取，未确认的密钥默认拒绝 |
 | `ssh_insecure_ignore_host_key` | `false` | 显式跳过 SSH 主机密钥校验，**仅用于测试/临时环境**；启用时节点日志输出告警，生产环境不得开启 |
-| `agent_server_addr` | 由 `console` 推导 | Agent 批量安装时写入目标主机 `--server` 的采集节点地址 `host:8443`；留空时取 `console` 主机 + `:8443`（T3-02） |
-| `agent_advertise_addr` | （空） | 供 Agent 接入的可达地址 `host:port`（内网 VIP / NAT / 公网 IP:8443），节点握手 Hello 时上报给控制台并用于「一键安装命令」按节点预填；未配置时不上报（控制台保留空值，页面回退 `CMA_AGENT_DEFAULT_SERVER_ADDR` 或要求填写）。环境变量 `CMA_NODE_AGENT_ADVERTISE_ADDR` 可作兜底，配置文件值优先 |
-| `agent_install_console` | 由 `console` 主机推导 | 目标主机可达的控制台地址（Agent 安装脚本与二进制下载）；留空时取 `https://<console 主机>`（不沿用 gRPC 端口 9090，T3-02） |
+| `agent_advertise_addr` | 注册自动探测 | 目标主机可达的采集节点地址 `host:port`，批量安装与 Hello 上报、一键命令预填共用，文件优先于环境变量 `CMA_NODE_AGENT_ADVERTISE_ADDR` |
+| `agent_install_console` | 注册时的 Web 地址 | 批量下发的安装脚本和程序下载地址，保留协议、主机及显式端口。未保存此值的旧节点仍使用 `https://<console 主机>`，Windows 要求可信 HTTPS |
 | `agent_install_insecure` | `false` | 仅 Linux 目标下载 Agent 时跳过控制台证书校验，**仅限自签证书的私有化部署**（T3-02） |
 | `agent_tls_cert` / `agent_tls_key` / `agent_tls_ca` | 沿用 `cert` / `key` / `ca` | AgentService（8443）服务端证书、私钥与校验 Agent 客户端证书的 CA；`agent_listen` 设为 `off` 可关闭监听（T3-03） |
+
+**Agent 地址与升级**  注册时依次采用显式地址、环境变量和系统到 gRPC 地址（走代理时为代理）的出站 IPv4。没有可用路由时仅接受唯一有效的非回环、非链路本地 IPv4，自动端口为 8443。无法确定会在提交注册令牌前报错。多网卡、NAT、VIP 或公网映射时应显式指定目标机可达地址，监听端口与对外端口可不同。探测无法证明跨网可达性。
+
+升级时仅有旧键 `agent_server_addr` 或两项相同，加载后原子改写为 `agent_advertise_addr`，只读挂载保留内存合并结果并记录告警。两个非空值冲突（含旧键与环境变量兜底冲突）时保留原文件、停止启动。升级前请核实并仅保留正确的新键。两项均缺失的旧节点按监听地址与端口自动补齐，通配监听沿用出站探测，无法确定时不猜测控制台地址，批量安装返回缺失提示。关闭监听时不再上报地址，控制台保留历史值。存量节点 Web 下载入口与默认值不同时须保留原 `agent_install_console`。
+
+**首次确认 SSH 主机指纹**  主机管理员通过可信渠道提供 SSH 服务实际使用的主机公钥 SHA256 指纹。在采集节点按任务中的地址逐一确认目标和跳板机，非默认端口必须填写。不要直接信任首次连接返回的指纹。
+
+```bash
+sudo cma-node trust-ssh --host 10.0.0.9:22 --fingerprint 'SHA256:…'
+```
+
+直连只获取主机公钥，不提交登录凭据。经跳板且无法直连时加 `--public-key /path/host.pub` 指向可信来源的 OpenSSH 主机公钥。非默认配置用 `--config` 指定。相同密钥重复确认幂等，冲突或已撤销时拒绝写入。合法换钥须由管理员先核实、更新旧信任记录。下次连接即时生效，已失败任务需重试。
 
 节点重连退避固定为初始 1 秒、上限 30 秒（握手成功后重置），无需配置。节点 gRPC keepalive 固定为 `Time=30s`、`Timeout=10s`、`PermitWithoutStream=true`（ADR-09 第 5 节），用于发现半开连接；控制台侧对应放行配置见下文「节点网关 keepalive」。
 
@@ -170,7 +181,7 @@ rm -f "$f"
 
 - 分发包只放在控制台镜像的 `node-dist` 目录（`cma.node-gateway.node-dist-dir`，默认相对工作目录 `node-dist`，镜像内为 `/app/node-dist`），SaaS 与私有化都从控制台获取，不依赖外网；`make node-dist` 同时构建 `cma-node-linux-{amd64,arm64}` 与 `cma-agent-linux-{amd64,arm64}`、`cma-agent-windows-amd64.exe`（T3-02、B-05）。
 - 控制器节点需为 Linux amd64 / arm64，且具备 `curl`、`sha256sum`（或 `shasum`）与 `sudo`（或 root）。
-- 控制台使用自签证书时勾选「跳过校验」：命令中的 `curl` 增加 `-k`，安装脚本向 `cma-node register` 传入 `--insecure`，并跳过安装包下载的证书校验。
+- 控制台使用自签证书时勾选「节点安装与注册时跳过校验」：命令中的 `curl` 增加 `-k`，安装脚本向 `cma-node register` 传入 `--insecure`，并跳过安装包下载的证书校验。
 - 注册成功后脚本写入 `/etc/systemd/system/cma-node.service`（`ExecStart=/usr/local/bin/cma-node --mode <collect|migrate> --config <config>`，`Restart=always`），执行 `daemon-reload`、`enable` 并重启服务；无 systemd 时打印手动启动命令。`--mode` 由页面按所选节点模式传入，服务日志用 `journalctl -u cma-node -f` 查看。
 - 安装脚本等价于直接执行 `cma-node register`，其余参数见下表。
 
@@ -189,7 +200,9 @@ cma-node register \
 | `--console` | （必填） | 控制台地址，接受 `host`、`host:port` 或 `https://host[:port]` |
 | `--grpc-addr` | 由 `--console` 推导 | 写入配置的 gRPC 握手地址 `host:port`；REST 与 gRPC 端口不同的部署须显式指定 |
 | `--name` | （必填） | 节点名称，最长 64 字符 |
-| `--agent-advertise-addr` | （空） | 可选，供 Agent 接入的可达地址 `host:port`（私有化填内网可达地址，公网采集填公网 IP 或域名:8443）；注册时校验格式并写入 `node.yaml` 的 `agent_advertise_addr`，节点首次握手时上报并入库；留空不写该配置 |
+| `--mode` | 由页面传入 | `collect` / `migrate`，与令牌匹配，迁移模式跳过 Agent 和 SSH 初始化 |
+| `--agent-advertise-addr` | 自动探测 | 显式指定 Agent 可达的节点地址 `host:port`，注册后写入配置并打印结果 |
+| `--agent-install-insecure` | `false` | 仅 Linux Agent 批量下载跳过 Web 证书校验，与节点注册的 `--insecure` 分开选择，不影响 Windows 和节点 mTLS |
 | `--config` | `/etc/cma/node.yaml` | 节点配置文件路径 |
 | `--data-dir` | `/var/lib/cma` | 证书与数据目录，产出 `node.crt` / `node.key` / `ca.crt` |
 | `--proxy` | （空） | 出网 HTTP CONNECT 代理；留空回退读取 `HTTPS_PROXY` / `https_proxy` |

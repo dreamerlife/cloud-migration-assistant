@@ -407,7 +407,14 @@ func (e *Executor) failure(target string, err error) *Failure {
 		// 原始错误仅写入节点日志，供运维排查；上报的详情为产品级文案。
 		e.opts.Logf("executor: host %s failure reason=%s detail=%v", target, reason, err)
 	}
-	return &Failure{Target: target, Reason: string(reason), Detail: failureDetail(reason)}
+	detail := failureDetail(reason)
+	for _, cause := range []error{ErrSSHHostUnknown, ErrSSHHostChanged, ErrAgentAddressMissing} {
+		if errors.Is(err, cause) {
+			detail = cause.Error()
+			break
+		}
+	}
+	return &Failure{Target: target, Reason: string(reason), Detail: detail}
 }
 
 func failureDetail(reason FailureReason) string {

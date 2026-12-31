@@ -45,6 +45,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "register" {
 		os.Exit(runRegister(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "trust-ssh" {
+		if err := runTrustSSH(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	runSession(os.Args[1:])
 }
 
@@ -61,6 +67,20 @@ func runSession(args []string) {
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		log.Fatalf("load config: %v", err)
+	}
+
+	if *mode == "collect" {
+		if cfg.SSHKnownHosts == config.DefaultKnownHosts(*cfgPath) {
+			if err := config.EnsureKnownHosts(cfg.SSHKnownHosts); err != nil {
+				log.Printf("无法初始化 SSH 主机信任文件: %v", err)
+			}
+		}
+		cfg.PrepareAgentAddress(context.Background())
+		if cfg.AgentAdvertiseAddr == "" && cfg.AgentListen != "" && !strings.EqualFold(cfg.AgentListen, "off") {
+			log.Print("无法确定 Agent 接入地址，请配置 agent_advertise_addr")
+		}
+	} else {
+		cfg.AgentAdvertiseAddr = ""
 	}
 
 	// drainWake 唤醒上报队列续传协程：握手成功与业务入队（任务结果上报）都会触发，
@@ -108,15 +128,7 @@ func runSession(args []string) {
 		Logf:        log.Printf,
 	}))
 	// Agent 批量安装（T3-02）：按凭据类型经 SSH/WinRM 探测目标系统并执行一键安装脚本与能力探测
-	collectorRouter.Register("agent", agentinstall.New(agentinstall.Options{
-		Credentials:              agentInstallCredentialProvider{service: credentialService},
-		ConsoleURL:               agentInstallConsoleURL(cfg),
-		ServerAddr:               agentInstallServerAddr(cfg),
-		Insecure:                 cfg.AgentInstallInsecure,
-		SSHKnownHostsPath:        cfg.SSHKnownHosts,
-		SSHInsecureIgnoreHostKey: cfg.SSHInsecureIgnoreHostKey,
-		Logf:                     log.Printf,
-	}))
+	collectorRouter.Register("agent", agentinstall.New(agentInstallOptions(cfg, credentialService)))
 	// 云 API 同步（T3-04）：复用 T0-10 aliyun.Provider（T3-05~T3-07 可继续注册 huawei/tencent/ctyun）
 	collectorRouter.Register("cloud_api", cloud.NewSyncCollector(cloud.SyncOptions{
 		Credentials: cloudCredentialProvider{service: credentialService},
@@ -460,19 +472,16 @@ func agentInstallConsoleURL(cfg *config.Config) string {
 	return "https://" + host
 }
 
-// agentInstallServerAddr 目标主机可达的采集节点地址（配置显式指定优先，否则 console 主机 + :8443）。
-func agentInstallServerAddr(cfg *config.Config) string {
-	if strings.TrimSpace(cfg.AgentServerAddr) != "" {
-		return strings.TrimSpace(cfg.AgentServerAddr)
+func agentInstallOptions(cfg *config.Config, credentialService *credentials.Service) agentinstall.Options {
+	return agentinstall.Options{
+		Credentials:              agentInstallCredentialProvider{service: credentialService},
+		ConsoleURL:               agentInstallConsoleURL(cfg),
+		ServerAddr:               cfg.AgentAdvertiseAddr,
+		Insecure:                 cfg.AgentInstallInsecure,
+		SSHKnownHostsPath:        cfg.SSHKnownHosts,
+		SSHInsecureIgnoreHostKey: cfg.SSHInsecureIgnoreHostKey,
+		Logf:                     log.Printf,
 	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(cfg.ConsoleAddr))
-	if err != nil {
-		host = strings.TrimSpace(cfg.ConsoleAddr)
-	}
-	if host == "" {
-		return ""
-	}
-	return host + ":8443"
 }
 
 // agentEnroller 把 Agent 的安装令牌换证请求经节点 mTLS 长连接转发控制台并等待响应（T3-03）。
@@ -575,6 +584,29 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+func runTrustSSH(args []string) error {
+	fs := flag.NewFlagSet("cma-node trust-ssh", flag.ContinueOnError)
+	cfgPath := fs.String("config", "/etc/cma/node.yaml", "节点配置文件路径")
+	host := fs.String("host", "", "SSH 主机 host[:port]")
+	fingerprint := fs.String("fingerprint", "", "通过可信渠道核实的 SHA256:... 主机指纹")
+	publicKey := fs.String("public-key", "", "可选，无法直连时提供目标主机的 OpenSSH 公钥文件")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	if cfg.SSHInsecureIgnoreHostKey {
+		return errors.New("请先启用 SSH 主机密钥校验")
+	}
+	if err := linux.TrustSSHHost(cfg.SSHKnownHosts, *host, *fingerprint, *publicKey); err != nil {
+		return err
+	}
+	log.Printf("已确认 SSH 主机 %s 指纹 %s，下次连接生效", *host, *fingerprint)
+	return nil
+}
+
 // runRegister 用注册令牌换取 mTLS 证书并写入节点配置（T1-09，架构 7.3）。
 // 私钥在节点本地生成，不经过控制台。
 func runRegister(args []string) int {
@@ -583,7 +615,9 @@ func runRegister(args []string) int {
 	console := fs.String("console", "", "控制台地址，如 console.example.com:443")
 	grpcAddr := fs.String("grpc-addr", "", "gRPC 握手地址 host:port；留空时由 --console 推导（REST 与 gRPC 端口不同时须指定）")
 	name := fs.String("name", "", "节点名称（最长 64 字符）")
-	agentAdvertiseAddr := fs.String("agent-advertise-addr", "", "Agent 接入地址 host:port（可选，私有化填内网可达地址；公网采集填公网 IP，写入节点配置并随握手上报）")
+	mode := fs.String("mode", "", "注册模式 collect | migrate")
+	agentInstallInsecure := fs.Bool("agent-install-insecure", false, "仅 Linux 批量安装时跳过下载证书校验")
+	agentAdvertiseAddr := fs.String("agent-advertise-addr", "", "Agent 接入地址 host:port（留空自动探测，跨网段或 NAT 请指定）")
 	cfgPath := fs.String("config", "/etc/cma/node.yaml", "节点配置文件路径")
 	dataDir := fs.String("data-dir", "/var/lib/cma", "证书与数据目录")
 	proxy := fs.String("proxy", "", "出网 HTTP CONNECT 代理，如 http://user:pass@host:port")
@@ -600,17 +634,19 @@ func runRegister(args []string) int {
 	defer cancel()
 
 	result, err := register.Run(ctx, register.Options{
-		Console:            *console,
-		GRPCAddr:           *grpcAddr,
-		Token:              *token,
-		Name:               *name,
-		AgentAdvertiseAddr: *agentAdvertiseAddr,
-		ConfigPath:         *cfgPath,
-		DataDir:            *dataDir,
-		Proxy:              *proxy,
-		BootstrapCA:        *bootstrapCA,
-		Insecure:           *insecure,
-		Timeout:            *timeout,
+		Console:              *console,
+		GRPCAddr:             *grpcAddr,
+		Token:                *token,
+		Name:                 *name,
+		Mode:                 *mode,
+		AgentInstallInsecure: *agentInstallInsecure,
+		AgentAdvertiseAddr:   *agentAdvertiseAddr,
+		ConfigPath:           *cfgPath,
+		DataDir:              *dataDir,
+		Proxy:                *proxy,
+		BootstrapCA:          *bootstrapCA,
+		Insecure:             *insecure,
+		Timeout:              *timeout,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "注册失败：%v\n", err)
@@ -620,6 +656,9 @@ func runRegister(args []string) int {
 	fmt.Printf("注册成功\n")
 	fmt.Printf("  节点标识：%s\n", result.NodeID)
 	fmt.Printf("  节点模式：%s\n", result.Mode)
+	if result.AgentAdvertiseAddr != "" {
+		fmt.Printf("  Agent 接入地址：%s\n", result.AgentAdvertiseAddr)
+	}
 	fmt.Printf("  证书到期：%s\n", result.ExpiresAt.Local().Format(time.RFC3339))
 	fmt.Printf("  配置文件：%s\n", result.Config)
 	fmt.Printf("请立即备份 %s 所在的数据目录，并启动节点：\n  cma-node --mode %s --config %s\n",

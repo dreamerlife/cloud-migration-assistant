@@ -106,6 +106,9 @@ func (c *Collector) Open(ctx context.Context, req executor.Request) (executor.Se
 	if c.opts.OpenSession != nil {
 		return c.opts.OpenSession(ctx, req)
 	}
+	if c.opts.ServerAddr == "" {
+		return nil, executor.ErrAgentAddressMissing
+	}
 	if c.opts.Credentials == nil {
 		return nil, errors.New("agentinstall: credential provider not configured")
 	}

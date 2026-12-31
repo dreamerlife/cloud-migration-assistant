@@ -68,9 +68,8 @@ func (o Options) normalized() Options {
 
 // Collector Linux SSH 采集器，实现 executor.Collector。
 type Collector struct {
-	opts        Options
-	hostKey     ssh.HostKeyCallback
-	hostKeyInit error
+	opts    Options
+	hostKey ssh.HostKeyCallback
 }
 
 func New(opts Options) *Collector {
@@ -83,11 +82,22 @@ func New(opts Options) *Collector {
 		c.hostKey = ssh.InsecureIgnoreHostKey()
 		opts.Logf("linux: WARNING ssh host key verification disabled (ssh_insecure_ignore_host_key=true)")
 	case opts.KnownHostsPath != "":
-		callback, err := knownhosts.New(opts.KnownHostsPath)
-		if err != nil {
-			c.hostKeyInit = fmt.Errorf("linux: load known_hosts %q: %w", opts.KnownHostsPath, err)
-		} else {
-			c.hostKey = callback
+		// 每次握手读取当前信任记录，跳板机、常规采集和批量安装共享同一规则。
+		c.hostKey = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			check, err := knownhosts.New(opts.KnownHostsPath)
+			if err != nil {
+				return fmt.Errorf("linux: load known_hosts %q: %w", opts.KnownHostsPath, err)
+			}
+			err = check(hostname, remote, key)
+			var mismatch *knownhosts.KeyError
+			if errors.As(err, &mismatch) {
+				cause := executor.ErrSSHHostUnknown
+				if len(mismatch.Want) > 0 {
+					cause = executor.ErrSSHHostChanged
+				}
+				return fmt.Errorf("%w (%s %s): %w", cause, hostname, ssh.FingerprintSHA256(key), err)
+			}
+			return err
 		}
 	default:
 		// 安全默认：未配置 known_hosts 且未显式跳过时拒绝未知主机密钥（跳板机与目标主机均适用）。
@@ -118,9 +128,6 @@ func credentialError(format string, args ...any) error {
 func (c *Collector) Open(ctx context.Context, req executor.Request) (executor.Session, error) {
 	if c.opts.Credentials == nil {
 		return nil, credentialError("linux: credential provider not configured")
-	}
-	if c.hostKeyInit != nil {
-		return nil, &collectorError{reason: executor.ReasonUnknown, err: c.hostKeyInit}
 	}
 	if req.CredentialAlias == "" {
 		return nil, credentialError("linux: credential alias is required")

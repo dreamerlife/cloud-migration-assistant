@@ -363,7 +363,10 @@ func TestOpenUsesInjectedSession(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("Open = %v, %v", got, err)
 	}
-	noCred := New(Options{})
+	if _, err := New(Options{}).Open(context.Background(), executor.Request{}); err != executor.ErrAgentAddressMissing {
+		t.Fatalf("missing address: %v", err)
+	}
+	noCred := New(Options{ServerAddr: "agent.internal:8443"})
 	if _, err := noCred.Open(context.Background(), executor.Request{}); err == nil {
 		t.Fatal("expected credential provider error")
 	}

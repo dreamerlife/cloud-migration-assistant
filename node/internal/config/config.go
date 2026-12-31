@@ -2,8 +2,14 @@ package config
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
+	"log"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"cma/node/internal/certkit"
 )
 
 // Config 节点配置。文件格式为 key: value 每行一项。
@@ -21,10 +27,7 @@ type Config struct {
 	SSHKnownHosts string
 	// SSHInsecureIgnoreHostKey 显式跳过主机密钥校验（仅测试/临时环境；默认 false 拒绝未知主机密钥）
 	SSHInsecureIgnoreHostKey bool
-	// AgentServerAddr 目标主机可达的采集节点地址 host:8443（Agent 安装后上报地址，T3-02）；空则取 console 主机 + :8443
-	AgentServerAddr string
-	// AgentAdvertiseAddr 供 Agent 接入的可达地址 host:port（内网 VIP / NAT / 公网 IP:8443），握手 Hello 上报给控制台；
-	// 未配置时不上报（控制台保留空值）。配置文件优先，环境变量 CMA_NODE_AGENT_ADVERTISE_ADDR 作为兑底。
+	// AgentAdvertiseAddr 是批量安装与握手上报共用的 Agent 接入地址。
 	AgentAdvertiseAddr string
 	// AgentInstallConsole 目标主机可达的控制台地址（Agent 一键安装脚本与二进制下载，T3-02）；空则取 https://<console>
 	AgentInstallConsole string
@@ -37,6 +40,29 @@ type Config struct {
 	AgentTLSCA   string
 }
 
+func DefaultKnownHosts(path string) string {
+	return filepath.Join(filepath.Dir(path), "known_hosts")
+}
+
+// EnsureKnownHosts 初始化空的信任文件，保留已有条目。
+func EnsureKnownHosts(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s 不是普通文件", path)
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 func Load(path string) (*Config, error) {
 	c := &Config{DataDir: "/var/lib/cma", Concurrency: 50, AgentListen: ":8443"}
 	f, err := os.Open(path)
@@ -44,14 +70,27 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }() // 只读文件，关闭失败不影响结果
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if info.Size() > 1<<20 {
+		return nil, errors.New("节点配置文件超过 1 MiB")
+	}
+	var legacy string
+	var migrate bool
+	var preserved strings.Builder
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		k, v, ok := strings.Cut(sc.Text(), ":")
-		if !ok || strings.HasPrefix(strings.TrimSpace(k), "#") {
+		k = strings.TrimSpace(k)
+		if !ok || (k != "agent_server_addr" && k != "agent_advertise_addr") {
+			preserved.WriteString(sc.Text())
+			preserved.WriteByte('\n')
+		}
+		if !ok || strings.HasPrefix(k, "#") {
 			continue
 		}
 		v = strings.TrimSpace(v)
-		switch strings.TrimSpace(k) {
+		switch k {
 		case "node_id":
 			c.NodeID = v
 		case "console":
@@ -72,10 +111,18 @@ func Load(path string) (*Config, error) {
 			c.SSHKnownHosts = v
 		case "ssh_insecure_ignore_host_key":
 			c.SSHInsecureIgnoreHostKey = v == "true" || v == "1" || strings.EqualFold(v, "yes")
-		case "agent_server_addr":
-			c.AgentServerAddr = v
-		case "agent_advertise_addr":
-			c.AgentAdvertiseAddr = v
+		case "agent_server_addr", "agent_advertise_addr":
+			addr := &c.AgentAdvertiseAddr
+			if k == "agent_server_addr" {
+				migrate = true
+				addr = &legacy
+			}
+			if v != "" {
+				if !ValidAgentAdvertiseAddr(v) || (*addr != "" && *addr != v) {
+					return nil, fmt.Errorf("%s 地址无效或重复冲突，请确认唯一的 host:port", k)
+				}
+				*addr = v
+			}
 		case "agent_install_console":
 			c.AgentInstallConsole = v
 		case "agent_install_insecure":
@@ -88,8 +135,36 @@ func Load(path string) (*Config, error) {
 			c.AgentTLSCA = v
 		}
 	}
-	if strings.TrimSpace(c.AgentAdvertiseAddr) == "" {
-		c.AgentAdvertiseAddr = strings.TrimSpace(os.Getenv("CMA_NODE_AGENT_ADVERTISE_ADDR"))
+	if err := sc.Err(); err != nil {
+		return nil, err
 	}
-	return c, sc.Err()
+	if c.AgentAdvertiseAddr == "" {
+		c.AgentAdvertiseAddr = strings.TrimSpace(os.Getenv("CMA_NODE_AGENT_ADVERTISE_ADDR"))
+		if c.AgentAdvertiseAddr != "" && !ValidAgentAdvertiseAddr(c.AgentAdvertiseAddr) {
+			return nil, errors.New("CMA_NODE_AGENT_ADVERTISE_ADDR 必须为 host:port")
+		}
+	}
+	if migrate {
+		if legacy != "" && c.AgentAdvertiseAddr != "" && legacy != c.AgentAdvertiseAddr {
+			return nil, errors.New("agent_server_addr 与 agent_advertise_addr 或其环境变量冲突，请核对后仅保留 agent_advertise_addr")
+		}
+		if legacy != "" {
+			c.AgentAdvertiseAddr = legacy
+		}
+		if c.AgentAdvertiseAddr != "" {
+			fmt.Fprintf(&preserved, "agent_advertise_addr: %s\n", c.AgentAdvertiseAddr)
+		}
+		// 只读挂载仍可使用已合并的内存配置；避免原子替换符号链接本身。
+		target, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			err = certkit.WriteFileAtomic(target, []byte(preserved.String()), 0o600)
+		}
+		if err != nil {
+			log.Printf("Agent 地址已合并，无法写回节点配置：%v", err)
+		}
+	}
+	if c.SSHKnownHosts == "" {
+		c.SSHKnownHosts = DefaultKnownHosts(path)
+	}
+	return c, nil
 }

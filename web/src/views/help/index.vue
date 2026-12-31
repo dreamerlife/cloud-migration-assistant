@@ -15,8 +15,8 @@
               <code>cma-node.service</code> systemd 服务；需要 <code>curl</code> 与 <code>sudo</code>（或 root）。
             </li>
             <li>
-              「Agent 接入地址」为可选项：私有化环境填写 Agent 可达的内网地址，公网采集填写公网 IP 或域名，格式为 <code>host:8443</code>。填写后会写入节点
-              <code>/etc/cma/node.yaml</code> 的 <code>agent_advertise_addr</code>；节点启动握手后自动上报，节点列表与「一键安装命令」会按该节点自动预填。留空时不写入该配置，后续可手工补充。
+              「Agent 接入地址」留空时，采集节点自动探测本机出站 IPv4 并使用端口 8443。多网卡、跨网或地址映射时请填写目标主机可达的
+              <code>主机:端口</code>。批量下发与一键安装共用此地址。自动探测失败时，在注册命令中补充 <code>--agent-advertise-addr</code> 和地址后重试。
             </li>
             <li>注册令牌只显示一次，24 小时内单次有效。</li>
             <li>
@@ -28,7 +28,12 @@
               <code>/var/lib/cma/node.crt</code>、<code>node.key</code>、<code>ca.crt</code> 与 <code>/etc/cma/node.yaml</code>，无需手工复制证书。
             </li>
             <li>
-              控制台使用自签证书时勾选「跳过校验」，命令会跳过下载与注册阶段对控制台 Web 证书的校验（仅限私有化自签证书场景）；该选项不影响节点 8443 端口对 Agent 的 TLS/mTLS 校验。
+              控制台使用自签证书时，节点安装注册与 Linux Agent 批量下载可分别选择跳过校验。两项默认关闭，均不影响 Agent 上报时的证书校验。
+            </li>
+            <li>
+              首次通过 SSH 采集或批量下发前，请向主机管理员核实目标和各级跳板机的 SHA256 指纹。在采集节点逐台执行
+              <pre><code>sudo cma-node trust-ssh --host 10.0.0.9:22 --fingerprint 'SHA256:…'</code></pre>
+              无法直连时追加 <code>--public-key /path/host.pub</code>，使用管理员提供的主机公钥。确认后重试任务即可。指纹变更时先核实原因，已有记录不会被自动覆盖。
             </li>
             <li>
               注册成功后自动作为 systemd 服务 <code>cma-node.service</code> 运行，无需保持终端；日志用
@@ -37,8 +42,8 @@
             </li>
             <li>节点上线后列表通过实时推送在 5 秒内自动刷新；90 秒内未收到心跳判定为离线。</li>
             <li>
-              后续修改 Agent 接入地址：编辑该节点的 <code>/etc/cma/node.yaml</code> 中的 <code>agent_advertise_addr</code>（或为 <code>cma-node</code>
-              服务配置环境变量 <code>CMA_NODE_AGENT_ADVERTISE_ADDR</code>，配置文件优先），然后重启 <code>cma-node</code>。重启握手时校验格式并自动更新；留空或删除该配置不会清空控制台已保存的值。
+              升级时若提示新旧地址冲突，请核实并仅保留 <code>agent_advertise_addr</code>。后续修改 Agent 接入地址：编辑该节点的 <code>/etc/cma/node.yaml</code> 中的 <code>agent_advertise_addr</code>（或为 <code>cma-node</code>
+              服务配置环境变量 <code>CMA_NODE_AGENT_ADVERTISE_ADDR</code>，配置文件优先），然后重启 <code>cma-node</code>。留空时会重新探测。关闭监听或探测失败时，控制台保留上次上报的地址。
             </li>
             <li>注销节点后其证书立即失效、连接断开，需重新生成注册命令接入。</li>
           </ol>
@@ -94,8 +99,7 @@ journalctl -u cma-node -n 100 --no-pager</code></pre>
             </li>
             <li>信任证书后再执行 Windows 一键安装命令，或在「新建采集任务 → Agent → 批量下发」选择 WinRM 下发；两者使用相同的证书校验要求。</li>
             <li>
-              批量下发前请确认采集节点的 <code>node.yaml</code> 已配置 <code>agent_server_addr</code>（Agent 接入节点地址）与 <code>agent_install_console</code>（目标机可达的控制台 HTTPS 地址）。<code>agent_install_insecure</code>
-              与页面上的「跳过校验」仅对 Linux 生效，不能绕过 Windows 的证书校验。
+              批量下发使用采集节点注册时保存的控制台 Web 地址。请确保 Windows 主机可以访问该 HTTPS 地址并信任证书。
             </li>
             <li>使用已有 Agent 的目标机升级/重装时同样需要目标机信任控制台 HTTPS 证书；重装需在控制台重新生成安装令牌。</li>
           </ol>
