@@ -13,7 +13,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 
 /**
@@ -56,11 +55,11 @@ public class NodeTaskService {
     }
 
     /**
-     * 下发 Agent 远程控制（stop | uninstall）：广播到项目内所有在线采集节点（节点按 host_ip 匹配连接的 Agent）。
+     * 下发 Agent 远程控制（stop | uninstall）：定向发送给最近接收该 Agent 上报的采集节点。
      * 指令携带控制台生成的 controlId 与有效期；采集节点只对当前活跃的 Agent 实例下发，过期失效。
-     * 项目内无在线采集节点时返回 50301。
+     * 所属采集节点离线时返回 50301。
      */
-    public void agentControl(UUID tenantId, UUID projectId, String hostIp, String action,
+    public void agentControl(UUID tenantId, UUID projectId, UUID nodeId, String hostIp, String action,
                              UUID controlId, Instant issuedAt, Instant expiresAt) {
         if (hostIp == null || hostIp.isBlank()) {
             throw new BizException(ErrorCode.BAD_REQUEST, "主机 IP 不能为空");
@@ -71,7 +70,7 @@ public class NodeTaskService {
         if (controlId == null || issuedAt == null || expiresAt == null || !expiresAt.isAfter(issuedAt)) {
             throw new BizException(ErrorCode.BAD_REQUEST, "控制指令标识与有效期无效");
         }
-        List<NodeRecord> projectNodes = nodes.findByProject(tenantId, projectId);
+        requireOnlineCollectNode(tenantId, projectId, nodeId);
         ConsoleMessage message = ConsoleMessage.newBuilder()
                 .setAgentControlRequest(AgentControlRequest.newBuilder()
                         .setHostIp(hostIp.trim())
@@ -80,20 +79,8 @@ public class NodeTaskService {
                         .setIssuedAt(issuedAt.getEpochSecond())
                         .setExpiresAt(expiresAt.getEpochSecond()))
                 .build();
-        int sent = 0;
-        for (NodeRecord node : projectNodes) {
-            if (node.isRevoked() || !"collect".equals(node.mode())) {
-                continue;
-            }
-            boolean online = sessions.find(node.id().toString())
-                    .filter(session -> !session.isExpired(clock.instant(), NodeOnlinePolicy.OFFLINE_AFTER))
-                    .isPresent();
-            if (online && sessions.send(node.id().toString(), message)) {
-                sent++;
-            }
-        }
-        if (sent == 0) {
-            throw new BizException(ErrorCode.NODE_OFFLINE, "项目内没有在线的采集节点");
+        if (!sessions.send(nodeId.toString(), message)) {
+            throw new BizException(ErrorCode.NODE_OFFLINE, "节点离线");
         }
     }
 

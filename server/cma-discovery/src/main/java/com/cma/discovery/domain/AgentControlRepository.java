@@ -14,10 +14,10 @@ public interface AgentControlRepository {
     Optional<AgentControlRecord> find(UUID tenantId, UUID projectId, UUID controlId);
 
     /**
-     * 记录 Agent 回传的执行结果：仅更新仍处于 issued 且租户、项目、主机 IP 匹配的指令（重复回执幂等）。
+     * 记录 Agent 回传的执行结果：仅更新仍处于 issued 且租户、项目、采集节点、上报地址匹配的指令（重复回执幂等）。
      *
      * @return 更新行数（0 表示指令不存在、已确认或主机不匹配）
      */
-    int complete(UUID tenantId, UUID projectId, UUID controlId, String hostIp, boolean ok,
+    int complete(UUID tenantId, UUID projectId, UUID controlId, UUID nodeId, String hostIp, boolean ok,
                  String error, Instant completedAt);
 }

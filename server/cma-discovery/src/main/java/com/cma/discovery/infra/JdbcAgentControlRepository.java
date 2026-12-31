@@ -18,7 +18,7 @@ import java.util.UUID;
 @Repository
 public class JdbcAgentControlRepository implements AgentControlRepository {
 
-    private static final String COLUMNS = "id, tenant_id, project_id, host_id, host_ip, action, status, error,"
+    private static final String COLUMNS = "id, tenant_id, project_id, host_id, node_id, host_ip, action, status, error,"
             + " requested_by, issued_at, expires_at, completed_at";
 
     private static final RowMapper<AgentControlRecord> MAPPER = (rs, rowNum) -> new AgentControlRecord(
@@ -26,6 +26,7 @@ public class JdbcAgentControlRepository implements AgentControlRepository {
             rs.getObject("tenant_id", UUID.class),
             rs.getObject("project_id", UUID.class),
             rs.getObject("host_id", UUID.class),
+            rs.getObject("node_id", UUID.class),
             rs.getString("host_ip"),
             rs.getString("action"),
             rs.getString("status"),
@@ -44,9 +45,9 @@ public class JdbcAgentControlRepository implements AgentControlRepository {
     @Override
     public void insert(AgentControlRecord record) {
         jdbc.update("insert into agent_control_request (" + COLUMNS + ")"
-                        + " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                record.id(), record.tenantId(), record.projectId(), record.hostId(), record.hostIp(),
-                record.action(), record.status(), record.error(), record.requestedBy(),
+                        + " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                record.id(), record.tenantId(), record.projectId(), record.hostId(), record.nodeId(),
+                record.hostIp(), record.action(), record.status(), record.error(), record.requestedBy(),
                 Timestamp.from(record.issuedAt()), Timestamp.from(record.expiresAt()),
                 record.completedAt() == null ? null : Timestamp.from(record.completedAt()));
     }
@@ -61,12 +62,13 @@ public class JdbcAgentControlRepository implements AgentControlRepository {
     }
 
     @Override
-    public int complete(UUID tenantId, UUID projectId, UUID controlId, String hostIp, boolean ok,
+    public int complete(UUID tenantId, UUID projectId, UUID controlId, UUID nodeId, String hostIp, boolean ok,
                         String error, Instant completedAt) {
         return jdbc.update("update agent_control_request set status = ?, error = ?, completed_at = ?, updated_at = ?"
-                        + " where tenant_id = ? and project_id = ? and id = ? and host_ip = ? and status = 'issued'",
+                        + " where tenant_id = ? and project_id = ? and id = ?"
+                        + " and node_id = ? and host_ip = ? and status = 'issued'",
                 ok ? AgentControlRecord.STATUS_COMPLETED : AgentControlRecord.STATUS_FAILED,
                 AgentControlRecord.truncate(error), Timestamp.from(completedAt), Timestamp.from(completedAt),
-                tenantId, projectId, controlId, hostIp);
+                tenantId, projectId, controlId, nodeId, hostIp);
     }
 }

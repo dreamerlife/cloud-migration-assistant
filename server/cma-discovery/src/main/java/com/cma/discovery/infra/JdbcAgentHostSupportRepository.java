@@ -1,5 +1,6 @@
 package com.cma.discovery.infra;
 
+import com.cma.discovery.domain.AgentControlRecord;
 import com.cma.discovery.domain.AgentHostSupportRepository;
 import com.cma.discovery.domain.AgentOsSupport;
 import com.cma.discovery.domain.AgentStatus;
@@ -124,51 +125,43 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
     }
 
     @Override
-    public Optional<String> findHostIp(UUID tenantId, UUID projectId, UUID hostId) {
-        if (hostId == null) {
-            return Optional.empty();
-        }
-        List<String> rows = jdbc.query(
-                "select host(ip) from host where tenant_id = ? and project_id = ? and id = ? and ip is not null",
-                (rs, rowNum) -> rs.getString(1),
-                tenantId, projectId, hostId);
-        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.get(0));
-    }
-
-    @Override
     public Optional<HostAgentState> findAgentState(UUID tenantId, UUID projectId, UUID hostId) {
         if (hostId == null) {
             return Optional.empty();
         }
         List<HostAgentState> rows = jdbc.query(
-                "select agent_status, agent_last_seen_at, agent_control_at from host"
+                "select agent_status, agent_node_id, case when agent_host_ip::inet = ip"
+                        + " or agent_host_ip::inet = any(public_ips) then agent_host_ip end as agent_host_ip from host"
                         + " where tenant_id = ? and project_id = ? and id = ?",
                 (rs, rowNum) -> new HostAgentState(rs.getString("agent_status"),
-                        instant(rs.getTimestamp("agent_last_seen_at")),
-                        instant(rs.getTimestamp("agent_control_at"))),
+                        rs.getObject("agent_node_id", UUID.class), rs.getString("agent_host_ip")),
                 tenantId, projectId, hostId);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
     @Override
-    public void recordAgentReport(UUID tenantId, UUID projectId, UUID hostId, Instant at) {
-        jdbc.update("update host set agent_status = ?, agent_last_seen_at = ?"
-                        + " where tenant_id = ? and project_id = ? and id = ?",
-                AgentStatus.INSTALLED, Timestamp.from(at), tenantId, projectId, hostId);
+    public void recordAgentReport(UUID tenantId, UUID projectId, UUID hostId, UUID nodeId, String hostIp,
+                                  Instant collectedAt, Instant at) {
+        // 仅有主机名的上报仍更新安装状态，但不能据此推断控制地址。
+        boolean routable = nodeId != null && IpAddresses.isIpLiteral(hostIp);
+        jdbc.update("update host set agent_status = ?, agent_last_seen_at = ?, agent_node_id = ?,"
+                        + " agent_host_ip = ?, agent_reported_at = ?"
+                        + " where tenant_id = ? and project_id = ? and id = ?"
+                        + " and (agent_reported_at is null or agent_reported_at <= ?)",
+                AgentStatus.INSTALLED, Timestamp.from(at), routable ? nodeId : null, routable ? hostIp : null,
+                Timestamp.from(collectedAt), tenantId, projectId, hostId, Timestamp.from(collectedAt));
     }
 
     @Override
-    public void recordAgentControl(UUID tenantId, UUID projectId, UUID hostId, String status, Instant at) {
+    public void recordAgentControl(AgentControlRecord request, String status, Instant at) {
         if (!AgentStatus.STOPPED.equals(status) && !AgentStatus.UNINSTALLED.equals(status)) {
             return;
         }
         jdbc.update("update host set agent_status = ?, agent_control_at = ?"
-                        + " where tenant_id = ? and project_id = ? and id = ?",
-                status, Timestamp.from(at), tenantId, projectId, hostId);
-    }
-
-    private static Instant instant(Timestamp timestamp) {
-        return timestamp == null ? null : timestamp.toInstant();
+                        + " where tenant_id = ? and project_id = ? and id = ?"
+                        + " and agent_node_id = ? and agent_host_ip = ?",
+                status, Timestamp.from(at), request.tenantId(), request.projectId(), request.hostId(),
+                request.nodeId(), request.hostIp());
     }
 
     @Override

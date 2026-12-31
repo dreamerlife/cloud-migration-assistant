@@ -17,11 +17,11 @@ public interface NodeTaskChannel {
     void cancel(UUID tenantId, UUID projectId, UUID nodeId, String taskId);
 
     /**
-     * 下发 Agent 远程控制（stop | uninstall）：广播到项目内在线的采集节点；无在线节点返回结构化错误。
+     * 下发 Agent 远程控制（stop | uninstall）：仅发往接收该 Agent 上报的在线采集节点。
      * controlId 与有效期由控制台生成，采集节点按当前活跃 Agent 实例绑定并回传执行结果。
      */
-    void broadcastAgentControl(UUID tenantId, UUID projectId, String hostIp, String action,
-                               UUID controlId, Instant issuedAt, Instant expiresAt);
+    void agentControl(UUID tenantId, UUID projectId, UUID nodeId, String hostIp, String action,
+                      UUID controlId, Instant issuedAt, Instant expiresAt);
 
     /** 下发 start_sampling：节点离线/未协商能力返回结构化错误（A-04）。 */
     void startSampling(UUID tenantId, UUID projectId, UUID nodeId, String taskId, SamplingControlDispatch control);
