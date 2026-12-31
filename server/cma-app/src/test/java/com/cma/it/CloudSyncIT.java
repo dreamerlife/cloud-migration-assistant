@@ -582,6 +582,140 @@ class CloudSyncIT extends IntegrationTestBase {
     }
 
     @Test
+    void cloudResyncDeletesMissingHostsEvenWithAgentAndUserDataAndSuppressesLateAgentReports() throws Exception {
+        Account manager = account("cloud-delete");
+        String projectId = createProject(manager, "云同步删除主机项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "cloud-delete-engineer");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        UUID projectUuid = UUID.fromString(projectId);
+
+        String keepPayload = "{"
+                + "\"system\":{\"hostname\":\"ecs-keep\",\"os_name\":\"CentOS\"},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-keep\"},"
+                + "\"cloud_resources\":{\"disks\":[],\"vpcs\":[{\"id\":\"vpc-1\",\"name\":\"vpc\"}]}}";
+        String gonePayload = "{"
+                + "\"system\":{\"hostname\":\"ecs-gone\",\"os_name\":\"CentOS\"},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-gone\"},"
+                + "\"cloud_resources\":{\"disks\":[],\"vpcs\":[{\"id\":\"vpc-1\",\"name\":\"vpc\"}]}}";
+        NodeMessage first = NodeMessage.newBuilder().setSeq(1)
+                .setHostBatch(HostBatch.newBuilder().setTaskId("")
+                        .addHosts(cloudRecord("10.0.4.6", "ecs-keep", keepPayload))
+                        .addHosts(cloudRecord("10.0.4.5", "ecs-gone", gonePayload)))
+                .build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), first)));
+        UUID goneHostId = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select id from host where project_id = ? and ip = '10.0.4.5'::inet",
+                UUID.class, projectUuid));
+
+        // Agent 上报合并到同一主机，形成 cloud_api + agent 混合来源，并补充评估/风险用户数据
+        String agentPayload = "{\"system\":{\"hostname\":\"ecs-gone\"}}";
+        HostRecord agentRecord = HostRecord.newBuilder().setIp("10.0.4.5").setHostname("ecs-gone")
+                .setSource("agent").setPayloadJson(ByteString.copyFromUtf8(agentPayload))
+                .setCollectedAt(Instant.now().getEpochSecond()).build();
+        NodeMessage agentMsg = NodeMessage.newBuilder().setSeq(2)
+                .setHostBatch(HostBatch.newBuilder().setTaskId("").addHosts(agentRecord)).build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), agentMsg)));
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select count(*) from host where id = ? and 'agent' = any(sources) and 'cloud_api' = any(sources)",
+                Integer.class, goneHostId)));
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            jdbc.update("insert into assessment_override(id, tenant_id, host_id, field, old_value, new_value,"
+                            + " reason, created_by) values (?, ?, ?, 'strategy', 'rehost', 'replatform', 'manual', ?)",
+                    UUID.randomUUID(), manager.tenantId(), goneHostId, manager.userId());
+            jdbc.update("insert into risk(id, tenant_id, project_id, level, type, target_type, target_id, status)"
+                            + " values (?, ?, ?, 'high', 'port', 'host', ?, 'open')",
+                    UUID.randomUUID(), manager.tenantId(), projectUuid, goneHostId);
+            return null;
+        });
+
+        // 再次同步只返回 i-keep：i-gone 即使含 agent 来源与用户数据也必须连同关联数据一并删除
+        sendHostBatch(node, 3, cloudRecord("10.0.4.6", "ecs-keep", keepPayload));
+        assertEquals(1, countRows("host", "project_id = ?", projectUuid));
+        assertEquals(0, countRows("host", "project_id = ? and ip = '10.0.4.5'::inet", projectUuid));
+        assertEquals(0, countRows("assessment_override", "tenant_id = ? and host_id = ?",
+                manager.tenantId(), goneHostId));
+        assertEquals(0, countRows("risk", "tenant_id = ? and target_id = ?", manager.tenantId(), goneHostId));
+        assertEquals(1, countRows("host_deletion_tombstone",
+                "tenant_id = ? and identifier = ?", manager.tenantId(), "ip:10.0.4.5"));
+        TenantContext.callAs(manager.tenantId().toString(), null, () -> {
+            jdbc.update("update host_deletion_tombstone set expires_at = now() + interval '1 hour'"
+                            + " where tenant_id = ? and identifier = ?",
+                    manager.tenantId(), "ip:10.0.4.5");
+            return null;
+        });
+
+        // 残留 Agent 上报命中删除墓碑，不得把已删除主机重新创建为仅 Agent 主机，并滑动续期墓碑
+        NodeMessage lateAgent = NodeMessage.newBuilder().setSeq(4)
+                .setHostBatch(HostBatch.newBuilder().setTaskId("").addHosts(agentRecord)).build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), lateAgent)));
+        assertEquals(1, countRows("host", "project_id = ?", projectUuid));
+        assertEquals(0, countRows("host", "project_id = ? and ip = '10.0.4.5'::inet", projectUuid));
+        assertEquals(1, countRows("host_deletion_tombstone",
+                "tenant_id = ? and identifier = ? and expires_at > now() + interval '6 days'",
+                manager.tenantId(), "ip:10.0.4.5"));
+
+        // 云实例重新出现：云 API 同步重建主机并清除墓碑，后续 Agent 上报正常合并
+        sendHostBatch(node, 5, cloudRecord("10.0.4.5", "ecs-gone", gonePayload));
+        assertEquals(0, countRows("host_deletion_tombstone",
+                "tenant_id = ? and identifier = ?", manager.tenantId(), "ip:10.0.4.5"));
+        NodeMessage restoredAgent = NodeMessage.newBuilder().setSeq(6)
+                .setHostBatch(HostBatch.newBuilder().setTaskId("").addHosts(agentRecord)).build();
+        assertTrue(TenantContext.callAs(manager.tenantId().toString(), nodeId,
+                () -> nodeRegistry.accept(node.record(), restoredAgent)));
+        assertEquals(1, TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForObject(
+                "select count(*) from host where project_id = ? and ip = '10.0.4.5'::inet"
+                        + " and 'agent' = any(sources) and 'cloud_api' = any(sources)",
+                Integer.class, projectUuid)));
+    }
+
+    @Test
+    void cloudResyncDeletesHostEvenWhenOlderSnapshotFromOtherScopeExists() throws Exception {
+        Account manager = account("cloud-multi-scope");
+        String projectId = createProject(manager, "云同步多范围项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "cloud-multi-scope-engineer");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        UUID projectUuid = UUID.fromString(projectId);
+
+        String aliyunPayload = "{"
+                + "\"system\":{\"hostname\":\"multi-host\"},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-old\"},"
+                + "\"cloud_resources\":{\"disks\":[]}}";
+        String awsPayload = "{"
+                + "\"system\":{\"hostname\":\"multi-host\"},"
+                + "\"cloud\":{\"provider\":\"aws\",\"region\":\"us-east-1\",\"instance_id\":\"i-aws\"},"
+                + "\"cloud_resources\":{\"disks\":[]}}";
+        sendHostBatch(node, 1, cloudRecord("10.0.6.5", "multi-host", aliyunPayload));
+        // 同 IP 的 AWS 实例合并到同一主机，追加更新的 aws 快照
+        sendHostBatch(node, 2, cloudRecord("10.0.6.5", "multi-host", awsPayload));
+        assertEquals(1, countRows("host", "project_id = ? and ip = '10.0.6.5'::inet", projectUuid));
+
+        // 阿里云再次同步已无 i-old：最新快照属于 AWS 范围，主机保留
+        String aliyunKeepPayload = "{"
+                + "\"system\":{\"hostname\":\"keep-host\"},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-keep\"},"
+                + "\"cloud_resources\":{\"disks\":[]}}";
+        sendHostBatch(node, 3, cloudRecord("10.0.6.6", "keep-host", aliyunKeepPayload));
+        assertEquals(1, countRows("host", "project_id = ? and ip = '10.0.6.5'::inet", projectUuid));
+
+        // AWS 再次同步已无 i-aws：最新快照在当前范围，即使存在阿里云历史快照也必须删除
+        String awsKeepPayload = "{"
+                + "\"system\":{\"hostname\":\"aws-keep\"},"
+                + "\"cloud\":{\"provider\":\"aws\",\"region\":\"us-east-1\",\"instance_id\":\"i-aws-keep\"},"
+                + "\"cloud_resources\":{\"disks\":[]}}";
+        sendHostBatch(node, 4, cloudRecord("10.0.6.7", "aws-keep", awsKeepPayload));
+        assertEquals(0, countRows("host", "project_id = ? and ip = '10.0.6.5'::inet", projectUuid));
+        assertEquals(1, countRows("host", "project_id = ? and ip = '10.0.6.6'::inet", projectUuid));
+        assertEquals(1, countRows("host", "project_id = ? and ip = '10.0.6.7'::inet", projectUuid));
+    }
+
+    @Test
     void huaweiSyncTriggerAndIngestReusesCloudFramework() throws Exception {
         Account manager = account("huawei-sync");
         String projectId = createProject(manager, "华为云同步项目");

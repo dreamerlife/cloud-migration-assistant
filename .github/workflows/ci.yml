@@ -25,6 +25,25 @@ env:
   PROTOC_GEN_GO_GRPC_VERSION: v1.6.2
 
 jobs:
+  # ---------- proto ----------
+  # 协议代码只生成一次，其余任务下载产物，避免每个任务重复安装 protoc 与插件
+  proto:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: '${{ env.GO_VERSION }}', cache-dependency-path: node/go.mod }
+      - name: 生成 Go 协议代码（T0-03，生成代码不入库）
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
+          GOPATH_BIN="$(go env GOPATH)/bin"
+          export PATH="$GOPATH_BIN:$PATH"
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@${{ env.PROTOC_GEN_GO_VERSION }}
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@${{ env.PROTOC_GEN_GO_GRPC_VERSION }}
+          make proto
+      - uses: actions/upload-artifact@v7
+        with: { name: go-proto, path: node/internal/pb, if-no-files-found: error }
+
   # ---------- lint ----------
   lint-web:
     runs-on: ubuntu-latest
@@ -46,19 +65,14 @@ jobs:
       - run: mvn -B -q -f server/pom.xml checkstyle:check
 
   lint-go:
+    needs: [proto]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: go-proto, path: node/internal/pb }
       - uses: actions/setup-go@v7
         with: { go-version: '${{ env.GO_VERSION }}', cache-dependency-path: node/go.mod }
-      - name: 生成 Go 协议代码（T0-03，生成代码不入库）
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
-          GOPATH_BIN="$(go env GOPATH)/bin"
-          export PATH="$GOPATH_BIN:$PATH"
-          go install google.golang.org/protobuf/cmd/protoc-gen-go@${{ env.PROTOC_GEN_GO_VERSION }}
-          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@${{ env.PROTOC_GEN_GO_GRPC_VERSION }}
-          make proto
       - uses: golangci/golangci-lint-action@v9
         with: { version: v2.16.0, working-directory: node }
 
@@ -91,30 +105,25 @@ jobs:
         with: { name: console-jar, path: server/cma-app/target/cma-app-*.jar, if-no-files-found: error }
 
   test-go:
-    needs: [lint-go]
+    needs: [proto]
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: node } }
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: go-proto, path: node/internal/pb }
       - uses: actions/setup-go@v7
         with: { go-version: '${{ env.GO_VERSION }}', cache-dependency-path: node/go.mod }
-      - name: 生成 Go 协议代码（T0-03，生成代码不入库）
-        working-directory: .
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
-          GOPATH_BIN="$(go env GOPATH)/bin"
-          export PATH="$GOPATH_BIN:$PATH"
-          go install google.golang.org/protobuf/cmd/protoc-gen-go@${{ env.PROTOC_GEN_GO_VERSION }}
-          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@${{ env.PROTOC_GEN_GO_GRPC_VERSION }}
-          make proto
-      - run: go vet ./...
       - run: go test -race -count=1 ./...
 
   test-windows-agent:
+    needs: [proto]
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: go-proto, path: node/internal/pb }
       - uses: actions/setup-go@v7
         with: { go-version: '${{ env.GO_VERSION }}', cache-dependency-path: node/go.mod }
       - name: 检查 Windows PowerShell 安装脚本语法
@@ -124,16 +133,9 @@ jobs:
           $errors = $null
           $null = [Management.Automation.Language.Parser]::ParseInput($script, [ref]$null, [ref]$errors)
           if ($errors.Count) { throw ($errors | Out-String) }
-      - name: 生成协议并运行 Windows 原生单测
+      - name: 运行 Windows 原生单测
         shell: bash
         run: |
-          curl -fsSL -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-win64.zip"
-          mkdir -p "$RUNNER_TEMP/protoc"
-          powershell -NoProfile -Command "Expand-Archive -Force -Path 'protoc.zip' -DestinationPath (Join-Path \$env:RUNNER_TEMP 'protoc')"
-          export PATH="$(cygpath -u "$(go env GOPATH)")/bin:$PATH"
-          go install google.golang.org/protobuf/cmd/protoc-gen-go@${{ env.PROTOC_GEN_GO_VERSION }}
-          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@${{ env.PROTOC_GEN_GO_GRPC_VERSION }}
-          "$RUNNER_TEMP/protoc/bin/protoc.exe" -I proto --go_out=node --go_opt=module=cma/node --go-grpc_out=node --go-grpc_opt=module=cma/node proto/cma/node/v1/node.proto
           cd node
           CGO_ENABLED=0 go test -count=1 ./cmd/cma-agent ./internal/collectors/agent ./internal/collectors/agentinstall ./internal/collectors/windows
 
@@ -160,24 +162,16 @@ jobs:
         with: { name: db-sync-jar, path: db-sync/target/db-sync-*.jar, if-no-files-found: error }
 
   build-node-dist:
+    needs: [proto]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: go-proto, path: node/internal/pb }
       - uses: actions/setup-go@v7
         with: { go-version: '${{ env.GO_VERSION }}', cache-dependency-path: node/go.mod }
-      - name: 生成 Go 协议代码（T0-03，生成代码不入库）
-        run: |
-          curl -fsSL -o /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-x86_64.zip"
-          sudo unzip -o -q /tmp/protoc.zip -d /usr/local
-          protoc --version
-          GOPATH_BIN="$(go env GOPATH)/bin"
-          export PATH="$GOPATH_BIN:$PATH"
-          go install google.golang.org/protobuf/cmd/protoc-gen-go@${{ env.PROTOC_GEN_GO_VERSION }}
-          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@${{ env.PROTOC_GEN_GO_GRPC_VERSION }}
       - name: 交叉编译节点安装包（随控制台镜像分发）
-        run: |
-          export PATH="$(go env GOPATH)/bin:$PATH"
-          make node-dist
+        run: CMA_SKIP_PROTO=1 make node-dist
       - uses: actions/upload-artifact@v7
         with:
           name: node-dist
@@ -235,23 +229,14 @@ jobs:
       - if: matrix.name == 'console'
         uses: actions/download-artifact@v8
         with: { name: node-dist, path: server/node-dist }
+      - if: startsWith(matrix.name, 'node-')
+        uses: actions/download-artifact@v8
+        with: { name: node-dist, path: node/node-dist }
       - if: matrix.name == 'node-migrate'
         uses: actions/download-artifact@v8
         with: { name: db-sync-jar, path: tmp-db-sync }
       - if: matrix.name == 'node-migrate'
         run: cp tmp-db-sync/db-sync-*.jar node/db-sync.jar
-      - if: startsWith(matrix.name, 'node-')
-        uses: actions/setup-go@v7
-        with: { go-version: '${{ env.GO_VERSION }}', cache-dependency-path: node/go.mod }
-      - if: startsWith(matrix.name, 'node-')
-        name: 生成 Go 协议代码（T0-03，生成代码不入库）
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq protobuf-compiler
-          GOPATH_BIN="$(go env GOPATH)/bin"
-          export PATH="$GOPATH_BIN:$PATH"
-          go install google.golang.org/protobuf/cmd/protoc-gen-go@${{ env.PROTOC_GEN_GO_VERSION }}
-          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@${{ env.PROTOC_GEN_GO_GRPC_VERSION }}
-          make proto
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - id: meta
@@ -272,12 +257,12 @@ jobs:
             ${{ steps.meta.outputs.image }}:${{ github.sha }}
             ${{ steps.meta.outputs.image }}:${{ github.ref_type == 'tag' && github.ref_name || 'edge' }}
           cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode={0},scope={1}', matrix.name == 'web' && 'max' || 'min', matrix.name) || '' }}
 
   # 分支保护只需把这一项设为必需检查
   ci-ok:
     if: always()
-    needs: [lint-web, lint-java, lint-go, lint-scripts, test-java, test-go, test-windows-agent, test-web, build-db-sync, build-node-dist, scan, images]
+    needs: [proto, lint-web, lint-java, lint-go, lint-scripts, test-java, test-go, test-windows-agent, test-web, build-db-sync, build-node-dist, scan, images]
     runs-on: ubuntu-latest
     steps:
       - name: 汇总结果

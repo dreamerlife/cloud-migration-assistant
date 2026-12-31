@@ -11,7 +11,11 @@ import java.util.UUID;
  */
 public interface HostReportRepository {
 
-    /** 写入一台主机的采集结果：云 API 按 instance_id 优先匹配，其余按 IP（为空或非 IP 字面量时按主机名）找到或创建 host 并合并字段，追加 host_snapshot；返回主机标识 */
+    /**
+     * 写入一台主机的采集结果：云 API 按 instance_id 优先匹配，其余按 IP（为空或非 IP 字面量时按主机名）找到或创建 host 并合并字段，
+     * 追加 host_snapshot；返回主机标识。Agent 上报在事务内原子校验删除墓碑，命中时续期墓碑并返回 null；
+     * 仅云 API 重新创建主机时清除命中标识的墓碑。
+     */
     UUID saveHost(UUID tenantId, UUID projectId, String ip, String hostname, HostSource source, String payloadJson,
                   Instant collectedAt);
 
@@ -22,16 +26,16 @@ public interface HostReportRepository {
     /** 查询指定厂商/地域下由 cloud_api 写入过的主机及其最近一次云实例标识，用于二次同步清理陈旧主机 */
     List<CloudHostRecord> findCloudHosts(UUID tenantId, UUID projectId, String provider, String region);
 
-    /** 删除主机及其依赖数据（仅用于云 API 二次同步清理来源仅为 cloud_api 且无用户保留数据的陈旧主机） */
+    /** 主机最新 cloud_api 快照的厂商/地域是否不在当前同步范围；是则说明主机当前归属其他云范围，不能因当前范围缺失而删除 */
+    boolean hasCloudPresenceOutsideScope(UUID tenantId, UUID projectId, UUID hostId, String provider, String region);
+
+    /**
+     * 删除主机及其全部关联数据（快照、资源派生数据、评估/调整/风险/采样及 Agent 控制记录），
+     * 同时写入短期删除墓碑，屏蔽在途或残留 Agent 上报重新创建主机。
+     */
     void deleteHost(UUID tenantId, UUID projectId, UUID hostId);
 
-    /** 主机是否存在需要保留的用户数据（评估、人工调整、风险、采样记录）；存在时不自动清理 */
-    boolean hasRetainedHostData(UUID tenantId, UUID projectId, UUID hostId);
-
-    /** 云 API 主机清理所需的最小信息：主机标识、IP、最近一次云实例标识与来源列表 */
-    record CloudHostRecord(UUID hostId, String ip, String instanceId, List<HostSource> sources) {
-        public CloudHostRecord {
-            sources = sources == null ? List.of() : List.copyOf(sources);
-        }
+    /** 云 API 主机清理所需的最小信息：主机标识、IP 与最近一次云实例标识 */
+    record CloudHostRecord(UUID hostId, String ip, String instanceId) {
     }
 }

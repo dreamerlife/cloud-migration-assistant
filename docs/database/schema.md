@@ -34,6 +34,7 @@
 | [`host`](#host) | 合并后的主机记录（D-04） | — |
 | [`host_snapshot`](#host_snapshot) | 每个来源的原始采集结果 | — |
 | [`host_middleware`](#host_middleware) | 主机识别出的中间件与数据库实例（T2-09） | — |
+| [`host_deletion_tombstone`](#host_deletion_tombstone) | 云 API 清理主机后的短期删除墓碑，屏蔽残留 Agent 上报重建主机 | — |
 | [`cloud_resource`](#cloud_resource) | 云 API 同步的非主机云资源（云盘、VPC、子网、安全组、SLB、EIP、对象存储桶，T3-04） | — |
 | [`cloud_sync_supplement`](#cloud_sync_supplement) | 云 API 同步缺失项与补齐来源（ADR-13，T3-04） | — |
 | [`inventory_import`](#inventory_import) | 资产清单导入暂存与四类比对结果（D-09，T3-09） | — |
@@ -442,6 +443,20 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 | （约束） | `unique (host_id, type, instance_key)` | — | 同主机同类型同实例唯一 |
 | （索引） | `host_middleware_host_idx` | `(tenant_id, project_id, host_id)` | 按主机查询识别结果（V10，T2-09） |
 | （索引） | `host_middleware_type_idx` | `(tenant_id, project_id, type)` | 按类型统计（V10，T2-09） |
+
+### host_deletion_tombstone
+
+云 API 二次同步删除主机后的短期删除墓碑（V31，D-02）：仅保存主机标识与过期时间（默认 7 天），用于屏蔽在途或残留的 Agent 上报把已删除主机重新创建为仅 Agent 来源的主机；命中残留 Agent 上报时滑动续期，仅在云实例重新出现并创建主机时清除，不保存主机业务数据。
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+|---|---|---|---|
+| id | `uuid` | primary key | — |
+| tenant_id | `uuid` | not null | — |
+| project_id | `uuid` | not null references project(id) | — |
+| identifier | `varchar(300)` | not null | 主机标识：`ip:<规范化 IP>` 或 `host:<小写主机名>`；`(tenant_id, project_id, identifier)` 唯一 |
+| deleted_at | `timestamptz` | not null | 主机被云同步清理的时间 |
+| expires_at | `timestamptz` | not null | 墓碑失效时间（默认 `deleted_at + 7 天`，命中残留 Agent 上报时滑动续期为当前时间 + 7 天）；过期后不再屏蔽 Agent 上报 |
+| （索引） | `host_deletion_tombstone_expiry_idx` | `(tenant_id, project_id, expires_at)` | 过期墓碑清理与匹配 |
 
 ### cloud_resource
 

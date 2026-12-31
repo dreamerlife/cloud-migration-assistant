@@ -13,20 +13,26 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Array;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -41,6 +47,7 @@ public class JdbcHostReportRepository implements HostReportRepository {
     private static final Logger log = LoggerFactory.getLogger(JdbcHostReportRepository.class);
 
     private static final int MAX_PROCESS_LENGTH = 128;
+    private static final Duration DELETION_TOMBSTONE_TTL = Duration.ofDays(7);
     private static final String HOST_SELECT = "select id, host(ip) as ip, hostname, os_name, os_version, vcpu,"
             + " mem_gb, sources, field_sources::text as field_sources,"
             + " (select array_agg(host(pub)) from unnest(host.public_ips) pub) as public_ips from host";
@@ -77,12 +84,25 @@ public class JdbcHostReportRepository implements HostReportRepository {
         }
         Instant at = collectedAt == null ? clock.instant() : collectedAt;
         String payload = payloadJson == null || payloadJson.isBlank() ? "{}" : payloadJson;
+        if (source == HostSource.AGENT) {
+            Instant now = clock.instant();
+            List<String> keys = identityKeys(normalizedIp, fields.hostname(), null);
+            lockTombstoneKeys(tenantId, projectId, keys);
+            if (isDeletionTombstoned(tenantId, projectId, keys, now)) {
+                renewDeletionTombstones(tenantId, projectId, keys, now);
+                log.info("ignore agent report for cloud-deleted host {} ({})", fields.hostname(), normalizedIp);
+                return null;
+            }
+        }
         HostPayload.CloudIdentity cloudIdentity = source == HostSource.CLOUD_API
                 ? HostPayload.parseCloudIdentity(payload, mapper) : null;
         List<String> publicIps = source == HostSource.CLOUD_API
                 ? HostPayload.parsePublicIps(payload, mapper) : null;
         UUID hostId = upsertHost(tenantId, projectId, normalizedIp, fields, source, cloudIdentity, publicIps);
         jdbc.update(SNAPSHOT_INSERT, Ids.uuidv7(), tenantId, hostId, source.code(), Timestamp.from(at), payload);
+        if (source == HostSource.CLOUD_API) {
+            clearDeletionTombstones(tenantId, projectId, identityKeys(normalizedIp, fields.hostname(), publicIps));
+        }
         return hostId;
     }
 
@@ -309,7 +329,7 @@ public class JdbcHostReportRepository implements HostReportRepository {
 
     @Override
     public List<CloudHostRecord> findCloudHosts(UUID tenantId, UUID projectId, String provider, String region) {
-        return jdbc.query("select h.id, host(h.ip) as ip, h.sources,"
+        return jdbc.query("select h.id, host(h.ip) as ip,"
                         + " (select hs.payload->'cloud'->>'instance_id' from host_snapshot hs"
                         + " where hs.tenant_id = h.tenant_id and hs.host_id = h.id and hs.source = 'cloud_api'"
                         + " and hs.payload->'cloud'->>'provider' = ? and hs.payload->'cloud'->>'region' = ?"
@@ -323,15 +343,40 @@ public class JdbcHostReportRepository implements HostReportRepository {
                 (rs, rowNum) -> new CloudHostRecord(
                         rs.getObject("id", UUID.class),
                         rs.getString("ip"),
-                        blankToNull(rs.getString("instance_id")),
-                        readSources(rs)),
+                        blankToNull(rs.getString("instance_id"))),
                 provider, region, tenantId, projectId, provider, region);
     }
 
     @Override
+    public boolean hasCloudPresenceOutsideScope(UUID tenantId, UUID projectId, UUID hostId,
+                                                String provider, String region) {
+        List<Boolean> outside = jdbc.query(
+                "select (coalesce(hs.payload->'cloud'->>'provider', '') <> ?"
+                        + " or coalesce(hs.payload->'cloud'->>'region', '') <> ?) as outside"
+                        + " from host_snapshot hs join host h on h.tenant_id = hs.tenant_id"
+                        + " and h.id = hs.host_id and h.project_id = ?"
+                        + " where hs.tenant_id = ? and hs.host_id = ? and hs.source = 'cloud_api'"
+                        + " and nullif(hs.payload->'cloud'->>'instance_id', '') is not null"
+                        + " order by hs.collected_at desc, hs.id desc limit 1",
+                (rs, rowNum) -> rs.getBoolean(1), provider, region, projectId, tenantId, hostId);
+        return !outside.isEmpty() && Boolean.TRUE.equals(outside.get(0));
+    }
+
+    @Override
     public void deleteHost(UUID tenantId, UUID projectId, UUID hostId) {
-        // 仅清理无用户保留数据的 cloud_api 陈旧主机，按依赖表顺序删除采集派生数据；
-        // 用户评估/调整/风险/采样数据保留，由调用方先经 hasRetainedHostData 判断跳过删除。
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(DELETION_TOMBSTONE_TTL);
+        List<String> identifiers = tombstoneIdentifiers(tenantId, projectId, hostId);
+        lockTombstoneKeys(tenantId, projectId, identifiers);
+        jdbc.update("delete from host_deletion_tombstone where tenant_id = ? and project_id = ? and expires_at <= ?",
+                tenantId, projectId, Timestamp.from(now));
+        for (String identifier : identifiers) {
+            jdbc.update("insert into host_deletion_tombstone (id, tenant_id, project_id, identifier,"
+                            + " deleted_at, expires_at) values (?, ?, ?, ?, ?, ?)"
+                            + " on conflict (tenant_id, project_id, identifier) do update"
+                            + " set deleted_at = excluded.deleted_at, expires_at = excluded.expires_at",
+                    Ids.uuidv7(), tenantId, projectId, identifier, Timestamp.from(now), Timestamp.from(expiresAt));
+        }
         jdbc.update("delete from host_snapshot where tenant_id = ? and host_id = ?", tenantId, hostId);
         jdbc.update("delete from host_middleware where tenant_id = ? and project_id = ? and host_id = ?",
                 tenantId, projectId, hostId);
@@ -341,6 +386,14 @@ public class JdbcHostReportRepository implements HostReportRepository {
                 tenantId, projectId, hostId);
         jdbc.update("delete from perf_sampling_binding where tenant_id = ? and project_id = ? and host_id = ?",
                 tenantId, projectId, hostId);
+        jdbc.update("delete from perf_sampling where tenant_id = ? and project_id = ? and host_id = ?",
+                tenantId, projectId, hostId);
+        jdbc.update("delete from assessment_auto where tenant_id = ? and host_id = ?", tenantId, hostId);
+        jdbc.update("delete from assessment_override where tenant_id = ? and host_id = ?", tenantId, hostId);
+        jdbc.update("delete from inventory_adjustment where tenant_id = ? and project_id = ? and host_id = ?",
+                tenantId, projectId, hostId);
+        jdbc.update("delete from risk where tenant_id = ? and project_id = ? and target_id = ?",
+                tenantId, projectId, hostId);
         jdbc.update("delete from connection where tenant_id = ? and project_id = ? and src_host = ?",
                 tenantId, projectId, hostId);
         jdbc.update("delete from metric_1m where tenant_id = ? and host_id = ?", tenantId, hostId);
@@ -349,20 +402,58 @@ public class JdbcHostReportRepository implements HostReportRepository {
                 tenantId, projectId, hostId);
     }
 
-    @Override
-    public boolean hasRetainedHostData(UUID tenantId, UUID projectId, UUID hostId) {
-        Boolean retained = jdbc.queryForObject(
-                "select exists (select 1 from assessment_auto where tenant_id = ? and host_id = ?)"
-                        + " or exists (select 1 from assessment_override where tenant_id = ? and host_id = ?)"
-                        + " or exists (select 1 from inventory_adjustment"
-                        + " where tenant_id = ? and project_id = ? and host_id = ?)"
-                        + " or exists (select 1 from risk"
-                        + " where tenant_id = ? and project_id = ? and target_id = ?)"
-                        + " or exists (select 1 from perf_sampling"
-                        + " where tenant_id = ? and project_id = ? and host_id = ?)",
-                Boolean.class, tenantId, hostId, tenantId, hostId, tenantId, projectId, hostId,
-                tenantId, projectId, hostId, tenantId, projectId, hostId);
-        return Boolean.TRUE.equals(retained);
+    private boolean isDeletionTombstoned(UUID tenantId, UUID projectId, List<String> identifiers, Instant at) {
+        if (identifiers.isEmpty()) {
+            return false;
+        }
+        StringBuilder sql = new StringBuilder("select exists (select 1 from host_deletion_tombstone")
+                .append(" where tenant_id = ? and project_id = ? and expires_at > ? and identifier in (");
+        List<Object> args = new ArrayList<>();
+        args.add(tenantId);
+        args.add(projectId);
+        args.add(Timestamp.from(at == null ? clock.instant() : at));
+        appendPlaceholders(sql, identifiers.size());
+        sql.append("))");
+        args.addAll(identifiers);
+        return Boolean.TRUE.equals(jdbc.queryForObject(sql.toString(), Boolean.class, args.toArray()));
+    }
+
+    /** 命中墓碑的残留 Agent 上报会滑动续期，避免持续上报的主机在 7 天后重新出现 */
+    private void renewDeletionTombstones(UUID tenantId, UUID projectId, List<String> identifiers, Instant now) {
+        if (identifiers.isEmpty()) {
+            return;
+        }
+        StringBuilder sql = new StringBuilder("update host_deletion_tombstone set expires_at = ?")
+                .append(" where tenant_id = ? and project_id = ? and expires_at > ? and identifier in (");
+        List<Object> args = new ArrayList<>();
+        args.add(Timestamp.from(now.plus(DELETION_TOMBSTONE_TTL)));
+        args.add(tenantId);
+        args.add(projectId);
+        args.add(Timestamp.from(now));
+        appendPlaceholders(sql, identifiers.size());
+        sql.append(')');
+        args.addAll(identifiers);
+        jdbc.update(sql.toString(), args.toArray());
+    }
+
+    /** 按排序后的标识加事务级咨询锁，串行化同一主机标识的删除与 Agent 上报，避免在途上报穿透墓碑 */
+    private void lockTombstoneKeys(UUID tenantId, UUID projectId, List<String> identifiers) {
+        if (identifiers.isEmpty()) {
+            return;
+        }
+        List<String> sorted = new ArrayList<>(new LinkedHashSet<>(identifiers));
+        Collections.sort(sorted);
+        for (String identifier : sorted) {
+            String lockKey = tenantId + ":" + projectId + ":" + identifier;
+            jdbc.execute((ConnectionCallback<Void>) connection -> {
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "select pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+                    statement.setString(1, lockKey);
+                    statement.execute();
+                }
+                return null;
+            });
+        }
     }
 
     private static String normalizeProtocol(String protocol) {
@@ -435,6 +526,94 @@ public class JdbcHostReportRepository implements HostReportRepository {
             return "{}";
         }
         return "{" + String.join(",", publicIps) + "}";
+    }
+
+    private List<String> tombstoneIdentifiers(UUID tenantId, UUID projectId, UUID hostId) {
+        org.springframework.jdbc.core.ResultSetExtractor<List<String>> extractor = rs -> {
+            if (!rs.next()) {
+                return List.of();
+            }
+            LinkedHashSet<String> keys = new LinkedHashSet<>();
+            addIdentityKeys(keys, rs.getString("ip"), rs.getString("hostname"), null);
+            String publicIps = rs.getString("public_ips");
+            if (publicIps != null && !publicIps.isBlank()) {
+                for (String value : publicIps.split(",")) {
+                    addIdentityKeys(keys, value, null, null);
+                }
+            }
+            addIdentityKeys(keys, rs.getString("agent_host_ip"), null, null);
+            return new ArrayList<>(keys);
+        };
+        return jdbc.query(
+                "select host(ip) as ip, hostname, agent_host_ip,"
+                        + " (select string_agg(host(pub), ',') from unnest(public_ips) pub) as public_ips"
+                        + " from host where tenant_id = ? and project_id = ? and id = ?",
+                extractor, tenantId, projectId, hostId);
+    }
+
+    private void clearDeletionTombstones(UUID tenantId, UUID projectId, List<String> identifiers) {
+        if (identifiers.isEmpty()) {
+            return;
+        }
+        StringBuilder sql = new StringBuilder("delete from host_deletion_tombstone")
+                .append(" where tenant_id = ? and project_id = ? and identifier in (");
+        appendPlaceholders(sql, identifiers.size());
+        sql.append(')');
+        List<Object> args = new ArrayList<>();
+        args.add(tenantId);
+        args.add(projectId);
+        args.addAll(identifiers);
+        jdbc.update(sql.toString(), args.toArray());
+    }
+
+    private static List<String> identityKeys(String ip, String hostname, List<String> publicIps) {
+        LinkedHashSet<String> keys = new LinkedHashSet<>();
+        addIdentityKeys(keys, ip, hostname, publicIps);
+        return new ArrayList<>(keys);
+    }
+
+    private static void addIdentityKeys(Set<String> keys, String ip, String hostname, List<String> publicIps) {
+        addIpOrHostKey(keys, ip);
+        if (publicIps != null) {
+            for (String value : publicIps) {
+                addIpOrHostKey(keys, value);
+            }
+        }
+        addHostKey(keys, hostname);
+    }
+
+    private static void addIpOrHostKey(Set<String> keys, String value) {
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        String normalizedIp = normalizeIp(value);
+        if (normalizedIp != null) {
+            keys.add("ip:" + normalizedIp);
+        } else {
+            addHostKey(keys, value);
+        }
+    }
+
+    private static void addHostKey(Set<String> keys, String value) {
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        if (normalized.endsWith(".")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        if (!normalized.isEmpty()) {
+            keys.add("host:" + normalized);
+        }
+    }
+
+    private static void appendPlaceholders(StringBuilder sql, int count) {
+        for (int i = 0; i < count; i++) {
+            if (i > 0) {
+                sql.append(',');
+            }
+            sql.append('?');
+        }
     }
 
     private static String normalizeIp(String value) {

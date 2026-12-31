@@ -32,3 +32,4 @@
 | V28__host_agent_status.sql | 缺陷修复 / Agent 状态与来源解耦 | 2026-12-30 | `host` 增加可空列 `agent_status`（`installed`/`stopped`/`uninstalled`，检查约束）、`agent_last_seen_at`、`agent_control_at`；按租户回填历史 `sources` 含 `agent` 的主机为 `installed`（保持 `sources` 与历史快照不变）；不新增表、不改变 RLS |
 | V29__host_public_ips.sql | 跨网采集匹配 / T3-04、D-04 | 2026-12-31 | `host` 增加 `public_ips inet[] not null default '{}'`（云侧公网地址集合，仅云 API 快照整体刷新，只读）与 GIN 索引 `host_public_ips_idx`，支持公网 IP 采集上报辅助匹配到私网 IP 主机及清单展示；不新增表、不改变 RLS |
 | V30__agent_control_route.sql | Agent 远程控制 / B-04、D-03 | 2026-12-31 | `host` 增加 `agent_node_id`、`agent_host_ip`、`agent_reported_at`，按实际 Agent 主机上报建立绑定。`agent_control_request` 增加 `node_id` 用于校验回执。保留旧记录，不推断地址或节点，不改变 RLS |
+| V31__host_deletion_tombstone.sql | 云同步主机清理 / D-02 | 2026-12-31 | 新增 `host_deletion_tombstone` 表（云 API 清理主机后写入的 7 天删除墓碑，命中残留 Agent 上报时滑动续期，按 `tenant_id + project_id + identifier` 唯一，identifier 为 `ip:<规范化 IP>` 或 `host:<小写主机名>`），启用并强制行级安全（`tenant_isolation` 同 V6）；不改变已有表结构 |

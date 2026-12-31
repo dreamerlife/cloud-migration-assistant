@@ -312,15 +312,15 @@ class CollectTaskReportServiceTest {
         UUID duplicateId = UUID.randomUUID();
         UUID currentId = UUID.randomUUID();
         UUID mixedId = UUID.randomUUID();
+        UUID otherScopeId = UUID.randomUUID();
         when(hosts.findCloudHosts(TENANT, PROJECT, "aliyun", "cn-hangzhou")).thenReturn(List.of(
-                new HostReportRepository.CloudHostRecord(staleId, "10.0.0.5", "i-old",
-                        List.of(HostSource.CLOUD_API)),
-                new HostReportRepository.CloudHostRecord(duplicateId, "10.0.0.8", "i-1",
-                        List.of(HostSource.CLOUD_API)),
-                new HostReportRepository.CloudHostRecord(currentId, "10.0.0.9", "i-1",
-                        List.of(HostSource.CLOUD_API)),
-                new HostReportRepository.CloudHostRecord(mixedId, "10.0.0.7", "i-old",
-                        List.of(HostSource.CLOUD_API, HostSource.AGENT))));
+                new HostReportRepository.CloudHostRecord(staleId, "10.0.0.5", "i-old"),
+                new HostReportRepository.CloudHostRecord(duplicateId, "10.0.0.8", "i-1"),
+                new HostReportRepository.CloudHostRecord(currentId, "10.0.0.9", "i-1"),
+                new HostReportRepository.CloudHostRecord(mixedId, "10.0.0.7", "i-old"),
+                new HostReportRepository.CloudHostRecord(otherScopeId, "10.0.0.6", "i-old")));
+        when(hosts.hasCloudPresenceOutsideScope(eq(TENANT), eq(PROJECT), any(), eq("aliyun"), eq("cn-hangzhou")))
+                .thenAnswer(invocation -> otherScopeId.equals(invocation.getArgument(2)));
         when(hosts.saveHost(TENANT, PROJECT, "10.0.0.9", "ecs-1", HostSource.CLOUD_API, payload, NOW))
                 .thenReturn(HOST_ID);
 
@@ -329,8 +329,9 @@ class CollectTaskReportServiceTest {
 
         verify(hosts).deleteHost(TENANT, PROJECT, staleId);
         verify(hosts).deleteHost(TENANT, PROJECT, duplicateId);
+        verify(hosts).deleteHost(TENANT, PROJECT, mixedId);
         verify(hosts, never()).deleteHost(TENANT, PROJECT, currentId);
-        verify(hosts, never()).deleteHost(TENANT, PROJECT, mixedId);
+        verify(hosts, never()).deleteHost(TENANT, PROJECT, otherScopeId);
         verify(cloudSync, never()).deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "disk", Set.of());
         verify(cloudSync).deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "vpc", Set.of("vpc-1"));
         verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.9", "ecs-1", HostSource.CLOUD_API, payload, NOW);
@@ -338,7 +339,7 @@ class CollectTaskReportServiceTest {
     }
 
     @Test
-    void cloudBatchRetainsHostsWithUserDataAndAuditsCleanup() {
+    void cloudBatchDeletesHostsWithUserDataAndAuditsCleanup() {
         CloudSyncService cloudSync = mock(CloudSyncService.class);
         AuditService audit = mock(AuditService.class);
         service.setCloudSyncService(cloudSync);
@@ -351,27 +352,35 @@ class CollectTaskReportServiceTest {
         UUID protectedId = UUID.randomUUID();
         UUID staleId = UUID.randomUUID();
         when(hosts.findCloudHosts(TENANT, PROJECT, "aliyun", "cn-hangzhou")).thenReturn(List.of(
-                new HostReportRepository.CloudHostRecord(protectedId, "10.0.0.5", "i-old",
-                        List.of(HostSource.CLOUD_API)),
-                new HostReportRepository.CloudHostRecord(staleId, "10.0.0.6", "i-stale",
-                        List.of(HostSource.CLOUD_API))));
-        when(hosts.hasRetainedHostData(TENANT, PROJECT, protectedId)).thenReturn(true);
-        when(hosts.hasRetainedHostData(TENANT, PROJECT, staleId)).thenReturn(false);
+                new HostReportRepository.CloudHostRecord(protectedId, "10.0.0.5", "i-old"),
+                new HostReportRepository.CloudHostRecord(staleId, "10.0.0.6", "i-stale")));
         when(cloudSync.deleteStaleResources(TENANT, PROJECT, "aliyun", "cn-hangzhou", "disk", Set.of("d-1")))
                 .thenReturn(2);
 
         service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
                 List.of(new HostReport("10.0.0.9", "ecs-1", "cloud_api", payload, NOW)));
 
-        verify(hosts, never()).deleteHost(TENANT, PROJECT, protectedId);
+        verify(hosts).deleteHost(TENANT, PROJECT, protectedId);
         verify(hosts).deleteHost(TENANT, PROJECT, staleId);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
         verify(audit).record(eq(TENANT), eq(NODE), eq(PROJECT), eq(AuditActions.CLOUD_SYNC_RECONCILE),
                 eq("aliyun:cn-hangzhou"), detail.capture());
-        assertEquals(1, detail.getValue().get("deletedHosts"));
-        assertEquals(1, detail.getValue().get("retainedHosts"));
+        assertEquals(2, detail.getValue().get("deletedHosts"));
+        assertTrue(!detail.getValue().containsKey("retainedHosts"));
         assertEquals(Map.of("disk", 2), detail.getValue().get("deletedResources"));
+    }
+
+    @Test
+    void agentReportSuppressedByRepositoryTombstoneSkipsDetectionAndSamplingBinding() {
+        when(hosts.saveHost(TENANT, PROJECT, "10.0.0.5", "agent-host", HostSource.AGENT, "{}", NOW))
+                .thenReturn(null);
+
+        service.applyHostBatch(TENANT, PROJECT, NODE, TASK_ID.toString(),
+                List.of(new HostReport("10.0.0.5", "agent-host", "agent", "{}", NOW)));
+
+        verify(hosts).saveHost(TENANT, PROJECT, "10.0.0.5", "agent-host", HostSource.AGENT, "{}", NOW);
+        verify(detection, never()).recompute(any(), any(), any());
     }
 
     @Test
