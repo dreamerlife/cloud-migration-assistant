@@ -81,6 +81,19 @@ class DatabaseIT extends IntegrationTestBase {
     }
 
     @Test
+    void hostHasPublicIpsColumnAndGinIndex() {
+        List<String> columns = jdbc.queryForList(
+                "select column_name from information_schema.columns where table_name = 'host'", String.class);
+        assertTrue(columns.contains("public_ips"), "host.public_ips 迁移未生效");
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+                "select success from flyway_schema_history where version = '29'", Boolean.class));
+        Integer indexes = jdbc.queryForObject(
+                "select count(*) from pg_indexes where tablename = 'host' and indexname = 'host_public_ips_idx'",
+                Integer.class);
+        assertEquals(1, indexes, "host_public_ips_idx GIN 索引未生效");
+    }
+
+    @Test
     void uuidv7SortsInInsertionOrder() {
         List<UUID> ids = new ArrayList<>();
         for (int i = 0; i < 50; i++) {

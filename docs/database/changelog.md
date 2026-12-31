@@ -30,3 +30,4 @@
 | V26__supplement_reason_product_text.sql | 缺陷修复 / 产品级文案 | 2026-12-30 | 按租户回填 `cloud_sync_supplement.reason` 为产品级云 API 缺失原因（逐租户设置 `app.tenant_id` 后更新，兼容 FORCE RLS）；不新增表或列 |
 | V27__node_agent_advertise_addr.sql | 缺陷修复 / Agent 接入地址 | 2026-12-30 | `node` 增加可空列 `agent_advertise_addr varchar(255)`（节点在 Hello 上报的 Agent 可达地址 `host:port`，供一键安装命令按节点预填）；不新增表、不改变 RLS |
 | V28__host_agent_status.sql | 缺陷修复 / Agent 状态与来源解耦 | 2026-12-30 | `host` 增加可空列 `agent_status`（`installed`/`stopped`/`uninstalled`，检查约束）、`agent_last_seen_at`、`agent_control_at`；按租户回填历史 `sources` 含 `agent` 的主机为 `installed`（保持 `sources` 与历史快照不变）；不新增表、不改变 RLS |
+| V29__host_public_ips.sql | 跨网采集匹配 / T3-04、D-04 | 2026-12-31 | `host` 增加 `public_ips inet[] not null default '{}'`（云侧公网地址集合，仅云 API 快照整体刷新，只读）与 GIN 索引 `host_public_ips_idx`，支持公网 IP 采集上报辅助匹配到私网 IP 主机及清单展示；不新增表、不改变 RLS |

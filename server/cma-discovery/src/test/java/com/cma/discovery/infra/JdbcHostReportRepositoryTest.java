@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -52,7 +53,8 @@ class JdbcHostReportRepositoryTest {
 
     private static Host existing(String ip, String hostname, List<HostSource> sources,
                                  Map<String, String> fieldSources) {
-        return new Host(HOST, TENANT, PROJECT, ip, hostname, "centos", "7.9", 4, 8, sources, fieldSources);
+        return new Host(HOST, TENANT, PROJECT, ip, hostname, "centos", "7.9", 4, 8, sources, fieldSources,
+                List.of());
     }
 
     @Test
@@ -66,7 +68,7 @@ class JdbcHostReportRepositoryTest {
         verify(jdbc).update(contains("insert into host ("), any(UUID.class), eq(TENANT), eq(PROJECT),
                 eq("10.0.0.5"), eq("db-01"), eq("centos"), eq("7.9"), eq(4), eq(8), eq("{ssh}"),
                 eq("{\"hostname\":\"ssh\",\"ip\":\"ssh\",\"mem_gb\":\"ssh\",\"os_name\":\"ssh\","
-                        + "\"os_version\":\"ssh\",\"vcpu\":\"ssh\"}"));
+                        + "\"os_version\":\"ssh\",\"vcpu\":\"ssh\"}"), eq("{}"));
         verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), any(UUID.class),
                 eq("ssh"), eq(java.sql.Timestamp.from(NOW)), eq(FULL_PAYLOAD));
     }
@@ -87,7 +89,7 @@ class JdbcHostReportRepositoryTest {
                 eq(8), eq(16), eq("{agent,ssh}"),
                 eq("{\"hostname\":\"agent\",\"ip\":\"agent\",\"mem_gb\":\"agent\",\"os_name\":\"ssh\","
                         + "\"os_version\":\"ssh\",\"vcpu\":\"agent\"}"),
-                eq(HOST), eq(TENANT));
+                eq("{}"), eq(HOST), eq(TENANT));
         verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), eq(HOST),
                 eq("agent"), eq(java.sql.Timestamp.from(NOW)), eq(agentPayload));
     }
@@ -97,7 +99,7 @@ class JdbcHostReportRepositoryTest {
         Host current = new Host(HOST, TENANT, PROJECT, "10.0.0.5", "ecs-old", "centos", "7.9", 4, 8,
                 List.of(HostSource.CLOUD_API),
                 Map.of("ip", "cloud_api", "hostname", "cloud_api", "os_name", "cloud_api",
-                        "os_version", "cloud_api", "vcpu", "cloud_api", "mem_gb", "cloud_api"));
+                        "os_version", "cloud_api", "vcpu", "cloud_api", "mem_gb", "cloud_api"), List.of());
         when(jdbc.query(contains("hs.payload->'cloud'->>'instance_id'"), any(RowMapper.class),
                 any(Object[].class))).thenReturn(List.of(current));
         String payload = "{\"system\":{\"hostname\":\"ecs-renamed\",\"os_name\":\"Ubuntu\",\"os_version\":\"22.04\"},"
@@ -112,7 +114,7 @@ class JdbcHostReportRepositoryTest {
                 eq("22.04"), eq(8), eq(16), eq("{cloud_api}"),
                 eq("{\"hostname\":\"cloud_api\",\"ip\":\"cloud_api\",\"mem_gb\":\"cloud_api\","
                         + "\"os_name\":\"cloud_api\",\"os_version\":\"cloud_api\",\"vcpu\":\"cloud_api\"}"),
-                eq(HOST), eq(TENANT));
+                eq("{}"), eq(HOST), eq(TENANT));
         verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), eq(HOST),
                 eq("cloud_api"), eq(java.sql.Timestamp.from(NOW)), eq(payload));
     }
@@ -122,7 +124,7 @@ class JdbcHostReportRepositoryTest {
         Host current = new Host(HOST, TENANT, PROJECT, "10.0.0.5", "ecs-old", "centos", "7.9", 4, 8,
                 List.of(HostSource.CLOUD_API),
                 Map.of("ip", "cloud_api", "hostname", "cloud_api", "os_name", "cloud_api",
-                        "os_version", "cloud_api", "vcpu", "cloud_api", "mem_gb", "cloud_api"));
+                        "os_version", "cloud_api", "vcpu", "cloud_api", "mem_gb", "cloud_api"), List.of());
         when(jdbc.query(contains("hs.payload->'cloud'->>'instance_id'"), any(RowMapper.class),
                 any(Object[].class))).thenReturn(List.of());
         when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
@@ -135,7 +137,69 @@ class JdbcHostReportRepositoryTest {
 
         assertEquals(HOST, hostId);
         verify(jdbc).update(contains("update host set"), eq("10.0.0.5"), eq("ecs-new"), eq("centos"), eq("7.9"),
-                eq(4), eq(8), eq("{cloud_api}"), anyString(), eq(HOST), eq(TENANT));
+                eq(4), eq(8), eq("{cloud_api}"), anyString(), eq("{}"), eq(HOST), eq(TENANT));
+    }
+
+    @Test
+    void mergesPublicIpCollectionIntoCloudHostKeepingPrivateIdentity() {
+        Host current = new Host(HOST, TENANT, PROJECT, "10.0.0.5", "ecs-web", "centos", "7.9", 4, 8,
+                List.of(HostSource.CLOUD_API),
+                Map.of("ip", "cloud_api", "hostname", "cloud_api", "os_name", "cloud_api",
+                        "os_version", "cloud_api", "vcpu", "cloud_api", "mem_gb", "cloud_api"),
+                List.of("47.1.2.3"));
+        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of());
+        when(jdbc.query(contains("public_ips @> array[?::inet]"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(current));
+
+        UUID hostId = repository.saveHost(TENANT, PROJECT, "47.1.2.3", "ecs-web", HostSource.SSH, FULL_PAYLOAD, NOW);
+
+        assertEquals(HOST, hostId);
+        verify(jdbc).update(contains("update host set"), eq("10.0.0.5"), eq("db-01"), eq("centos"), eq("7.9"),
+                eq(4), eq(8), eq("{ssh,cloud_api}"),
+                eq("{\"hostname\":\"ssh\",\"ip\":\"cloud_api\",\"mem_gb\":\"ssh\",\"os_name\":\"ssh\","
+                        + "\"os_version\":\"ssh\",\"vcpu\":\"ssh\"}"),
+                eq("{47.1.2.3}"), eq(HOST), eq(TENANT));
+    }
+
+    @Test
+    void exactIpMatchTakesPrecedenceOverPublicIpMatch() {
+        Host byIp = existing("47.1.2.3", "edge", List.of(HostSource.SSH), Map.of("ip", "ssh"));
+        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of(byIp));
+
+        repository.saveHost(TENANT, PROJECT, "47.1.2.3", "edge", HostSource.AGENT, FULL_PAYLOAD, NOW);
+
+        verify(jdbc, never()).query(contains("public_ips @>"), any(RowMapper.class), any(Object[].class));
+        verify(jdbc).update(contains("update host set"), eq("47.1.2.3"), any(), any(), any(), any(), any(),
+                any(), any(), any(), eq(HOST), eq(TENANT));
+    }
+
+    @Test
+    void cloudApiRefreshesPublicIpsWholesaleAndKeepsWhenKeyMissing() {
+        Host current = new Host(HOST, TENANT, PROJECT, "10.0.0.5", "ecs-web", "centos", "7.9", 4, 8,
+                List.of(HostSource.CLOUD_API), Map.of("ip", "cloud_api"), List.of("47.1.2.3"));
+        when(jdbc.query(contains("hs.payload->'cloud'->>'instance_id'"), any(RowMapper.class),
+                any(Object[].class))).thenReturn(List.of(current));
+        String base = "{\"system\":{\"hostname\":\"ecs-web\"},\"cloud\":{\"provider\":\"aliyun\","
+                + "\"region\":\"cn-hangzhou\",\"instance_id\":\"i-abc\"";
+
+        // 换绑：整体替换
+        repository.saveHost(TENANT, PROJECT, "10.0.0.5", "ecs-web", HostSource.CLOUD_API,
+                base + ",\"public_ips\":[\"47.9.9.9\"]}}", NOW);
+        verify(jdbc).update(contains("update host set"), eq("10.0.0.5"), any(), any(), any(), any(), any(),
+                any(), any(), eq("{47.9.9.9}"), eq(HOST), eq(TENANT));
+
+        // 解绑：空数组清空
+        repository.saveHost(TENANT, PROJECT, "10.0.0.5", "ecs-web", HostSource.CLOUD_API,
+                base + ",\"public_ips\":[]}}", NOW);
+        verify(jdbc).update(contains("update host set"), eq("10.0.0.5"), any(), any(), any(), any(), any(),
+                any(), any(), eq("{}"), eq(HOST), eq(TENANT));
+
+        // 旧节点未上报键：保持原值
+        repository.saveHost(TENANT, PROJECT, "10.0.0.5", "ecs-web", HostSource.CLOUD_API, base + "}}", NOW);
+        verify(jdbc, times(1)).update(contains("update host set"), eq("10.0.0.5"), any(), any(), any(), any(),
+                any(), any(), any(), eq("{47.1.2.3}"), eq(HOST), eq(TENANT));
     }
 
     @Test
@@ -170,7 +234,7 @@ class JdbcHostReportRepositoryTest {
         Host current = new Host(HOST, TENANT, PROJECT, "10.0.0.5", "ecs-old", "centos", "7.9", 4, 8,
                 List.of(HostSource.CLOUD_API),
                 Map.of("ip", "cloud_api", "hostname", "cloud_api", "os_name", "cloud_api",
-                        "os_version", "cloud_api", "vcpu", "cloud_api", "mem_gb", "cloud_api"));
+                        "os_version", "cloud_api", "vcpu", "cloud_api", "mem_gb", "cloud_api"), List.of());
         when(jdbc.query(contains("hs.payload->'cloud'->>'instance_id'"), any(RowMapper.class),
                 any(Object[].class))).thenReturn(List.of(current));
         when(jdbc.queryForObject(contains("select count(*) from host"), eq(Integer.class), eq(TENANT),
@@ -187,7 +251,7 @@ class JdbcHostReportRepositoryTest {
                 eq("22.04"), eq(8), eq(16), eq("{cloud_api}"),
                 eq("{\"hostname\":\"cloud_api\",\"ip\":\"cloud_api\",\"mem_gb\":\"cloud_api\","
                         + "\"os_name\":\"cloud_api\",\"os_version\":\"cloud_api\",\"vcpu\":\"cloud_api\"}"),
-                eq(HOST), eq(TENANT));
+                eq("{}"), eq(HOST), eq(TENANT));
     }
 
     @Test
@@ -200,7 +264,7 @@ class JdbcHostReportRepositoryTest {
 
         verify(jdbc).update(contains("insert into host ("), any(UUID.class), eq(TENANT), eq(PROJECT), eq(""),
                 eq("web-01"), isNull(), isNull(), isNull(), isNull(), eq("{import}"),
-                eq("{\"hostname\":\"import\"}"));
+                eq("{\"hostname\":\"import\"}"), eq("{}"));
         verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), any(UUID.class),
                 eq("import"), eq(java.sql.Timestamp.from(NOW)), eq("{}"));
     }
@@ -208,8 +272,10 @@ class JdbcHostReportRepositoryTest {
     @Test
     void adoptsHostnameOnlyHostWhenIpArrivesLater() {
         Host nameOnly = new Host(HOST, TENANT, PROJECT, null, "web-01", null, null, null, null,
-                List.of(HostSource.IMPORT), Map.of("hostname", "import"));
+                List.of(HostSource.IMPORT), Map.of("hostname", "import"), List.of());
         when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of());
+        when(jdbc.query(contains("public_ips @> array[?::inet]"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());
         when(jdbc.query(contains("ip is null and lower(hostname)"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of(nameOnly));
@@ -219,7 +285,7 @@ class JdbcHostReportRepositoryTest {
 
         verify(jdbc).update(contains("update host set"), eq("10.0.0.30"), eq("web-01"), eq("ubuntu"), isNull(),
                 isNull(), isNull(), eq("{ssh,import}"),
-                eq("{\"hostname\":\"ssh\",\"ip\":\"ssh\",\"os_name\":\"ssh\"}"), eq(HOST), eq(TENANT));
+                eq("{\"hostname\":\"ssh\",\"ip\":\"ssh\",\"os_name\":\"ssh\"}"), eq("{}"), eq(HOST), eq(TENANT));
         verify(jdbc, never()).update(contains("insert into host ("), any(Object[].class));
     }
 
@@ -235,7 +301,7 @@ class JdbcHostReportRepositoryTest {
         repository.saveHost(TENANT, PROJECT, "10.0.0.5", "db-01", HostSource.AGENT, FULL_PAYLOAD, NOW);
 
         verify(jdbc).update(contains("update host set"), eq("10.0.0.5"), eq("db-01"), eq("centos"), eq("7.9"),
-                eq(4), eq(8), eq("{agent,ssh}"), anyString(), eq(HOST), eq(TENANT));
+                eq(4), eq(8), eq("{agent,ssh}"), anyString(), eq("{}"), eq(HOST), eq(TENANT));
         verify(jdbc).update(contains("insert into host_snapshot"), any(UUID.class), eq(TENANT), eq(HOST),
                 eq("agent"), eq(java.sql.Timestamp.from(NOW)), eq(FULL_PAYLOAD));
     }
