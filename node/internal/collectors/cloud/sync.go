@@ -302,6 +302,10 @@ func SnapshotToHostRecords(snap *Snapshot, collectedAt time.Time) ([]executor.Ho
 				"tags":               inst.Tags,
 			},
 		}
+		// 云侧公网地址（EIP/固定公网 IP）：供控制台跨网采集匹配与清单展示；为空时省略，控制台保持原值。
+		if len(inst.PublicIPs) > 0 {
+			doc["cloud"].(map[string]any)["public_ips"] = inst.PublicIPs
+		}
 		if i == 0 {
 			doc["cloud_resources"] = resources
 			doc["supplements"] = supplements
