@@ -139,6 +139,44 @@ class HostQueryIT extends IntegrationTestBase {
     }
 
     @Test
+    void filtersCurrentCloudAndAgentStatusIndependentlyAcrossPages() {
+        Account manager = account("host-status");
+        String project = createProject(manager, "主机状态");
+        UUID tenant = manager.tenantId();
+        UUID projectId = UUID.fromString(project);
+        UUID host = insertHost(tenant, projectId, "mixed", "10.1.0.8", "linux", 2, 4, null,
+                "{agent,cloud_api}", "{}", "{}", "{}");
+        insertHost(tenant, projectId, "local", "10.1.0.9", "linux", 2, 4, null, "{ssh}", "{}", "{}", "{}");
+        TenantContext.runAs(tenant.toString(), null, () -> {
+            jdbc.update("update host set agent_status = 'installed' where tenant_id = ? and id = ?", tenant, host);
+            String sql = "insert into host_snapshot (id, tenant_id, host_id, source, collected_at, payload)"
+                    + " values (?, ?, ?, ?, now() - (? * interval '1 hour'), ?::jsonb)";
+            jdbc.update(sql, Ids.uuidv7(), tenant, host, "cloud_api", 1, "{\"cloud\":{\"status\":\"SHUTOFF\"}}");
+            jdbc.update(sql, Ids.uuidv7(), tenant, host, "cloud_api", 2, "{\"cloud\":{\"status\":\"ACTIVE\"}}");
+            jdbc.update(sql, Ids.uuidv7(), tenant, host, "agent", 0, "{}");
+        });
+        String path = hostsPath(project);
+        String filter = "?powerStatus=stopped&agentStatus=installed&size=1";
+        JsonNode page = call(HttpMethod.GET, path + filter, manager.token(), null).getBody().path("data");
+        assertEquals(1, page.path("total").asInt());
+        JsonNode row = page.path("items").get(0);
+        assertEquals("stopped", row.path("powerStatus").asText());
+        assertEquals("installed", row.path("agentStatus").asText());
+        assertTrue(row.path("powerStatusAt").isTextual());
+        JsonNode detail = call(HttpMethod.GET, path + "/" + host, manager.token(), null)
+                .getBody().path("data").path("host");
+        assertEquals(row, detail);
+        JsonNode next = call(HttpMethod.GET, path + filter + "&page=2", manager.token(), null)
+                .getBody().path("data");
+        assertEquals(1, next.path("total").asInt());
+        assertTrue(next.path("items").isEmpty());
+        assertEquals(0, call(HttpMethod.GET, path + "?powerStatus=running", manager.token(), null)
+                .getBody().path("data").path("total").asInt());
+        assertEquals(1, call(HttpMethod.GET, path + "?powerStatus=none&agentStatus=none", manager.token(), null)
+                .getBody().path("data").path("total").asInt());
+    }
+
+    @Test
     void lists2000HostsWithFiltersWithinTwoSeconds() {
         Account manager = account("hosts");
         String projectId = createProject(manager, "资源清单项目");

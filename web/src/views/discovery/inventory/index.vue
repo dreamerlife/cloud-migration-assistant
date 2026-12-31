@@ -81,6 +81,12 @@
             <el-select v-model="filters.tag" class="filter-select" placeholder="标签" clearable>
               <el-option v-for="tag in filterOptions.tags" :key="tag" :label="tag" :value="tag" />
             </el-select>
+            <el-select v-model="filters.powerStatus" class="filter-select" placeholder="运行状态" clearable>
+              <el-option v-for="(label, value) in HOST_POWER_STATUS_LABEL" :key="value" :label="label" :value="value" />
+            </el-select>
+            <el-select v-model="filters.agentStatus" class="filter-select" placeholder="Agent 状态" clearable>
+              <el-option v-for="(label, value) in HOST_AGENT_STATUS_LABEL" :key="value" :label="label" :value="value" />
+            </el-select>
             <el-button type="primary" @click="search">查询</el-button>
             <el-button @click="resetFilters">重置</el-button>
           </div>
@@ -98,6 +104,8 @@
                   <el-button link type="primary" @click="openDetail(row)">{{ row.hostname || '—' }}</el-button>
                 </template>
                 <template v-else-if="column.key === 'ip'">{{ row.ip || '—' }}</template>
+                <HostStatusTag v-else-if="column.key === 'powerStatus'" :host="row" kind="power" />
+                <HostStatusTag v-else-if="column.key === 'agentStatus'" :host="row" kind="agent" />
                 <template v-else-if="column.key === 'os'">{{ osLabel(row) }}</template>
                 <template v-else-if="column.key === 'spec'">{{ specLabel(row) }}</template>
                 <template v-else-if="column.key === 'roles'">
@@ -110,13 +118,6 @@
                   <div class="tag-list">
                     <el-tag v-for="source in row.sources" :key="source" size="small" type="info">
                       {{ sourceLabel(source) }}
-                    </el-tag>
-                    <el-tag
-                      v-if="hostAgentState(row) === 'stopped' || hostAgentState(row) === 'uninstalled'"
-                      size="small"
-                      :type="hostAgentState(row) === 'stopped' ? 'warning' : 'info'"
-                    >
-                      {{ HOST_AGENT_STATUS_LABEL[hostAgentState(row)] }}
                     </el-tag>
                     <span v-if="!row.sources.length">—</span>
                   </div>
@@ -249,6 +250,7 @@
   import IconSettings from '~icons/ri/settings-3-line'
   import {
     HOST_AGENT_STATUS_LABEL,
+    HOST_POWER_STATUS_LABEL,
     HOST_ROLE_LABEL,
     HOST_SOURCE_LABEL,
     agentControlDisabledReason,
@@ -268,6 +270,7 @@
   import { DENIED_TITLE } from '@/directives/perm'
   import { useSession } from '@/stores/session'
   import AgentControlDialog from './AgentControlDialog.vue'
+  import HostStatusTag from './HostStatusTag.vue'
   import CloudResourcesPanel from './CloudResourcesPanel.vue'
   import ImportInventoryDialog from './ImportInventoryDialog.vue'
 
@@ -279,17 +282,19 @@
   }
 
   const COLUMNS: ColumnDef[] = [
-    { key: 'hostname', label: '主机名', minWidth: 150 },
-    { key: 'ip', label: 'IP', width: 130 },
-    { key: 'os', label: '操作系统', minWidth: 170 },
-    { key: 'spec', label: '规格', width: 96 },
-    { key: 'roles', label: '角色', width: 120 },
-    { key: 'sources', label: '来源', width: 130 },
+    { key: 'hostname', label: '主机名', minWidth: 120 },
+    { key: 'ip', label: 'IP', width: 144 },
+    { key: 'powerStatus', label: '运行状态', width: 92 },
+    { key: 'agentStatus', label: 'Agent 状态', width: 104 },
+    { key: 'os', label: '操作系统', minWidth: 132 },
+    { key: 'spec', label: '规格', width: 90 },
+    { key: 'roles', label: '角色', width: 86 },
+    { key: 'sources', label: '来源', width: 100 },
     { key: 'app', label: '应用', minWidth: 120 },
-    { key: 'tags', label: '标签', minWidth: 120 },
+    { key: 'tags', label: '标签', minWidth: 104 },
     { key: 'updatedAt', label: '更新时间', width: 160 }
   ]
-  const DEFAULT_VISIBLE = ['hostname', 'ip', 'os', 'spec', 'roles', 'sources', 'tags']
+  const DEFAULT_VISIBLE = ['hostname', 'ip', 'powerStatus', 'agentStatus', 'os', 'spec', 'roles', 'sources', 'tags']
   const BUCKET_COLUMNS: ColumnDef[] = [
     { key: 'name', label: '桶名' },
     { key: 'provider', label: '厂商' },
@@ -320,7 +325,11 @@
   const visibleColumns = computed(() => COLUMNS.filter((column) => visibleColumnKeys.value.includes(column.key)))
   const bucketVisibleKeys = ref<string[]>([...DEFAULT_BUCKET_VISIBLE])
 
-  const filters = reactive({ keyword: '', source: '', appId: '', tag: '' })
+  const filters = reactive({
+    keyword: '', source: '', appId: '', tag: '',
+    powerStatus: undefined as HostQueryParams['powerStatus'],
+    agentStatus: undefined as HostQueryParams['agentStatus']
+  })
   const filterOptions = ref<HostFilterOptions>({ applications: [], sources: [], tags: [] })
 
   function buildParams(): HostQueryParams {
@@ -330,6 +339,8 @@
     if (filters.source) params.source = filters.source
     if (filters.appId) params.appId = filters.appId
     if (filters.tag) params.tag = filters.tag
+    if (filters.powerStatus) params.powerStatus = filters.powerStatus
+    if (filters.agentStatus) params.agentStatus = filters.agentStatus
     return params
   }
 
@@ -385,6 +396,8 @@
     filters.source = ''
     filters.appId = ''
     filters.tag = ''
+    filters.powerStatus = undefined
+    filters.agentStatus = undefined
     search()
   }
 
@@ -636,11 +649,11 @@
   }
 
   .filter-keyword {
-    width: 220px;
+    width: 190px;
   }
 
   .filter-select {
-    width: 150px;
+    width: 132px;
   }
 
   .column-settings {

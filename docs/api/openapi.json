@@ -1527,6 +1527,20 @@
           "schema" : {
             "type" : "string"
           }
+        }, {
+          "name" : "powerStatus",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "agentStatus",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -3041,12 +3055,12 @@
             "type" : "integer",
             "format" : "int32"
           },
-          "status" : {
-            "type" : "string"
-          },
           "total" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
           }
         }
       },
@@ -4033,6 +4047,14 @@
             "format" : "date-time"
           },
           "agentControlAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "powerStatus" : {
+            "type" : "string",
+            "enum" : [ "running", "stopped", "starting", "stopping", "restarting", "creating", "error", "unknown", "none" ]
+          },
+          "powerStatusAt" : {
             "type" : "string",
             "format" : "date-time"
           }

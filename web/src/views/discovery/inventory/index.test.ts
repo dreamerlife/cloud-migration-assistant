@@ -54,6 +54,7 @@ function makeHost(overrides: Partial<HostSummary> = {}): HostSummary {
     roles: ['database'],
     fieldSources: { os_name: 'ssh', vcpu: 'agent' },
     updatedAt: '2026-12-18T00:00:00Z',
+    powerStatus: 'running',
     ...overrides
   }
 }
@@ -259,6 +260,10 @@ describe('资源清单页', () => {
     expect(header).toContain('主机名')
     expect(header).toContain('IP')
     expect(header).toContain('操作系统')
+    expect(header).toContain('运行状态')
+    expect(header).toContain('Agent 状态')
+    expect(wrapper.get('.el-table__body').text()).toContain('运行中')
+    expect(wrapper.get('.el-table__body').text()).toContain('已安装')
     expect(header).toContain('标签')
     expect(header).not.toContain('应用')
     expect(header).not.toContain('更新时间')
@@ -273,6 +278,17 @@ describe('资源清单页', () => {
 
     const group = wrapper.findAllComponents({ name: 'ElCheckboxGroup' })[0]
     expect(group).toBeTruthy()
+    const defaults = group.props('modelValue') as string[]
+    for (const key of ['powerStatus', 'agentStatus']) {
+      group.vm.$emit('update:modelValue', defaults.filter(name => name !== key))
+      await flushPromises()
+      const header = wrapper.get('.el-table__header').text()
+      expect(header.includes('运行状态')).toBe(key !== 'powerStatus')
+      expect(header.includes('Agent 状态')).toBe(key !== 'agentStatus')
+    }
+    group.vm.$emit('update:modelValue', defaults)
+    await flushPromises()
+    expect(wrapper.get('.el-table__header').text()).toContain('Agent 状态')
     group.vm.$emit('update:modelValue', ['hostname', 'ip', 'os', 'spec', 'roles', 'sources', 'tags', 'app'])
     await flushPromises()
 
@@ -288,6 +304,8 @@ describe('资源清单页', () => {
     selects[0].vm.$emit('update:modelValue', 'agent')
     selects[1].vm.$emit('update:modelValue', 'a1')
     selects[2].vm.$emit('update:modelValue', '闲置')
+    selects[3].vm.$emit('update:modelValue', 'stopped')
+    selects[4].vm.$emit('update:modelValue', 'none')
     await flushPromises()
 
     await button(wrapper, '查询').trigger('click')
@@ -299,9 +317,31 @@ describe('资源清单页', () => {
       keyword: 'db',
       source: 'agent',
       appId: 'a1',
-      tag: '闲置'
+      tag: '闲置',
+      powerStatus: 'stopped',
+      agentStatus: 'none'
     })
 
+    await button(wrapper, '重置').trigger('click')
+    await flushPromises()
+    expect(hostApi.list).toHaveBeenLastCalledWith('p1', { page: 1, size: 20 })
+  })
+
+  it('筛选状态保持到下一页，重置回第一页', async () => {
+    hostApi.list.mockResolvedValue({ items: [makeHost({ powerStatus: 'stopped', agentStatus: 'stopped' })], total: 45 })
+    const { wrapper } = mountView()
+    await flushPromises()
+    const selects = wrapper.findAllComponents({ name: 'ElSelect' })
+    selects.find(s => s.props('placeholder') === '运行状态')?.vm.$emit('update:modelValue', 'stopped')
+    selects.find(s => s.props('placeholder') === 'Agent 状态')?.vm.$emit('update:modelValue', 'stopped')
+    await button(wrapper, '查询').trigger('click')
+    await flushPromises()
+    wrapper.getComponent({ name: 'ElPagination' }).vm.$emit('current-change', 2)
+    await flushPromises()
+    expect(hostApi.list).toHaveBeenLastCalledWith('p1', { page: 2, size: 20, powerStatus: 'stopped', agentStatus: 'stopped' })
+    const body = wrapper.get('.el-table__body').text()
+    expect(body).toContain('已关机')
+    expect(body.match(/已停止/g)).toHaveLength(1)
     await button(wrapper, '重置').trigger('click')
     await flushPromises()
     expect(hostApi.list).toHaveBeenLastCalledWith('p1', { page: 1, size: 20 })
