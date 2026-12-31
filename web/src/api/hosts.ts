@@ -30,6 +30,8 @@ export interface HostSummary {
   agentStatus?: HostAgentStatus | null
   agentLastSeenAt?: string | null
   agentControlAt?: string | null
+  /** 云侧公网地址（EIP/固定公网 IP），仅云 API 同步刷新；旧接口无此字段时按空处理 */
+  publicIps?: string[]
 }
 
 export type HostPowerStatus = NonNullable<components['schemas']['SummaryResponse']['powerStatus']>

@@ -62,6 +62,9 @@
           <el-descriptions :column="3" border>
             <el-descriptions-item label="主机名">{{ detail.host.hostname || '—' }}</el-descriptions-item>
             <el-descriptions-item label="IP">{{ detail.host.ip || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="公网 IP">
+              {{ detail.host.publicIps?.length ? detail.host.publicIps.join('、') : '—' }}
+            </el-descriptions-item>
             <el-descriptions-item label="操作系统">{{ osLabel(detail.host) }}</el-descriptions-item>
             <el-descriptions-item label="规格">{{ specLabel(detail.host) }}</el-descriptions-item>
             <el-descriptions-item label="应用">{{ detail.host.appName || '—' }}</el-descriptions-item>
