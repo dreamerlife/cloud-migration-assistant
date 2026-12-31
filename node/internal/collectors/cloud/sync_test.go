@@ -344,6 +344,47 @@ func TestSnapshotToHostRecords_EmptyResourceKindsSerializeAsArrays(t *testing.T)
 	}
 }
 
+func TestSnapshotToHostRecords_PublicIPsInCloudPayload(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	snap := &Snapshot{
+		Provider: ProviderAliyun,
+		Region:   "cn-hangzhou",
+		Instances: []Instance{
+			{ID: "i-pub", Name: "web-pub", Region: "cn-hangzhou",
+				PrivateIPs: []string{"10.0.0.5"}, PublicIPs: []string{"47.1.2.3", "47.1.2.4"}},
+			{ID: "i-priv", Name: "web-priv", Region: "cn-hangzhou",
+				PrivateIPs: []string{"10.0.0.6"}},
+		},
+	}
+	records, err := SnapshotToHostRecords(snap, now)
+	if err != nil {
+		t.Fatalf("SnapshotToHostRecords: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected 2 records, got %d", len(records))
+	}
+	var first map[string]any
+	if err := json.Unmarshal(records[0].PayloadJSON, &first); err != nil {
+		t.Fatal(err)
+	}
+	cloudMeta, _ := first["cloud"].(map[string]any)
+	ips, _ := cloudMeta["public_ips"].([]any)
+	if len(ips) != 2 || ips[0] != "47.1.2.3" || ips[1] != "47.1.2.4" {
+		t.Fatalf("expected public_ips in cloud payload, got %#v", cloudMeta["public_ips"])
+	}
+	if records[0].IP != "10.0.0.5" {
+		t.Fatalf("private IP must stay the record IP, got %s", records[0].IP)
+	}
+	var second map[string]any
+	if err := json.Unmarshal(records[1].PayloadJSON, &second); err != nil {
+		t.Fatal(err)
+	}
+	cloudMeta2, _ := second["cloud"].(map[string]any)
+	if _, ok := cloudMeta2["public_ips"]; ok {
+		t.Fatalf("expected public_ips omitted when empty, got %#v", cloudMeta2)
+	}
+}
+
 func TestParseCloudTargetAndProviderErrors(t *testing.T) {
 	provider, region, err := ParseCloudTarget(" Aliyun:cn-hangzhou ")
 	if err != nil || provider != ProviderAliyun || region != "cn-hangzhou" {
