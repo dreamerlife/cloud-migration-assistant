@@ -226,6 +226,11 @@ public class CollectTaskReportService {
             if (item.skipHost()) {
                 continue;
             }
+            if (item.source() == HostSource.AGENT
+                    && hosts.isDeletionTombstoned(tenantId, projectId, item.ip(), item.hostname(), now)) {
+                log.info("ignore agent report for cloud-deleted host {} ({})", item.hostname(), item.ip());
+                continue;
+            }
             UUID hostId = hosts.saveHost(tenantId, projectId, item.ip(), item.hostname(), item.source(),
                     item.payload(), item.collectedAt());
             if (hostId != null) {
@@ -245,8 +250,10 @@ public class CollectTaskReportService {
     }
 
     /**
-     * 清理本次云同步范围内已不存在的云主机，并去除旧版本因 IP 变化产生的重复主机；存在用户保留数据的主机不清理。
-     * 实例采集失败或快照中没有任何实例时跳过清理，避免把空结果当作云上主机已删除。
+     * 清理本次云同步范围内云上已不存在的云主机，并去除旧版本因 IP 变化产生的重复主机。
+     * 只要主机带有本次厂商/地域的 cloud_api 快照且实例已不在成功快照中，无论是否同时有 Agent/SSH 来源、
+     * 是否存在评估/调整/风险/采样数据，均在事务内连同关联数据一并删除；
+     * 主机仍关联其他厂商/地域的云实例时保留。实例采集失败或快照中没有任何实例时跳过清理，避免误删。
      */
     private void reconcileCloudHosts(UUID tenantId, UUID projectId, CloudScope scope, CleanupResult cleanup,
                                      String taskId) {
@@ -288,11 +295,8 @@ public class CollectTaskReportService {
             } else {
                 keep = false;
             }
-            if (!keep && isCloudApiOnly(record.sources())) {
-                if (hosts.hasRetainedHostData(tenantId, projectId, record.hostId())) {
-                    cleanup.retainedHosts++;
-                    continue;
-                }
+            if (!keep && !hosts.hasCloudPresenceOutsideScope(tenantId, projectId, record.hostId(),
+                    scope.provider, scope.region)) {
                 hosts.deleteHost(tenantId, projectId, record.hostId());
                 cleanup.deletedHosts++;
             }
@@ -339,7 +343,6 @@ public class CollectTaskReportService {
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("taskId", taskId == null ? "" : taskId);
         detail.put("deletedHosts", cleanup.deletedHosts);
-        detail.put("retainedHosts", cleanup.retainedHosts);
         detail.put("deletedResources", cleanup.deletedResources);
         try {
             auditService.record(tenantId, nodeId, projectId, AuditActions.CLOUD_SYNC_RECONCILE,
@@ -356,10 +359,6 @@ public class CollectTaskReportService {
             return false;
         }
         return targetIp.equals(candidate.ip()) && !targetIp.equals(current.ip());
-    }
-
-    private static boolean isCloudApiOnly(List<HostSource> sources) {
-        return sources != null && sources.size() == 1 && sources.get(0) == HostSource.CLOUD_API;
     }
 
     private static String normalizeIp(String ip) {
@@ -379,7 +378,6 @@ public class CollectTaskReportService {
 
     private static final class CleanupResult {
         private int deletedHosts;
-        private int retainedHosts;
         private final Map<String, Integer> deletedResources = new LinkedHashMap<>();
     }
 

@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+### 修复（云同步主机清理）
+
+- 云 API 二次同步时，带该厂商/地域 `cloud_api` 快照的主机只要云端实例已不存在就直接删除，不再要求来源仅为 `cloud_api`，也不再因存在评估、调整、风险或采样数据而保留；删除在事务内级联清理主机快照、中间件识别、指标、连接、Agent 控制记录、评估、调整、风险、采样等全部关联数据，并记录审计删除主机数。
+- 新增 Flyway `V31__host_deletion_tombstone.sql`：删除主机时写入 7 天删除墓碑（`ip:` / `host:` 标识），命中墓碑的残留或补传 Agent 上报被忽略，防止已删除主机被重新创建为仅 Agent 来源主机；云实例重新出现并创建主机时自动清除墓碑，主机仍关联其他厂商/地域云实例时保留。
+- 同步 `docs/database/schema.md`、`docs/database/changelog.md`、`docs/api/endpoints.md`、`docs/protocol/node-v1.md`；补充 `CollectTaskReportServiceTest`、`JdbcHostReportRepositoryTest`、`CloudSyncIT`、`DatabaseIT` 用例。
+
 ### 改进（云资源详情与网络说明）
 
 - 云资源详情改为居中弹窗，长字段自动换行，内容过长时可在弹窗内滚动。

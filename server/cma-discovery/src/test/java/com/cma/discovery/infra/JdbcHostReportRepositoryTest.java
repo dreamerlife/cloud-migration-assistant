@@ -204,29 +204,37 @@ class JdbcHostReportRepositoryTest {
 
     @Test
     void deletesHostAndDependentRowsForCloudReconcile() {
+        when(jdbc.query(contains("select host(ip) as ip, hostname, agent_host_ip"),
+                any(org.springframework.jdbc.core.ResultSetExtractor.class), eq(TENANT), eq(PROJECT), eq(HOST)))
+                .thenReturn(List.of("ip:10.0.0.5", "host:ecs-web"));
+
         repository.deleteHost(TENANT, PROJECT, HOST);
 
+        verify(jdbc).update(contains("delete from host_deletion_tombstone where tenant_id = ? and project_id = ? and expires_at <= ?"),
+                eq(TENANT), eq(PROJECT), any(java.sql.Timestamp.class));
+        verify(jdbc).update(contains("insert into host_deletion_tombstone"), any(UUID.class), eq(TENANT), eq(PROJECT),
+                eq("ip:10.0.0.5"), any(java.sql.Timestamp.class), any(java.sql.Timestamp.class));
+        verify(jdbc).update(contains("insert into host_deletion_tombstone"), any(UUID.class), eq(TENANT), eq(PROJECT),
+                eq("host:ecs-web"), any(java.sql.Timestamp.class), any(java.sql.Timestamp.class));
         verify(jdbc).update(contains("delete from host_snapshot where"), eq(TENANT), eq(HOST));
         verify(jdbc).update(contains("delete from host_middleware where"), eq(TENANT), eq(PROJECT), eq(HOST));
         verify(jdbc).update(contains("delete from metric_gap where"), eq(TENANT), eq(PROJECT), eq(HOST));
         verify(jdbc).update(contains("delete from perf_sampling_binding where"), eq(TENANT), eq(PROJECT), eq(HOST));
+        verify(jdbc).update(contains("delete from perf_sampling where"), eq(TENANT), eq(PROJECT), eq(HOST));
+        verify(jdbc).update(contains("delete from assessment_auto where"), eq(TENANT), eq(HOST));
+        verify(jdbc).update(contains("delete from assessment_override where"), eq(TENANT), eq(HOST));
+        verify(jdbc).update(contains("delete from inventory_adjustment where"), eq(TENANT), eq(PROJECT), eq(HOST));
+        verify(jdbc).update(contains("delete from risk where"), eq(TENANT), eq(PROJECT), eq(HOST));
         verify(jdbc).update(contains("delete from metric_1m where"), eq(TENANT), eq(HOST));
         verify(jdbc).update(contains("delete from host where"), eq(TENANT), eq(PROJECT), eq(HOST));
-        // 用户数据不随云同步自动清理删除
-        verify(jdbc, never()).update(contains("delete from perf_sampling where"), any(Object[].class));
-        verify(jdbc, never()).update(contains("delete from assessment_override"), any(Object[].class));
-        verify(jdbc, never()).update(contains("delete from assessment_auto"), any(Object[].class));
-        verify(jdbc, never()).update(contains("delete from risk"), any(Object[].class));
-        verify(jdbc, never()).update(contains("update inventory_adjustment set host_id = null"),
-                any(Object[].class));
     }
 
     @Test
-    void reportsRetainedUserDataForStaleCloudHost() {
-        when(jdbc.queryForObject(contains("select exists"), eq(Boolean.class), any(Object[].class)))
-                .thenReturn(true);
+    void detectsDeletionTombstoneForAgentReport() {
+        when(jdbc.queryForObject(contains("from host_deletion_tombstone"), eq(Boolean.class),
+                any(Object[].class))).thenReturn(true);
 
-        assertTrue(repository.hasRetainedHostData(TENANT, PROJECT, HOST));
+        assertTrue(repository.isDeletionTombstoned(TENANT, PROJECT, "10.0.0.5", "ECS-WEB.Example.com.", NOW));
     }
 
     @Test

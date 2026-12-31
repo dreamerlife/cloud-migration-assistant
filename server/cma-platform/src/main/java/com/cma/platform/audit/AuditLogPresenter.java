@@ -316,7 +316,7 @@ public class AuditLogPresenter {
             case AuditActions.CLOUD_SYNC_RECONCILE -> join(List.of(
                     "任务：" + taskName(detail, "taskId", lookups),
                     "删除主机 " + number(detail, "deletedHosts") + " 台",
-                    "保留主机 " + number(detail, "retainedHosts") + " 台",
+                    detail.has("retainedHosts") ? "保留主机 " + number(detail, "retainedHosts") + " 台" : "",
                     "删除资源 " + number(detail, "deletedResources") + " 项"));
             case AuditActions.COLLECT_TASK_RETRY -> join(List.of(
                     "原任务：" + taskName(detail, "retryOf", lookups),
