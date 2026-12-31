@@ -316,7 +316,7 @@ class JdbcHostReportRepositoryTest {
 
     @Test
     void savesConnectionResolvingSourceHostAndMergingDuplicates() {
-        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+        when(jdbc.query(contains("(ip = ?::inet or public_ips @>"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of(HOST));
 
         repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 3306, "java",
@@ -330,7 +330,7 @@ class JdbcHostReportRepositoryTest {
 
     @Test
     void preservesUdpTransportForIpv6Connections() {
-        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+        when(jdbc.query(contains("(ip = ?::inet or public_ips @>"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of(HOST));
 
         repository.saveConnection(TENANT, PROJECT, "2001:db8::1", "2001:db8::2", 53, "svc",
@@ -348,7 +348,7 @@ class JdbcHostReportRepositoryTest {
         repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 0, "java", NOW, NOW, 1, "tcp", List.of());
         verify(jdbc, never()).query(anyString(), any(RowMapper.class), any(Object[].class));
 
-        when(jdbc.query(contains("and ip = ?::inet"), any(RowMapper.class), any(Object[].class)))
+        when(jdbc.query(contains("(ip = ?::inet or public_ips @>"), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());
         repository.saveConnection(TENANT, PROJECT, "10.0.0.5", "10.0.0.9", 3306, "java", NOW, NOW, 1, "tcp", List.of());
         verify(jdbc, never()).update(contains("insert into connection"), any(Object[].class));

@@ -44,7 +44,8 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
     private static final String SUMMARY_SELECT = "select h.id, h.project_id, host(h.ip) as ip, h.hostname,"
             + " h.os_name, h.os_version, h.vcpu, h.mem_gb, h.app_id, a.name as app_name, h.sources, h.flags,"
             + " h.roles, h.field_sources::text as field_sources, h.updated_at,"
-            + " h.agent_status, h.agent_last_seen_at, h.agent_control_at, cloud.raw_status, cloud.collected_at as power_status_at"
+            + " h.agent_status, h.agent_last_seen_at, h.agent_control_at, cloud.raw_status, cloud.collected_at as power_status_at,"
+            + " (select array_agg(host(pub)) from unnest(h.public_ips) pub) as public_ips"
             + " from host h left join application a on a.id = h.app_id and a.tenant_id = h.tenant_id"
             + LATEST_CLOUD;
     private static final String COUNT_SELECT = "select count(*) from host h";
@@ -204,7 +205,8 @@ public class JdbcHostQueryRepository implements HostQueryRepository {
                 instant(rs.getTimestamp("agent_last_seen_at")),
                 instant(rs.getTimestamp("agent_control_at")),
                 HostPowerStatus.fromCloud(rs.getString("raw_status")),
-                instant(rs.getTimestamp("power_status_at")));
+                instant(rs.getTimestamp("power_status_at")),
+                readStringArray(rs, "public_ips"));
     }
 
     private static List<String> readStringArray(ResultSet rs, String column) throws SQLException {

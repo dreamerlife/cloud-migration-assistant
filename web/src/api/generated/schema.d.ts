@@ -1603,6 +1603,7 @@ export interface components {
             powerStatus?: "running" | "stopped" | "starting" | "stopping" | "restarting" | "creating" | "error" | "unknown" | "none";
             /** Format: date-time */
             powerStatusAt?: string;
+            publicIps?: string[];
         };
         ApiResponseDetailResponse: {
             /** Format: int32 */
