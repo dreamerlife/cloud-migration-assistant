@@ -742,6 +742,35 @@ class AgentInstallIT extends IntegrationTestBase {
     }
 
     @Test
+    void agentReportViaPublicIpMergesIntoCloudHostAndTracksStatus() throws Exception {
+        Account manager = account("agent-public-ip");
+        String projectId = createProject(manager, "Agent 公网合并项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "agent-public-ip-engineer");
+        String nodeId = registerNode(projectId, engineer, "collect");
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        UUID tenant = manager.tenantId();
+        UUID project = UUID.fromString(projectId);
+
+        // 云同步主机：私网 IP 身份 + 云侧公网地址
+        seedHost(tenant, projectId, "10.0.2.10", "ecs-cloud", "CentOS", "7.9", false);
+        TenantContext.runAs(tenant.toString(), null, () -> jdbc.update(
+                "update host set sources = '{cloud_api}', public_ips = '{47.2.3.4}'::inet[]"
+                        + " where project_id = ? and ip = '10.0.2.10'::inet", project));
+
+        // Agent 以公网 IP 上报 → 合并到同一主机，状态落在私网 IP 主机上
+        sendAgentHost(node, 1, "47.2.3.4", "ecs-cloud");
+        assertEquals(1, countRows("host", "project_id = ?", project));
+        Map<String, Object> host = hostAgentRow(tenant, project, "10.0.2.10");
+        assertEquals("installed", host.get("agent_status"));
+        assertTrue(String.valueOf(host.get("sources")).contains("agent"));
+        assertTrue(String.valueOf(host.get("sources")).contains("cloud_api"));
+        JsonNode summary = call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/hosts?keyword=10.0.2.10",
+                engineer.token(), null).getBody().path("data").path("items").get(0);
+        assertEquals(List.of("47.2.3.4"), textList(summary.path("publicIps")));
+    }
+
+    @Test
     void hostAgentStatusTracksLifecycleWithoutChangingSourcesAndRejectsUninstalledControl() throws Exception {
         Account manager = account("agent-status");
         String projectId = createProject(manager, "Agent 状态项目");

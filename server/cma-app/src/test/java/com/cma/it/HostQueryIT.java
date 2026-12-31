@@ -139,6 +139,38 @@ class HostQueryIT extends IntegrationTestBase {
     }
 
     @Test
+    void listAndDetailExposeCloudPublicIps() {
+        Account manager = account("host-public-ips");
+        String project = createProject(manager, "公网地址展示");
+        UUID tenant = manager.tenantId();
+        UUID projectId = UUID.fromString(project);
+        UUID host = insertHost(tenant, projectId, "ecs-pub", "10.2.0.5", "linux", 2, 4, null,
+                "{cloud_api}", "{}", "{}", "{}");
+        insertHost(tenant, projectId, "ecs-priv", "10.2.0.6", "linux", 2, 4, null, "{ssh}", "{}", "{}", "{}");
+        TenantContext.runAs(tenant.toString(), null, () -> jdbc.update(
+                "update host set public_ips = '{47.3.4.5,47.3.4.6}'::inet[] where id = ?", host));
+
+        JsonNode page = call(HttpMethod.GET, hostsPath(project) + "?keyword=ecs-pub", manager.token(), null)
+                .getBody().path("data");
+        assertEquals(1, page.path("total").asInt());
+        JsonNode row = page.path("items").get(0);
+        assertEquals(List.of("47.3.4.5", "47.3.4.6"), ipList(row.path("publicIps")));
+        JsonNode detail = call(HttpMethod.GET, hostsPath(project) + "/" + host, manager.token(), null)
+                .getBody().path("data").path("host");
+        assertEquals(row.path("publicIps"), detail.path("publicIps"));
+
+        JsonNode priv = call(HttpMethod.GET, hostsPath(project) + "?keyword=ecs-priv", manager.token(), null)
+                .getBody().path("data").path("items").get(0);
+        assertTrue(priv.path("publicIps").isEmpty());
+    }
+
+    private static List<String> ipList(JsonNode array) {
+        return java.util.stream.StreamSupport.stream(array.spliterator(), false)
+                .map(JsonNode::asText)
+                .toList();
+    }
+
+    @Test
     void filtersCurrentCloudAndAgentStatusIndependentlyAcrossPages() {
         Account manager = account("host-status");
         String project = createProject(manager, "主机状态");

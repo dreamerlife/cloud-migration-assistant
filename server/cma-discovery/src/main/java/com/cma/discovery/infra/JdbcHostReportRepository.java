@@ -42,7 +42,8 @@ public class JdbcHostReportRepository implements HostReportRepository {
 
     private static final int MAX_PROCESS_LENGTH = 128;
     private static final String HOST_SELECT = "select id, host(ip) as ip, hostname, os_name, os_version, vcpu,"
-            + " mem_gb, sources, field_sources::text as field_sources, public_ips::text[] as public_ips from host";
+            + " mem_gb, sources, field_sources::text as field_sources,"
+            + " (select array_agg(host(pub)) from unnest(host.public_ips) pub) as public_ips from host";
     private static final String HOST_INSERT = "insert into host (id, tenant_id, project_id, ip, hostname, os_name,"
             + " os_version, vcpu, mem_gb, sources, field_sources, public_ips, updated_at)"
             + " values (?, ?, ?, nullif(?, '')::inet, ?, ?, ?, ?, ?, ?::varchar(16)[], ?::jsonb, ?::inet[], now())"
@@ -273,10 +274,11 @@ public class JdbcHostReportRepository implements HostReportRepository {
             return;
         }
         List<UUID> hosts = jdbc.query(
-                "select id from host where tenant_id = ? and project_id = ? and ip = ?::inet"
+                "select id from host where tenant_id = ? and project_id = ?"
+                        + " and (ip = ?::inet or public_ips @> array[?::inet])"
                         + " order by updated_at desc limit 1",
                 (rs, rowNum) -> rs.getObject(1, UUID.class),
-                tenantId, projectId, normalizedSrc);
+                tenantId, projectId, normalizedSrc, normalizedSrc);
         if (hosts.isEmpty()) {
             return;
         }

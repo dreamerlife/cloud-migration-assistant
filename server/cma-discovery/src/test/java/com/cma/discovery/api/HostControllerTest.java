@@ -58,7 +58,7 @@ class HostControllerTest {
     private HostSummary summary() {
         return new HostSummary(HOST, PROJECT, "10.0.0.5", "db-01", "centos", "7.9", 4, 8, APP, "核心系统",
                 List.of("ssh", "agent"), List.of("闲置"), List.of("database"), Map.of("os_name", "ssh"), NOW,
-                "installed", NOW, null, HostPowerStatus.STOPPED, NOW);
+                "installed", NOW, null, HostPowerStatus.STOPPED, NOW, List.of("47.1.2.3"));
     }
 
     @Test
@@ -80,6 +80,7 @@ class HostControllerTest {
         assertEquals("核心系统", item.appName());
         assertEquals(List.of("ssh", "agent"), item.sources());
         assertEquals("ssh", item.fieldSources().get("os_name"));
+        assertEquals(List.of("47.1.2.3"), item.publicIps());
     }
 
     @Test

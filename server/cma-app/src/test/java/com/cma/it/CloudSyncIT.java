@@ -854,6 +854,57 @@ class CloudSyncIT extends IntegrationTestBase {
         assertEquals(40901, call(HttpMethod.POST, path, engineer.token(), body).getBody().path("code").asInt());
     }
 
+    @Test
+    void publicIpCollectionMergesIntoCloudSyncedHost() throws Exception {
+        Account manager = account("cloud-public-ip");
+        String projectId = createProject(manager, "公网合并项目");
+        Account engineer = member(manager, projectId, "ENGINEER", "cloud-public-ip-engineer");
+        String nodeId = registerNode(projectId, engineer);
+        FakeNode node = new FakeNode(manager.tenantId(), UUID.fromString(projectId), nodeId);
+        node.connect();
+        saveCredential(projectId, engineer, nodeId, "ali-ro", "cloud_ak_sk", AK_MARKER, SK_MARKER);
+        UUID projectUuid = UUID.fromString(projectId);
+
+        ResponseEntity<JsonNode> triggered = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/cloud-sync",
+                engineer.token(), triggerBody(nodeId, "aliyun", List.of("cn-hangzhou"), "ali-ro", 14));
+        assertEquals(HttpStatus.OK, triggered.getStatusCode(), String.valueOf(triggered.getBody()));
+
+        String payload = "{\"system\":{\"hostname\":\"ecs-pub\",\"os_name\":\"Alibaba Cloud Linux\"},"
+                + "\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592},"
+                + "\"cloud\":{\"provider\":\"aliyun\",\"region\":\"cn-hangzhou\",\"instance_id\":\"i-pub\","
+                + "\"public_ips\":[\"47.1.2.3\"]}}";
+        sendHostBatch(node, 1, cloudRecord("10.50.0.10", "ecs-pub", payload));
+
+        // 公网 IP 的 SSH 采集 → 合并到云同步主机，私网 IP 保持身份，字段按优先级取主机内采集值
+        HostRecord ssh = HostRecord.newBuilder().setIp("47.1.2.3").setHostname("ecs-pub").setSource("ssh")
+                .setPayloadJson(ByteString.copyFromUtf8("{\"system\":{\"hostname\":\"ecs-pub\",\"os_name\":\"Ubuntu\","
+                        + "\"os_version\":\"22.04\"},\"resources\":{\"vcpu\":8,\"mem_bytes\":17179869184}}"))
+                .setCollectedAt(Instant.now().getEpochSecond()).build();
+        sendHostBatch(node, 2, ssh);
+
+        assertEquals(1, countRows("host", "project_id = ?", projectUuid));
+        Map<String, Object> host = TenantContext.callAs(manager.tenantId().toString(), null, () -> jdbc.queryForMap(
+                "select host(ip) as ip, sources::text as sources, public_ips::text as public_ips, os_name, vcpu"
+                        + " from host where project_id = ?", projectUuid));
+        assertEquals("10.50.0.10", host.get("ip"));
+        assertTrue(String.valueOf(host.get("sources")).contains("ssh"));
+        assertTrue(String.valueOf(host.get("sources")).contains("cloud_api"));
+        assertEquals("{47.1.2.3}", host.get("public_ips"));
+        assertEquals("Ubuntu", host.get("os_name"));
+        assertEquals(8, host.get("vcpu"));
+
+        JsonNode item = call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/hosts?keyword=10.50.0.10",
+                engineer.token(), null).getBody().path("data").path("items").get(0);
+        assertEquals(List.of("47.1.2.3"), textList(item.path("publicIps")));
+
+        // 后续云同步仍按 instance_id 更新同一主机并整体刷新公网地址（换绑）
+        sendHostBatch(node, 3, cloudRecord("10.50.0.10", "ecs-pub", payload.replace("47.1.2.3", "47.9.9.9")));
+        assertEquals(1, countRows("host", "project_id = ?", projectUuid));
+        JsonNode after = call(HttpMethod.GET, "/api/v1/projects/" + projectId + "/hosts?keyword=10.50.0.10",
+                engineer.token(), null).getBody().path("data").path("items").get(0);
+        assertEquals(List.of("47.9.9.9"), textList(after.path("publicIps")));
+    }
+
     private int countRows(String table, String where, Object... args) {
         Integer count = jdbc.queryForObject("select count(*) from " + table + " where " + where, Integer.class, args);
         return count == null ? 0 : count;

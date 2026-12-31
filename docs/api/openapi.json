@@ -4061,6 +4061,12 @@
           "powerStatusAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "publicIps" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
           }
         }
       },
