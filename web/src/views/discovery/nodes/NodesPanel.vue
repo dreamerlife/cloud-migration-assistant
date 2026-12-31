@@ -86,11 +86,11 @@
           </template>
           <el-input v-model="form.grpcAddress" placeholder="host:port" :disabled="!!result" />
         </el-form-item>
-        <el-form-item :error="fieldErrors.agentAdvertiseAddr">
+        <el-form-item v-if="form.mode === 'collect'" :error="fieldErrors.agentAdvertiseAddr">
           <template #label>
             <span class="label-with-tip">
               Agent 接入地址
-              <el-tooltip content="可选。私有化环境填内网可达地址；公网采集填公网 IP 或域名:8443" placement="top">
+              <el-tooltip content="留空自动探测。多网卡或地址映射时，填写目标主机可访问的地址和端口" placement="top">
                 <el-icon class="tip-icon"><IconQuestion /></el-icon>
               </el-tooltip>
             </span>
@@ -98,12 +98,15 @@
           <el-input
             v-model="form.agentAdvertiseAddr"
             maxlength="255"
-            placeholder="10.0.0.9:8443"
+            placeholder="自动探测，如 10.0.0.9:8443"
             :disabled="!!result"
           />
         </el-form-item>
         <el-form-item label="控制台证书">
-          <el-checkbox v-model="form.insecure" :disabled="!!result">跳过校验</el-checkbox>
+          <el-checkbox v-model="form.insecure" :disabled="!!result">节点安装与注册时跳过校验</el-checkbox>
+          <el-checkbox v-if="form.mode === 'collect'" v-model="form.agentInstallInsecure" :disabled="!!result">
+            Linux Agent 批量下载时跳过校验
+          </el-checkbox>
         </el-form-item>
       </el-form>
 
@@ -208,8 +211,9 @@
   const configuredAddress = ref('')
   const result = ref<RegistrationToken | null>(null)
   const fieldErrors = ref<Record<string, string>>({})
-  const form = reactive<{ mode: NodeMode; name: string; grpcAddress: string; agentAdvertiseAddr: string; insecure: boolean }>({
-    mode: 'collect',
+  const form = reactive({
+    agentInstallInsecure: false,
+    mode: 'collect' as NodeMode,
     name: '',
     grpcAddress: '',
     agentAdvertiseAddr: '',
@@ -233,7 +237,7 @@
     const consoleOrigin = typeof window === 'undefined' ? '' : window.location.origin
     const scriptUrl = `${consoleOrigin}/api/v1/public/nodes/install.sh`
     const curlFlags = form.insecure ? '-fsSL -k' : '-fsSL'
-    const advertiseAddr = form.agentAdvertiseAddr.trim()
+    const advertiseAddr = form.mode === 'collect' ? form.agentAdvertiseAddr.trim() : ''
     const lines = [
       `f=$(mktemp) && curl ${curlFlags} ${shellQuote(scriptUrl)} -o "$f" && bash "$f" \\`,
       `  --token ${shellQuote(result.value.token)} \\`,
@@ -245,6 +249,10 @@
       '  --config /etc/cma/node.yaml \\',
       '  --data-dir /var/lib/cma'
     ]
+    if (form.mode === 'collect' && form.agentInstallInsecure) {
+      lines[lines.length - 1] += ' \\'
+      lines.push('  --agent-install-insecure')
+    }
     if (form.insecure) {
       lines[lines.length - 1] += ' \\'
       lines.push('  --insecure')
@@ -259,6 +267,7 @@
     form.grpcAddress = ''
     form.agentAdvertiseAddr = ''
     form.insecure = false
+    form.agentInstallInsecure = false
     fieldErrors.value = {}
     result.value = null
     infoLoaded.value = false
@@ -286,7 +295,7 @@
     const errors: Record<string, string> = {}
     if (!form.name.trim()) errors.name = '请填写节点名称'
     if (!form.grpcAddress.trim()) errors.grpcAddress = '请填写节点接入地址'
-    const advertiseAddr = form.agentAdvertiseAddr.trim()
+    const advertiseAddr = form.mode === 'collect' ? form.agentAdvertiseAddr.trim() : ''
     if (advertiseAddr && !validAgentAdvertiseAddr(advertiseAddr)) {
       errors.agentAdvertiseAddr = '格式不正确，如 10.0.0.9:8443'
     }

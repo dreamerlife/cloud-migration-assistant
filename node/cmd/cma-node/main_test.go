@@ -25,13 +25,14 @@ func TestAgentInstallConsoleURLUsesConsoleHostWithoutGRPCPort(t *testing.T) {
 	}
 }
 
-func TestAgentInstallServerAddrPrefersExplicitConfig(t *testing.T) {
-	cfg := &config.Config{ConsoleAddr: "console.example.com:9090", AgentServerAddr: "172.31.39.182:8443"}
-	if got := agentInstallServerAddr(cfg); got != "172.31.39.182:8443" {
-		t.Fatalf("agentInstallServerAddr explicit = %q", got)
+func TestAgentInstallationUsesAdvertisedAddressOnly(t *testing.T) {
+	cfg := &config.Config{ConsoleAddr: "console.example.com:9090"}
+	if got := agentInstallOptions(cfg, nil).ServerAddr; got != "" {
+		t.Fatalf("unexpected fallback to console: %s", got)
 	}
-	if got := agentInstallServerAddr(&config.Config{ConsoleAddr: "console.example.com:9090"}); got != "console.example.com:8443" {
-		t.Fatalf("agentInstallServerAddr fallback = %q", got)
+	cfg.AgentAdvertiseAddr = "node.internal:9443"
+	if got := agentInstallOptions(cfg, nil).ServerAddr; got != cfg.AgentAdvertiseAddr {
+		t.Fatalf("installed address = %q", got)
 	}
 }
 

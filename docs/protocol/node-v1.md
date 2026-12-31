@@ -215,7 +215,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 | version | `string` | 3 | — |
 | protocols | `repeated string` | 4 | — |
 | supports_sampling | `bool` | 5 | 节点声明支持逐主机授权采样，缺省关闭 |
-| agent_advertise_addr | `optional string` | 6 | 节点显式配置的 Agent 接入可达地址 `host:port`（内网 VIP / NAT / 公网 IP:8443），控制台校验格式后持久化并供一键安装命令按节点预填；未配置或旧节点不上报（空值不报错，保留控制台已有值） |
+| agent_advertise_addr | `optional string` | 6 | 节点显式指定或自动探测、与批量安装共用的 Agent 接入地址 `host:port`（内网 VIP / NAT / 公网 IP:8443），控制台校验格式后持久化并供一键安装命令按节点预填；未配置或旧节点不上报（空值不报错，保留控制台已有值） |
 
 ### Welcome
 

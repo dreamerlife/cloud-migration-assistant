@@ -4,7 +4,7 @@
 set -euo pipefail
 
 usage() {
-  echo "用法：install.sh --token <令牌> --console <控制台地址> --name <节点名称> --mode <collect|migrate> [--grpc-addr <host:port>] [--agent-advertise-addr <host:port>] [--config <路径>] [--data-dir <目录>] [--proxy <代理>] [--insecure]" >&2
+  echo "用法：install.sh --token <令牌> --console <控制台地址> --name <节点名称> --mode <collect|migrate> [--grpc-addr <host:port>] [--agent-advertise-addr <host:port>] [--agent-install-insecure] [--config <路径>] [--data-dir <目录>] [--proxy <代理>] [--insecure]" >&2
 }
 
 require_value() {
@@ -19,6 +19,7 @@ TOKEN=""
 CONSOLE=""
 GRPC_ADDR=""
 AGENT_ADVERTISE_ADDR=""
+AGENT_INSTALL_INSECURE=0
 NAME=""
 MODE="collect"
 CONFIG="/etc/cma/node.yaml"
@@ -47,6 +48,10 @@ while [ "$#" -gt 0 ]; do
       require_value "$@"
       AGENT_ADVERTISE_ADDR="$2"
       shift 2
+      ;;
+    --agent-install-insecure)
+      AGENT_INSTALL_INSECURE=1
+      shift
       ;;
     --name)
       require_value "$@"
@@ -180,11 +185,14 @@ if [ ! -d "$INSTALL_DIR" ]; then
 fi
 as_root install -m 0755 "$TMP_DIR/cma-node" "$INSTALL_DIR/cma-node"
 
-REGISTER_ARGS=(register --token "$TOKEN" --console "$CONSOLE" --name "$NAME" --config "$CONFIG" --data-dir "$DATA_DIR")
+REGISTER_ARGS=(register --mode "$MODE" --token "$TOKEN" --console "$CONSOLE" --name "$NAME" --config "$CONFIG" --data-dir "$DATA_DIR")
 if [ -n "$GRPC_ADDR" ]; then
   REGISTER_ARGS+=(--grpc-addr "$GRPC_ADDR")
 fi
-if [ -n "$AGENT_ADVERTISE_ADDR" ]; then
+if [ "$MODE" = collect ] && [ "$AGENT_INSTALL_INSECURE" -eq 1 ]; then
+  REGISTER_ARGS+=(--agent-install-insecure)
+fi
+if [ "$MODE" = collect ] && [ -n "$AGENT_ADVERTISE_ADDR" ]; then
   REGISTER_ARGS+=(--agent-advertise-addr "$AGENT_ADVERTISE_ADDR")
 fi
 if [ -n "$PROXY" ]; then
