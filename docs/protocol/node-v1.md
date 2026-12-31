@@ -319,7 +319,7 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 **主机来源枚举与合并规则（T2-08，D-04 / 架构 6.4）**：
 
 - 来源统一枚举与字段取值优先级（数值越小优先级越高）：`agent`（1）> `ssh` / `winrm`（2，无代理）> `cloud_api`（3）> `import`（4）。
-- 匹配合并：云 API 主机优先按 payload `cloud.provider + cloud.region + cloud.instance_id` 匹配已有主机（云端修改 VPC/IP/主机名后仍更新同一记录，并刷新 IP、主机名、OS、规格等已有字段），未命中再回退按 IP 匹配；其余来源及无实例身份的云记录在同一项目内按 IP 合并，IP 为空（或非 IP 字面量）按主机名匹配（主机名大小写不敏感，统一小写并去掉末尾点）。先以无 IP 主机名入库的记录（如导入清单）在后续带 IP 的同名记录到达时补齐 IP，合并为同一条主机记录；目标 IP 已被项目内其他主机占用时保留现有主机原 IP 并记录告警（不因唯一约束冲突回滚整批上报）；不同项目或不同租户互不影响。
+- 匹配合并：云 API 主机优先按 payload `cloud.provider + cloud.region + cloud.instance_id` 匹配已有主机（云端修改 VPC/IP/主机名后仍更新同一记录，并刷新 IP、主机名、OS、规格等已有字段），未命中再回退按 IP 精确匹配，仍未命中时按云侧公网地址（`host.public_ips`）辅助匹配（命中时私网 IP 保持主机身份，公网目标地址仅记入快照）；其余来源及无实例身份的云记录在同一项目内按 IP 精确 → 公网地址 → 主机名顺序合并，IP 为空（或非 IP 字面量）按主机名匹配（主机名大小写不敏感，统一小写并去掉末尾点）。先以无 IP 主机名入库的记录（如导入清单）在后续带 IP 的同名记录到达时补齐 IP，合并为同一条主机记录；目标 IP 已被项目内其他主机占用时保留现有主机原 IP 并记录告警（不因唯一约束冲突回滚整批上报）；同一公网地址挂在多台主机时取最近更新的一台并记录告警；不同项目或不同租户互不影响。
 - 云侧公网地址：实例记录 `cloud.public_ips`（字符串数组，可选）携带该实例的 EIP 与固定公网 IP（四云实例采集均已包含），为空时省略该键。控制台仅以 `cloud_api` 快照整体刷新 `host.public_ips`（键缺失保持原值以兼容旧节点，空数组表示已解绑并清空），其余来源不修改；该列只读，用于跨网采集匹配与清单展示，`host.ip` 仍以私网 IP 为主身份。
 - 字段映射：`hostname` ← `system.hostname`（缺失时取 `HostRecord.hostname`）、`os_name` ← `system.os_name`、`os_version` ← `system.os_version`、`vcpu` ← `resources.vcpu`、`mem_gb` ← `resources.mem_bytes` 按 GiB 四舍五入（至少 1）；`ip` 取记录 IP。未采集字段不覆盖已有值。
 - 冲突与重复：高优先级来源覆盖低优先级来源并更新 `host.field_sources[field]`；低优先级来源不覆盖已有高优先级字段，但仍记入 `host.sources` 并保存原始快照；同来源再次采集刷新字段值；字段为空时由任意来源补齐；同一优先级的不同来源保持已有取值。`host_snapshot` 保留每个来源每次上报的原始 `payload`（`source` / `collected_at` / `payload`）。
