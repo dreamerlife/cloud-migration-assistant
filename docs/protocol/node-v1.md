@@ -94,7 +94,7 @@ Agent ── AgentReport(instance_id, control_result) ──► 采集节点（�
 - **连接**：Linux TCP（`/proc/net/tcp{,6}` + `sock_diag` + eBPF 短连接）与已连接状态的 UDP（`/proc/net/udp{,6}`）；`process` 为进程名、`process_args` 为 `/proc/<pid>/cmdline` 启动参数，`protocol` 为 `tcp` / `tcp6` / `udp` / `udp6`；进程信息由 eBPF 事件的进程 ID（tgid）或 socket inode 反查 `/proc/<pid>/fd` 得到。
 - **配置项**：`host_payload_json` 按平台复用 Linux 或 Windows 的采集 payload 合同（PRD 3.2.1 六类配置项），`source = agent`；由 Agent 本机经同一只读白名单执行并解析，缺失命令记入 `gaps`。
 - **远程控制**：`AgentAck.control_action` 取 `stop`（停止采集并退出）或 `uninstall`（停止并清理工作目录/证书与已注册服务）；`control_id` 为控制台生成的指令标识（用于去重与结果反馈），`instance_id` 为指令绑定的 Agent 安装实例（`AgentReport.instance_id`；重新安装后生成新值），`issued_at` / `expires_at` 为有效期（默认 120 秒）。Agent 仅执行目标实例匹配、未过期且未执行过的指令，执行后经 `AgentReport.control_result` 回传结果；过期指令回传失败原因且不执行。
-- **Windows**：原生 x86_64 Agent 上报 `poll`、`fallback=true`、`windows_no_ebpf`。TCP 取自系统连接表。UDP 由已有的安全审计事件 5156 与本机端点及 PID 核对，未观测到有效远端时报告 `gaps[].item=udp_remote`，不伪造远端。入库按传输协议将 `udp6` 归为 `udp`。配置沿用 Windows 字段，来源为 `agent`，进程用户不可用记 `process_owner`。
+- **Windows**：原生 x86_64 Agent 上报 `poll`、`fallback=true`、`windows_no_ebpf`。TCP 取自系统连接表。UDP 由已有的安全审计事件 5156 与本机端点及 PID 核对，未观测到有效远端时报告 `gaps[].item=udp_remote`，不伪造远端。入库按传输协议将 `udp6` 归为 `udp`。配置沿用 Windows 字段，来源为 `agent`。系统、进程、TCP 和 UDP 等字段可独立上报，查询超时保留成功项。进程用户不可用记 `process_owner`，系统、TCP、UDP 查询缺失分别记 `os`、`tcp`、`udp`。TCP 状态兼容数字枚举和文本，`2` 与 `Listen` 均为监听。
 
 ### Agent 安装流程（T3-02）
 
@@ -130,7 +130,8 @@ Agent 写入 agent.crt/agent.key 后 ── mTLS AgentService.Report（CN 必须
 - 采集节点 `AgentService` 监听 `agent_listen`（默认 `:8443`），TLS 配置为 `VerifyClientCertIfGiven`：`Enroll` 允许不带客户端证书，`Report` 在处理器内强制要求已校验的客户端证书（CN 必须以 `agent:` 开头且与上报 `host_ip` 一致）；无证书、伪造 CA 或过期证书均被拒绝（`UNAUTHENTICATED` 或 TLS 握手失败）。
 - 安装令牌只经 Agent 内存 → 节点内存/mTLS 流 → 控制台，不写节点磁盘与日志；节点在等待控制台响应期间按 `request_id` 关联，超时 15 秒返回 `UNAVAILABLE`。
 - `Report` 数据转发：`host_payload_json` 与 `capabilities` 合并为 `HostBatch(source=agent)`（回退 `mode=poll`/`fallback=true` 时写入 `agent_capabilities` 与 `flags=["依赖不完整"]`，控制台落库 `host.agent_mode/agent_fallback` 与标记）；`connections` 转 `ConnectionBatch`；`metrics` 交给节点侧聚合器（T3-11，按 UTC 分钟桶计算 avg/max、≤5000 点/批，历史样本走 `Backfill` 补采）后经本地队列转发 `MetricBatch`。所有业务消息经节点本地 SQLite 队列分配 `seq > 0`，断连缓存、重连续传。
-- 控制台从 `HostBatch` 中 `source=agent` 的 `HostRecord.ip` 和已认证的采集节点身份记录控制地址与所属节点。公网 IP 匹配到云主机后，主机仍保留私网 IP。下发前核对上报地址仍属于该主机，按上报原文匹配节点上的实例。升级后运行中的 Agent 下次主机上报即自动建立绑定，默认配置采集周期为 5 分钟，无需重装或重签证书。尚未建立绑定时拒绝下发。
+- 控制台从 `HostBatch` 中 `source=agent` 的 `HostRecord.ip` 和已认证的采集节点身份记录控制地址与所属节点。公网 IP 匹配到云主机后，主机仍保留私网 IP。下发前核对上报地址仍属于该主机，按上报原文匹配节点上的实例。尚未建立绑定时拒绝下发。
+- 运行中的已安装 Agent 也可通过 `MetricBatch` 补齐或更新控制绑定。按租户和项目先匹配主 IP，再匹配唯一的云侧公网 IP。仅使用 `source=agent`、无 `sampling_id` 且时间在服务端当前时间前 120 秒至后 60 秒的开区间内的指标，每批每台主机只采用最新有效时间。指标不产生主机快照，不更新配置上报时间或安装状态。控制绑定无需重装或重签证书。
 - `AgentAck.control_action` 支持节点向指定 `host_ip` 下发 `stop` / `uninstall`（`QueueControl`）：控制台 `POST /projects/{projectId}/agents/control` 生成 `control_id` 与有效期（默认 120 秒）后，经 `ConsoleMessage.agent_control_request` 仅下发到绑定的在线采集节点；节点只对当前活跃（90 秒内有上报）的 Agent 实例绑定并保留待执行指令，Agent 下一次上报的 Ack 返回并携带 `control_id` / `instance_id` / `expires_at`。实例变化（重新安装）、指令过期或被同主机新指令覆盖时旧指令失效且不会作用于新实例。`stop` 停止采集并禁用服务，`uninstall` 清理服务单元、配置目录（证书/私钥/令牌）、`install-*` 回滚备份、工作目录与程序目录后退出；Agent 通过 `AgentReport.control_result` 回传执行结果，采集节点转发 `NodeMessage.agent_control_result`（`seq > 0`）由控制台按租户、项目、指令、采集节点及上报地址核对后记录；指令下发成功仅记为 `issued`，不等于执行成功。
 - 信任根：Agent 通过控制台 `GET /api/v1/public/agents/ca.crt` 获取 CA 证书（Linux 默认写入 `/etc/cma-agent/ca.crt`，Windows 默认写入 `%ProgramData%\CmaAgent\ca.crt`），用于校验采集节点服务端证书与换证返回的客户端证书链；节点服务端证书沿用节点自身证书（CN=node_id、无 SAN），因此 Agent 按 CA 链校验证书而不做主机名校验。
 

@@ -45,6 +45,11 @@ public interface AgentHostSupportRepository {
                                    Instant collectedAt, Instant at) {
     }
 
+    /** 仅为已安装主机更新控制路由，不将性能指标计作配置快照或安装事件。 */
+    default void recordAgentMetric(UUID tenantId, UUID projectId, UUID hostId, UUID nodeId, String hostIp,
+                                   Instant metricAt) {
+    }
+
     /** 收到 stop / uninstall 成功回执：更新当前 Agent 状态与最近控制时间 */
     default void recordAgentControl(AgentControlRecord request, String status, Instant at) {
     }

@@ -37,7 +37,7 @@ const jobObjectLimitBreakawayOK = 0x00000800
 // Job CPU 硬限按调度周期结算，给跨周期的 5 秒采样留出突发余量。
 const (
 	windowsJobProcesses = 4
-	windowsJobCPUShare  = 0.50
+	windowsJobCPUShare  = cpuGovernorSafety
 )
 
 var (

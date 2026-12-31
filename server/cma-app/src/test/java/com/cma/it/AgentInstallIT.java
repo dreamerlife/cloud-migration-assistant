@@ -16,6 +16,8 @@ import com.cma.node.v1.CredentialStoreRequest;
 import com.cma.node.v1.HostBatch;
 import com.cma.node.v1.HostFailure;
 import com.cma.node.v1.HostRecord;
+import com.cma.node.v1.MetricBatch;
+import com.cma.node.v1.MetricPoint;
 import com.cma.node.v1.NodeMessage;
 import com.cma.node.v1.TaskEvent;
 import com.cma.nodegateway.app.NodeRegistryService;
@@ -772,7 +774,16 @@ class AgentInstallIT extends IntegrationTestBase {
         assertEquals(List.of("47.2.3.4"), textList(summary.path("publicIps")));
 
         String controlPath = "/api/v1/projects/" + projectId + "/agents/control";
-        long seq = 2;
+        // 模拟升级时已经安装、尚无控制路由的主机，只有近期性能点到达。
+        TenantContext.runAs(tenant.toString(), null, () -> jdbc.update(
+                "update host set agent_node_id = null, agent_host_ip = null, agent_reported_at = null"
+                        + " where project_id = ? and id = ?", project, host.get("id")));
+        NodeMessage metrics = NodeMessage.newBuilder().setSeq(2).setMetricBatch(MetricBatch.newBuilder()
+                .addPoints(MetricPoint.newBuilder().setHostIp("47.2.3.4").setMetric("cpu").setSource("agent")
+                        .setTs(Instant.now().minusSeconds(90).getEpochSecond()).setAvg(10).setMax(20))).build();
+        assertTrue(TenantContext.callAs(tenant.toString(), nodeId, () -> nodeRegistry.accept(node.record(), metrics)));
+        assertEquals(host.get("agent_last_seen_at"), hostAgentRow(tenant, project, "10.0.2.10").get("agent_last_seen_at"));
+        long seq = 3;
         for (String action : List.of("stop", "uninstall")) {
             JsonNode control = call(HttpMethod.POST, controlPath, engineer.token(),
                     Map.of("hostId", host.get("id").toString(), "action", action)).getBody().path("data");

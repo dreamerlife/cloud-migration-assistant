@@ -66,17 +66,17 @@ func parsePowerShellBatchOutput(stdout []byte, count int) ([]executor.CommandRes
 	text := strings.ReplaceAll(string(stdout), "\r\n", "\n")
 	lines := strings.Split(text, "\n")
 	pending := -1
+	code := 0
 	frames := 0
 	awaitingCode := false
 	var out strings.Builder
 	for _, line := range lines {
 		if awaitingCode {
-			code, err := strconv.Atoi(strings.TrimSpace(line))
-			if err == nil && pending >= 0 && pending < count {
-				results[pending].ExitCode = code
-			} else {
+			var err error
+			code, err = strconv.Atoi(strings.TrimSpace(line))
+			if err != nil {
 				results[pending].Stderr = []byte("invalid batch exit code")
-				results[pending].ExitCode = 1
+				code = 1
 			}
 			awaitingCode = false
 			out.Reset()
@@ -84,6 +84,7 @@ func parsePowerShellBatchOutput(stdout []byte, count int) ([]executor.CommandRes
 		}
 		if pending >= 0 {
 			if line == batchEndMarker(pending) {
+				results[pending].ExitCode = code
 				results[pending].Stdout = []byte(strings.TrimRight(out.String(), "\n"))
 				frames++
 				pending = -1

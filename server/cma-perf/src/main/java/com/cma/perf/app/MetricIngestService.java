@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -114,7 +115,8 @@ public class MetricIngestService {
         Map<String, UUID> hostIds = hostLookup.resolveHostIdsByIp(tenantId, projectId, hostIps);
         List<MetricRow> rows = new ArrayList<>(valid.size());
         Set<LocalDate> dates = new LinkedHashSet<>();
-        List<AgentObservation> agentObservations = new ArrayList<>();
+        Map<UUID, AgentObservation> agentObservations = new LinkedHashMap<>();
+        Instant now = clock.instant();
         int skippedUnknown = 0;
         Map<Integer, UUID> samplingHostByIndex = new java.util.HashMap<>();
         for (int i = 0; i < samplingIndices.size(); i++) {
@@ -137,8 +139,10 @@ public class MetricIngestService {
             }
             rows.add(new MetricRow(tenantId, hostId, s.metric(), s.ts(), s.avg(), s.max(), source));
             dates.add(LocalDate.ofInstant(s.ts(), ZoneOffset.UTC));
-            if ("agent".equalsIgnoreCase(source)) {
-                agentObservations.add(new AgentObservation(hostId, s.ts()));
+            if (s.samplingId().isBlank() && "agent".equalsIgnoreCase(source)
+                    && s.ts().isAfter(now.minusSeconds(120)) && s.ts().isBefore(now.plusSeconds(60))) {
+                agentObservations.merge(hostId, new AgentObservation(s.hostIp().trim(), s.ts()),
+                        (previous, next) -> next.ts().isAfter(previous.ts()) ? next : previous);
             }
         }
         if (rows.isEmpty()) {
@@ -149,22 +153,19 @@ public class MetricIngestService {
         }
         int written = metricRepository.copyUpsert(rows);
         if (agentMetricObserver != null) {
-            Instant now = clock.instant();
-            for (AgentObservation observation : agentObservations) {
-                if (observation.ts().isAfter(now.minusSeconds(120)) && observation.ts().isBefore(now.plusSeconds(60))) {
-                    try {
-                        agentMetricObserver.onAgentMetrics(tenantId, projectId, observation.hostId(), observation.ts());
-                    } catch (RuntimeException e) {
-                        log.warn("agent metric takeover callback failed for host {}: {}", observation.hostId(),
-                                e.getMessage());
-                    }
+            agentObservations.forEach((hostId, observation) -> {
+                try {
+                    agentMetricObserver.onAgentMetrics(tenantId, projectId, hostId, nodeId,
+                            observation.hostIp(), observation.ts());
+                } catch (RuntimeException e) {
+                    log.warn("agent metric callback failed for host {}: {}", hostId, e.getMessage());
                 }
-            }
+            });
         }
         log.debug("ingested {} metric_1m row(s) from node {} (project={}, unknownHost={}, invalid={})",
                 written, nodeId, projectId, skippedUnknown, skippedInvalid);
         return new MetricIngestResult(samples.size(), written, skippedUnknown, skippedInvalid);
     }
 
-    private record AgentObservation(UUID hostId, Instant ts) {}
+    private record AgentObservation(String hostIp, Instant ts) {}
 }

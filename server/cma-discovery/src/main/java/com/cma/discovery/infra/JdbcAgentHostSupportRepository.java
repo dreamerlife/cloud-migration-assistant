@@ -153,6 +153,20 @@ public class JdbcAgentHostSupportRepository implements AgentHostSupportRepositor
     }
 
     @Override
+    public void recordAgentMetric(UUID tenantId, UUID projectId, UUID hostId, UUID nodeId, String hostIp,
+                                  Instant metricAt) {
+        if (nodeId == null || !IpAddresses.isIpLiteral(hostIp)) {
+            return;
+        }
+        jdbc.update("update host set agent_node_id = ?, agent_host_ip = ?, agent_reported_at = ?"
+                        + " where tenant_id = ? and project_id = ? and id = ? and agent_status = ?"
+                        + " and (ip = ?::inet or public_ips @> array[?::inet])"
+                        + " and (agent_reported_at is null or agent_reported_at < ?)",
+                nodeId, hostIp, Timestamp.from(metricAt), tenantId, projectId, hostId, AgentStatus.INSTALLED,
+                hostIp, hostIp, Timestamp.from(metricAt));
+    }
+
+    @Override
     public void recordAgentControl(AgentControlRecord request, String status, Instant at) {
         if (!AgentStatus.STOPPED.equals(status) && !AgentStatus.UNINSTALLED.equals(status)) {
             return;

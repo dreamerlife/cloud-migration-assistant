@@ -395,9 +395,9 @@ Agent 远程控制指令（B-04，V21）：记录控制台生成的指令标识�
 | agent_status | `varchar(16)` | — | V28 新增；当前 Agent 状态：`installed` / `stopped` / `uninstalled`（与历史来源 `sources` 解耦）；未安装或仅无代理/云 API/导入发现为空，约束 `host_agent_status_check` |
 | agent_last_seen_at | `timestamptz` | — | V28 新增；最近一次收到 Agent 上报（`source=agent`）的时间 |
 | agent_control_at | `timestamptz` | — | V28 新增；最近一次 Agent 停止/卸载成功回执的时间 |
-| agent_node_id | `uuid` | 与 agent_host_ip 同时为空或非空 | V30 新增，接收最近一次 Agent 主机上报的采集节点 |
-| agent_host_ip | `varchar(128)` | — | V30 新增，Agent 上报的 IP 原文，保留 IPv6 文本形式供节点精确匹配。存量记录在下次 Agent 主机上报时自动建立绑定 |
-| agent_reported_at | `timestamptz` | — | V30 新增，Agent 主机上报的采集时间，防止较早的离线补传覆盖新绑定 |
+| agent_node_id | `uuid` | 与 agent_host_ip 同时为空或非空 | V30 新增，接收 Agent 主机上报或近期有效性能点的采集节点 |
+| agent_host_ip | `varchar(128)` | — | V30 新增，Agent 上报的 IP 原文，保留 IPv6 文本形式供节点精确匹配。已安装主机可由下一次 Agent 主机上报或近期有效性能点自动建立绑定 |
+| agent_reported_at | `timestamptz` | — | V30 新增，控制绑定对应的主机采集时间或指标分钟时间，防止较早的离线补传覆盖新绑定 |
 | public_ips | `inet[]` | not null default '{}' | V29 新增；云侧公网地址集合（EIP/固定公网 IP），仅云 API 同步整体刷新（键缺失保持原值、空数组清空），只读；用于跨网采集辅助匹配与清单展示，`host.ip` 仍以私网 IP 为主身份 |
 | updated_at | `timestamptz` | not null default now() | — |
 | （约束） | `unique (project_id, ip)` | — | — |

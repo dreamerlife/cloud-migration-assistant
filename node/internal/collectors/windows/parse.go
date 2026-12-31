@@ -25,12 +25,20 @@ type collectState struct {
 }
 
 func (s *collectState) run(command string) (executor.CommandResult, error) {
+	if err := s.ctx.Err(); err != nil {
+		return executor.CommandResult{}, err
+	}
 	if s.batch != nil {
 		if res, ok := s.batch[command]; ok {
 			return res, nil
 		}
+		return executor.CommandResult{ExitCode: 1}, nil
 	}
-	return s.exec.Run(s.ctx, command, false)
+	result, err := s.exec.Run(s.ctx, command, false)
+	if err != nil && s.payload.Source == "agent" && s.ctx.Err() == nil {
+		return executor.CommandResult{ExitCode: 1}, nil
+	}
+	return result, err
 }
 
 func (s *collectState) gap(item, reason string) {
@@ -70,7 +78,7 @@ func decodeList[T any](data []byte) ([]T, error) {
 	return []T{one}, nil
 }
 
-// Collect 执行 Windows 无代理采集：只经受控 CommandRunner 执行白名单 PowerShell 命令，输出统一 JSON。
+// Collect 通过受控 CommandRunner 读取 Windows 配置，Agent 与 WinRM 输出统一 JSON。
 func (c *Collector) Collect(ctx context.Context, req executor.Request, session executor.Session,
 	exec executor.CommandRunner) (executor.CollectResult, error) {
 	if exec == nil {
@@ -80,14 +88,20 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 	source := c.opts.Source
 	payload := &Payload{SchemaVersion: SchemaVersion, CollectedAt: now.Format(time.RFC3339), Source: source}
 	// 执行器支持批量时，一轮配置采集合并为少量 PowerShell 调用（本机 Agent），
-	// 避免为空闲的兜底查询（时区回退、Get-Volume）额外启动进程；批量失败时回退逐条执行。
+	// 收到部分结果时仅使用完整项。只有执行器完全不支持本轮批量执行时才逐条执行。
 	var batch map[string]executor.CommandResult
 	if runner, ok := exec.(executor.BatchCommandRunner); ok {
-		if results, err := runner.RunBatch(ctx, ConfigCommands()); err == nil {
-			batch = results
-		} else {
-			c.opts.Logf("windows: batch config commands failed, falling back to individual commands: %v", err)
+		results, err := runner.RunBatch(ctx, ConfigCommands())
+		if ctx.Err() != nil {
+			return executor.CollectResult{}, ctx.Err()
 		}
+		if err != nil && results == nil && source == "agent" {
+			return executor.CollectResult{}, err
+		}
+		if err != nil {
+			c.opts.Logf("windows: batch config incomplete: %v", err)
+		}
+		batch = results
 	}
 	state := &collectState{ctx: ctx, exec: exec, batch: batch, payload: payload, now: now, processNames: map[int]string{}}
 
@@ -119,7 +133,7 @@ func (c *Collector) Collect(ctx context.Context, req executor.Request, session e
 	return executor.CollectResult{Hosts: []executor.HostRecord{host}, Connections: connections}, nil
 }
 
-func collectSystem(s *collectState) error {
+func collectOS(s *collectState) error {
 	osRes, err := s.run(CmdOS)
 	if err != nil {
 		return err
@@ -145,7 +159,16 @@ func collectSystem(s *collectState) error {
 	s.payload.System.OSID = "windows"
 	s.payload.System.Kernel = osInfo.BuildNumber
 	s.payload.System.Arch = normalizeArch(osInfo.OSArchitecture)
+	return nil
+}
 
+func collectSystem(s *collectState) error {
+	if err := collectOS(s); err != nil {
+		if s.payload.Source != "agent" || s.ctx.Err() != nil {
+			return err
+		}
+		s.gap("os", "操作系统信息不可用")
+	}
 	csRes, err := s.run(CmdComputerSystem)
 	if err != nil {
 		return err
@@ -475,6 +498,17 @@ func collectSoftware(s *collectState) error {
 	return nil
 }
 
+// PowerShell 的 TCP 状态可能是枚举数字，也可能是文本。
+func tcpState(raw json.RawMessage) string {
+	state := strings.ToLower(strings.Trim(string(raw), "\""))
+	names := [...]string{"", "closed", "listen", "synsent", "synreceived", "established",
+		"finwait1", "finwait2", "closewait", "closing", "lastack", "timewait", "deletetcb", "bound"}
+	if n, err := strconv.Atoi(state); err == nil && n > 0 && n < len(names) {
+		return names[n]
+	}
+	return state
+}
+
 func collectNetwork(s *collectState) error {
 	aliasByIndex := map[int]string{}
 	ipRes, err := s.run(CmdIPAddress)
@@ -564,13 +598,15 @@ func collectNetwork(s *collectState) error {
 			LocalPort     int
 			RemoteAddress string
 			RemotePort    int
-			State         string
+			State         json.RawMessage
 			OwningProcess int
 		}](tcpRes.Stdout)
-		if parseErr == nil {
+		tcpOK = parseErr == nil
+		if tcpOK {
 			for _, conn := range connections {
 				process := s.processNames[conn.OwningProcess]
-				if strings.EqualFold(conn.State, "Listen") {
+				state := tcpState(conn.State)
+				if state == "listen" {
 					s.payload.Network.ListeningPorts = append(s.payload.Network.ListeningPorts, ListeningPort{
 						Protocol: "tcp", Address: conn.LocalAddress, Port: conn.LocalPort,
 						Process: process, PID: conn.OwningProcess,
@@ -580,7 +616,7 @@ func collectNetwork(s *collectState) error {
 				s.payload.Network.Connections = append(s.payload.Network.Connections, Connection{
 					Protocol: "tcp", LocalAddress: conn.LocalAddress, LocalPort: conn.LocalPort,
 					RemoteAddress: conn.RemoteAddress, RemotePort: conn.RemotePort,
-					State: strings.ToLower(conn.State), Process: process, PID: conn.OwningProcess,
+					State: state, Process: process, PID: conn.OwningProcess,
 				})
 			}
 		}
@@ -597,7 +633,8 @@ func collectNetwork(s *collectState) error {
 			LocalPort     int
 			OwningProcess int
 		}](udpRes.Stdout)
-		if parseErr == nil {
+		udpOK = parseErr == nil
+		if udpOK {
 			for _, ep := range endpoints {
 				s.payload.Network.ListeningPorts = append(s.payload.Network.ListeningPorts, ListeningPort{
 					Protocol: "udp", Address: ep.LocalAddress, Port: ep.LocalPort,
@@ -606,8 +643,11 @@ func collectNetwork(s *collectState) error {
 			}
 		}
 	}
-	if !tcpOK && !udpOK {
-		s.gap("network_connections", "Get-NetTCPConnection and Get-NetUDPEndpoint failed")
+	if !tcpOK {
+		s.gap("tcp", "TCP 连接与监听端口不可用")
+	}
+	if !udpOK {
+		s.gap("udp", "UDP 端口不可用")
 	}
 	return nil
 }
