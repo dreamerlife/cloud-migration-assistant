@@ -62,6 +62,25 @@ describe('使用说明', () => {
     expect(wrapper.get('article').text()).toContain('性能曲线')
   })
 
+  it('网络图与访问规则区分节点注册、任务长连接和 Agent 接入方向', async () => {
+    const { wrapper } = await openHelp('#network')
+    const article = wrapper.get('article')
+    const diagram = article.get('svg[role="img"]')
+    expect(diagram.get('title').text()).toContain('云迁移助手')
+    expect(diagram.get('desc').text()).toContain('Agent 主动连接采集节点')
+    const rows = article.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
+    expect(rows).toContainEqual(['采集节点', '平台 Web', 'HTTPS 443', expect.stringContaining('注册')])
+    expect(rows).toContainEqual(['采集节点', '平台节点接入地址', 'gRPC 9090（mTLS）', expect.stringContaining('心跳')])
+    expect(rows).toContainEqual(['采集节点', 'Linux 目标主机', 'SSH 22', expect.any(String)])
+    expect(rows).toContainEqual(['采集节点', 'Windows 目标主机', expect.stringMatching(/5985.*5986/), expect.any(String)])
+    expect(rows).toContainEqual(['采集节点', '云厂商 API', 'HTTPS 443', expect.any(String)])
+    expect(rows).toContainEqual(['目标主机', '平台 Web', 'HTTPS 443', expect.stringContaining('下载')])
+    expect(rows).toContainEqual(['目标主机 Agent', '采集节点', expect.stringContaining('8443'), expect.any(String)])
+    expect(rows.some(([source]) => source.startsWith('平台'))).toBe(false)
+    expect(article.text()).toContain('来源限定为采集节点')
+    expect(article.text()).toContain('无需对采集网络或公网开放')
+  })
+
   it('账号章节按管理员身份提供对应入口', async () => {
     const { wrapper, session } = await openHelp('#account')
     expect(wrapper.find('.open-page').exists()).toBe(false)
