@@ -252,6 +252,28 @@ describe('资源清单页', () => {
     wrapper.unmount()
   })
 
+  it('云资源地域按厂商区分同码，中文与编码都可搜索', async () => {
+    cloudSyncApi.listResources.mockResolvedValue([
+      { id: 'a', name: '资源甲', provider: 'aliyun', region: 'ap-southeast-1' },
+      { id: 'b', name: '资源乙', provider: 'huawei', region: 'ap-southeast-1' }
+    ])
+    const { wrapper } = mountView()
+    await flushPromises()
+    await tab(wrapper, '云资源').trigger('click')
+    await flushPromises()
+    const panel = wrapper.getComponent({ name: 'CloudResourcesPanel' })
+    const input = panel.get('input[placeholder="名称、资源 ID 或地域"]')
+    await input.setValue('香港')
+    expect(panel.text()).toContain('资源乙')
+    expect(panel.text()).not.toContain('资源甲')
+    await input.setValue('ap-southeast-1')
+    expect(panel.text()).toContain('资源甲')
+    panel.findAllComponents({ name: 'ElSelect' })[2].vm.$emit('update:modelValue', 'aliyun:ap-southeast-1')
+    await flushPromises()
+    expect(panel.text()).toContain('新加坡')
+    expect(panel.text()).not.toContain('资源乙')
+  })
+
   it('IP 列主从展示云侧公网地址，多个显示 +N', async () => {
     hostApi.list.mockResolvedValue({
       items: [
@@ -470,7 +492,10 @@ describe('资源清单页', () => {
     expect(cloudSyncApi.listResources).toHaveBeenCalledWith('p1', { resourceKind: 'bucket' })
     expect(wrapper.text()).toContain('ctyun-bucket')
     expect(wrapper.text()).toContain('天翼云')
-    expect(wrapper.text()).toContain('200000002401（长沙42）')
+    expect(wrapper.text()).toContain('长沙42')
+    expect(wrapper.text()).toContain('杭州')
+    expect(wrapper.text()).not.toContain('200000002401')
+    expect(wrapper.get('[title="200000002401"]').text()).toBe('长沙42')
     expect(wrapper.text()).toContain('客户导入')
     expect(wrapper.text()).toContain('云 API 同步')
     expect(wrapper.text()).toContain('1,200')

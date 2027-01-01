@@ -199,7 +199,9 @@ describe('采集任务面板', () => {
     expect(dialog.findAllComponents({ name: 'ElOption' }).map(o => o.props('value'))).toEqual(['old', 'second'])
     expect(button(wrapper, '开始同步').attributes('disabled')).toBeDefined()
     expect(dialog.text()).toContain('阿里云')
-    expect(dialog.text()).toContain('cn-beijing')
+    expect(dialog.text()).toContain('北京')
+    expect(dialog.text()).toContain('杭州')
+    expect(dialog.text()).not.toContain('cn-beijing')
     expect(dialog.text()).toContain('30 天')
     select.vm.$emit('update:modelValue', 'second')
     await flushPromises()
@@ -292,6 +294,27 @@ describe('采集任务面板', () => {
     expect(screenText(wrapper)).toContain('生成命令')
     expect(screenText(wrapper)).toContain('win-01')
     expect(taskApi.retry).not.toHaveBeenCalled()
+  })
+
+  it('云任务目标和重试选项显示中文，重试保留原始目标', async () => {
+    const target = 'ctyun:200000002401'
+    const task = cloudTask({ status: 'failed', targets: [target],
+      failures: [{ target, reason: 'credential_invalid', detail: '' }] })
+    credentialApi.list.mockResolvedValue([{ nodeId: task.nodeId, type: 'cloud_ak_sk', alias: 'old' }])
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await button(wrapper, '详情').trigger('click')
+    await flushPromises()
+    expect(screenText(wrapper)).toContain('天翼云 · 长沙42')
+    expect(screenText(wrapper)).toContain('同步失败地域')
+    await button(wrapper, '重试').trigger('click')
+    await flushPromises()
+    const retry = wrapper.getComponent({ name: 'RetryDialog' })
+    expect(retry.text()).toContain('天翼云 · 长沙42')
+    expect(retry.text()).not.toContain(target)
+    await button(wrapper, '确认重试').trigger('click')
+    await flushPromises()
+    expect(taskApi.retry).toHaveBeenCalledWith('p1', task.id, { targets: [target], credentialAlias: 'old' })
   })
 
   it('重试时只提交选中的主机与新凭据', async () => {

@@ -1,8 +1,13 @@
 package com.cma.platform.audit;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -63,6 +68,16 @@ public class AuditLogPresenter {
 
     private static final Map<String, String> CLOUD_LABELS = Map.of(
             "aliyun", "阿里云", "huawei", "华为云", "tencent", "腾讯云", "ctyun", "天翼云");
+
+    private static final JsonNode REGIONS = loadRegions();
+
+    private static JsonNode loadRegions() {
+        try (InputStream input = new ClassPathResource("cloud-regions.json").getInputStream()) {
+            return new ObjectMapper().readTree(input);
+        } catch (IOException e) {
+            throw new UncheckedIOException("无法读取云地域名称", e);
+        }
+    }
 
     private static final Map<String, String> ADMIN_LEVEL_LABELS = Map.of(
             "PLATFORM_ADMIN", "平台管理员", "TENANT_ADMIN", "租户管理员", "NONE", "普通账号");
@@ -243,7 +258,7 @@ public class AuditLogPresenter {
                 String filename = text(detail, "filename");
                 yield filename != null ? "资产清单 " + filename : "资产清单";
             }
-            case AuditActions.CLOUD_SYNC_RECONCILE -> providerRegionLabel(target);
+            case AuditActions.CLOUD_SYNC_RECONCILE -> providerRegionLabel(target, null);
             default -> readableTarget(target);
         };
     }
@@ -308,8 +323,7 @@ public class AuditLogPresenter {
                     "操作：" + label(detail, "action", CONTROL_ACTION_LABELS),
                     "主机 IP：" + orDash(text(detail, "hostIp"))));
             case AuditActions.CLOUD_SYNC -> join(List.of(
-                    "厂商：" + codeLabel(text(detail, "provider"), CLOUD_LABELS),
-                    "地域：" + orDash(text(detail, "regions")),
+                    cloudRegionSummary(detail),
                     "性能周期：" + number(detail, "perfDays") + " 天",
                     "采集节点：" + nodeName(detail, lookups),
                     text(detail, "sourceTaskId") != null ? "原任务：" + taskName(detail, "sourceTaskId", lookups) : ""));
@@ -438,17 +452,39 @@ public class AuditLogPresenter {
         return taskId == null ? "—" : "已删除的采集任务";
     }
 
-    private String providerRegionLabel(String target) {
+    private static String cloudRegionSummary(JsonNode detail) {
+        String provider = text(detail, "provider");
+        String regions = text(detail, "regions");
+        if (regions == null) {
+            return "厂商：" + codeLabel(provider, CLOUD_LABELS);
+        }
+        List<String> labels = new ArrayList<>();
+        for (String region : regions.split(",")) {
+            if (!region.isBlank()) {
+                labels.add(providerRegionLabel(region.trim(), provider));
+            }
+        }
+        return "地域：" + String.join("、", labels);
+    }
+
+    // 同步审计包含 provider:region，历史记录也可能单独存储地域编码。
+    private static String providerRegionLabel(String target, String defaultProvider) {
         if (target == null || target.isBlank()) {
             return "云资源";
         }
         int idx = target.indexOf(':');
-        if (idx < 0) {
-            return "云资源";
+        String provider = idx < 0 ? defaultProvider : target.substring(0, idx).trim();
+        String code = target.substring(idx + 1).trim();
+        if (provider == null || provider.isBlank()) {
+            return code;
         }
-        String provider = CLOUD_LABELS.get(target.substring(0, idx));
-        String region = target.substring(idx + 1).trim();
-        return (provider == null ? "云资源" : provider) + (region.isEmpty() ? "" : " " + region);
+        String name = CLOUD_LABELS.getOrDefault(provider, provider);
+        if (code.isEmpty()) {
+            return name;
+        }
+        String label = REGIONS.path(provider).path(code).asText(
+                REGIONS.path("displayOnly").path(provider).path(code).asText(code));
+        return name + " · " + label;
     }
 
     private String readableTarget(String target) {

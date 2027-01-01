@@ -1,3 +1,4 @@
+import regions from '@/data/cloud-regions.json'
 import { http } from './http'
 import type { components } from './generated/schema'
 
@@ -18,34 +19,35 @@ export const CLOUD_PROVIDER_LABEL: Record<string, string> = Object.fromEntries(
   CLOUD_PROVIDER_OPTIONS.map((item) => [item.value, item.label])
 )
 
-export const CLOUD_REGION_OPTIONS: Record<CloudProvider, { value: string; label: string }[]> = {
-  aliyun: [
-    { value: 'cn-hangzhou', label: 'cn-hangzhou 杭州' },
-    { value: 'cn-shanghai', label: 'cn-shanghai 上海' },
-    { value: 'cn-beijing', label: 'cn-beijing 北京' },
-    { value: 'cn-shenzhen', label: 'cn-shenzhen 深圳' },
-    { value: 'cn-chengdu', label: 'cn-chengdu 成都' },
-    { value: 'cn-hongkong', label: 'cn-hongkong 香港' }
-  ],
-  huawei: [
-    { value: 'cn-north-1', label: 'cn-north-1 北京一' },
-    { value: 'cn-north-4', label: 'cn-north-4 北京四' },
-    { value: 'cn-east-3', label: 'cn-east-3 上海一' },
-    { value: 'cn-south-1', label: 'cn-south-1 广州' },
-    { value: 'cn-southwest-2', label: 'cn-southwest-2 贵阳一' }
-  ],
-  tencent: [
-    { value: 'ap-guangzhou', label: 'ap-guangzhou 广州' },
-    { value: 'ap-shanghai', label: 'ap-shanghai 上海' },
-    { value: 'ap-beijing', label: 'ap-beijing 北京' },
-    { value: 'ap-nanjing', label: 'ap-nanjing 南京' },
-    { value: 'ap-chengdu', label: 'ap-chengdu 成都' },
-    { value: 'ap-hongkong', label: 'ap-hongkong 香港' }
-  ],
-  ctyun: [
-    { value: '200000002401', label: '200000002401 长沙42' },
-    { value: '200000001790', label: '200000001790' }
-  ]
+// 审计与 CSV 在构建时读取同一份目录。旧地域只用于展示，不加入新任务的候选列表。
+const displayOnly: Partial<Record<CloudProvider, Record<string, string>>> = regions.displayOnly
+export const CLOUD_REGION_OPTIONS = Object.fromEntries(
+  CLOUD_PROVIDER_OPTIONS.map(({ value: provider }) => [
+    provider, Object.entries(regions[provider]).map(([value, label]) => ({ value, label }))
+  ])
+) as Record<CloudProvider, { value: string; label: string }[]>
+
+export function cloudRegionLabel(provider?: string, region?: string): string {
+  const raw = region?.trim() ?? ''
+  if (!raw) return '—'
+  if (!provider || !Object.hasOwn(CLOUD_PROVIDER_LABEL, provider)) return raw
+  const key = provider as CloudProvider
+  const code = key === 'aliyun' ? raw.replace(/^oss-/, '') : raw
+  const names: Record<string, string> = regions[key]
+  if (Object.hasOwn(names, code)) return names[code]
+  const extra = displayOnly[key]
+  return extra && Object.hasOwn(extra, code) ? extra[code] : raw
+}
+
+export function cloudTargetLabel(target: string): string {
+  const separator = target.indexOf(':')
+  const provider = target.slice(0, separator)
+  if (separator < 1 || !Object.hasOwn(CLOUD_PROVIDER_LABEL, provider)) return target
+  return CLOUD_PROVIDER_LABEL[provider] + ' · ' + cloudRegionLabel(provider, target.slice(separator + 1))
+}
+
+export function matchesRegion(label: string, code: string, query: string): boolean {
+  return (label + ' ' + code).toLowerCase().includes(query.trim().toLowerCase())
 }
 
 export const CLOUD_SUPPLEMENT_FALLBACK_LABEL: Record<string, string> = {

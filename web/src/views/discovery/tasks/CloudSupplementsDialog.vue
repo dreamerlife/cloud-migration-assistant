@@ -18,7 +18,7 @@
         <template #default="{ row }">{{ providerLabel(row.provider) }}</template>
       </el-table-column>
       <el-table-column label="地域" min-width="120">
-        <template #default="{ row }">{{ row.region || '—' }}</template>
+        <template #default="{ row }"><span :title="row.region">{{ cloudRegionLabel(row.provider, row.region) }}</span></template>
       </el-table-column>
       <el-table-column label="缺失项" min-width="170">
         <template #default="{ row }">{{ row.item || '—' }}</template>
@@ -81,6 +81,7 @@
     CLOUD_PROVIDER_OPTIONS,
     CLOUD_SUPPLEMENT_FALLBACK_LABEL,
     CLOUD_SUPPLEMENT_FALLBACK_TAG,
+    cloudRegionLabel,
     cloudSyncApi,
     type CloudSupplement
   } from '@/api/cloudSync'

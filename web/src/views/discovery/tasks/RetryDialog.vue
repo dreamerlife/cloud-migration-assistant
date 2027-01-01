@@ -11,7 +11,9 @@
           :indeterminate="selected.length > 0 && selected.length < targets.length"
           @change="selected = $event ? [...targets] : []">全选 ({{ selected.length }}/{{ targets.length }})</el-checkbox>
         <el-checkbox-group v-model="selected" class="targets">
-          <el-checkbox v-for="target in targets" :key="target" :value="target">{{ target }}</el-checkbox>
+          <el-checkbox v-for="target in targets" :key="target" :value="target">
+            <span :title="target">{{ task.method === 'cloud_api' ? cloudTargetLabel(target) : target }}</span>
+          </el-checkbox>
         </el-checkbox-group>
       </el-form-item>
     </el-form>
@@ -27,6 +29,7 @@
   import { computed, onMounted, ref } from 'vue'
   import { ElMessage } from 'element-plus/es/components/message/index'
   import { credentialApi, type CredentialInfo } from '@/api/credentials'
+  import { cloudTargetLabel } from '@/api/cloudSync'
   import { taskApi, type CollectTask } from '@/api/collectTasks'
   import { useSession } from '@/stores/session'
 

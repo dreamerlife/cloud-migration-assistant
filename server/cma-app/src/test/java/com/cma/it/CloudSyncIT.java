@@ -859,20 +859,20 @@ class CloudSyncIT extends IntegrationTestBase {
         UUID projectUuid = UUID.fromString(projectId);
 
         ResponseEntity<JsonNode> triggered = call(HttpMethod.POST, "/api/v1/projects/" + projectId + "/cloud-sync",
-                engineer.token(), triggerBody(nodeId, "ctyun", List.of("200000001790"), "ct-ro", 14));
+                engineer.token(), triggerBody(nodeId, "ctyun", List.of("200000002401"), "ct-ro", 14));
         assertEquals(HttpStatus.OK, triggered.getStatusCode(), String.valueOf(triggered.getBody()));
         JsonNode taskData = triggered.getBody().path("data");
         assertEquals("cloud_api", taskData.path("method").asText());
-        assertEquals(List.of("ctyun:200000001790"), textList(taskData.path("targets")));
+        assertEquals(List.of("ctyun:200000002401"), textList(taskData.path("targets")));
         assertEquals(1, node.receivedTasks.size());
-        assertEquals(List.of("ctyun:200000001790"), node.receivedTasks.get(0).getTargetsList());
+        assertEquals(List.of("ctyun:200000002401"), node.receivedTasks.get(0).getTargetsList());
         assertEquals(List.of("cloud_resources", "metrics"), node.receivedTasks.get(0).getItemsList());
         assertEquals(1, countRows("audit_log", "project_id = ? and action = 'CLOUD_SYNC'", projectUuid));
 
         String payload = "{"
                 + "\"system\":{\"hostname\":\"ct-app-1\",\"os_name\":\"CentOS 7.9\"},"
                 + "\"resources\":{\"vcpu\":4,\"mem_bytes\":8589934592},"
-                + "\"cloud\":{\"provider\":\"ctyun\",\"region\":\"200000001790\",\"instance_id\":\"ct-ecs-1\"},"
+                + "\"cloud\":{\"provider\":\"ctyun\",\"region\":\"200000002401\",\"instance_id\":\"ct-ecs-1\"},"
                 + "\"cloud_resources\":{"
                 + "  \"disks\":[{\"id\":\"disk-ct-1\",\"name\":\"data\"}],"
                 + "  \"vpcs\":[{\"id\":\"vpc-ct-1\",\"name\":\"ct-vpc\"}]"
