@@ -25,4 +25,13 @@
     <!-- 租户插件（TenantLineInnerInterceptor）所在 artifact；版本由父 pom 管理 -->
     <dependency><groupId>com.baomidou</groupId><artifactId>mybatis-plus-jsqlparser</artifactId></dependency>
   </dependencies>
+  <build>
+    <resources>
+      <resource><directory>src/main/resources</directory></resource>
+      <resource>
+        <directory>${project.basedir}/../../web/src/data</directory>
+        <includes><include>cloud-regions.json</include></includes>
+      </resource>
+    </resources>
+  </build>
 </project>

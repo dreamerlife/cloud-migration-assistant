@@ -18,10 +18,14 @@
       <template #default="{ row }">{{ row.actionLabel || labels[row.action] || '其他操作' }}</template>
     </el-table-column>
     <el-table-column label="对象" min-width="180" show-overflow-tooltip>
-      <template #default="{ row }">{{ row.targetLabel || '—' }}</template>
+      <template #default="{ row }">
+        <span :title="row.action === 'CLOUD_SYNC_RECONCILE' ? row.target : undefined">{{ row.targetLabel || '—' }}</span>
+      </template>
     </el-table-column>
     <el-table-column label="详情" min-width="240" show-overflow-tooltip>
-      <template #default="{ row }">{{ row.detailSummary || '—' }}</template>
+      <template #default="{ row }">
+        <span :title="row.action === 'CLOUD_SYNC' ? row.detail?.regions : undefined">{{ row.detailSummary || '—' }}</span>
+      </template>
     </el-table-column>
     <template #empty>
       <el-empty :description="failed ? '审计日志加载失败' : '暂无审计日志'" :image-size="64">

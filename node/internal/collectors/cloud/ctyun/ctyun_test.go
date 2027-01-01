@@ -124,7 +124,7 @@ func testCreds() cloud.Credentials {
 		Provider:  cloud.ProviderCtyun,
 		AccessKey: strings.Repeat("A", 32),
 		SecretKey: strings.Repeat("B", 32),
-		Region:    "200000001790",
+		Region:    "200000002401",
 	}
 }
 
@@ -163,7 +163,7 @@ func TestNewValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Name() != cloud.ProviderCtyun || p.Region() != "200000001790" {
+	if p.Name() != cloud.ProviderCtyun || p.Region() != "200000002401" {
 		t.Fatal("metadata mismatch")
 	}
 }
@@ -324,12 +324,12 @@ func TestListBucketsZOS(t *testing.T) {
 		if !strings.HasSuffix(req.URL.Path, "/v4/oss/list-buckets") {
 			t.Fatalf("unexpected path: %s", req.URL.Path)
 		}
-		if req.URL.Query().Get("regionID") != "200000001790" || req.URL.Query().Get("pageSize") != "50" {
+		if req.URL.Query().Get("regionID") != "200000002401" || req.URL.Query().Get("pageSize") != "50" {
 			t.Fatalf("unexpected query: %s", req.URL.RawQuery)
 		}
 		return jsonResp(200, envelope(map[string]any{
 			"bucketList": []map[string]any{{
-				"bucket": "bucket-1", "regionID": "200000001790", "regionName": "华东1",
+				"bucket": "bucket-1", "regionID": "200000002401", "regionName": "长沙42",
 				"storageType": "STANDARD", "creationDate": "2026-01-01T00:00:00Z",
 			}},
 			"bucketTotal": 1, "totalCount": 1, "currentCount": 1, "pageNo": 1, "pageSize": 50,

@@ -85,9 +85,9 @@ func TestLoadCredentialsFromPrimaryAndAliases(t *testing.T) {
 			env: map[string]string{
 				"CTYUN_ACCESS_KEY": "ak7",
 				"CTYUN_SECRET_KEY": "sk7",
-				"CTYUN_REGION":     "200000001790",
+				"CTYUN_REGION":     "200000002401",
 			},
-			want: Credentials{Provider: ProviderCtyun, AccessKey: "ak7", SecretKey: "sk7", Region: "200000001790"},
+			want: Credentials{Provider: ProviderCtyun, AccessKey: "ak7", SecretKey: "sk7", Region: "200000002401"},
 		},
 		{
 			name: "ctyun alias",

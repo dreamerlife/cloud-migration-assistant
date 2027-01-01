@@ -43,13 +43,19 @@
 
         <div class="section-title">目标 ({{ task.targets.length }})</div>
         <div class="target-list">
-          <el-tag v-for="target in task.targets" :key="target" size="small">{{ target }}</el-tag>
+          <el-tag v-for="target in task.targets" :key="target" size="small" :title="target">
+            {{ task.method === 'cloud_api' ? cloudTargetLabel(target) : target }}
+          </el-tag>
         </div>
 
         <template v-if="task.failures.length">
-          <div class="section-title">配置失败主机 ({{ task.failures.length }})</div>
+          <div class="section-title">{{ task.method === 'cloud_api' ? '同步失败地域' : '配置失败主机' }} ({{ task.failures.length }})</div>
           <el-table :data="task.failures" size="small">
-            <el-table-column prop="target" label="目标" min-width="120" />
+            <el-table-column label="目标" min-width="120">
+              <template #default="{ row }">
+                <span :title="row.target">{{ task?.method === 'cloud_api' ? cloudTargetLabel(row.target) : row.target }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="原因" width="140">
               <template #default="{ row }">
                 <el-tag type="danger" size="small" :title="reasonLabel(row.reason)">{{ reasonLabel(row.reason) }}</el-tag>
@@ -154,6 +160,7 @@
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue'
   import dayjs from 'dayjs'
+  import { cloudTargetLabel } from '@/api/cloudSync'
   import type { NodeInfo } from '@/api/nodes'
   import {
     COLLECT_ITEM_LABEL,

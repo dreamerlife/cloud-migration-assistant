@@ -6,10 +6,14 @@
     <el-select v-model="provider" clearable placeholder="厂商" style="width: 160px">
       <el-option v-for="item in CLOUD_PROVIDER_OPTIONS" :key="item.value" v-bind="item" />
     </el-select>
-    <el-select v-model="region" clearable filterable placeholder="地域" style="width: 190px">
-      <el-option v-for="value in regions" :key="value" :label="value" :value="value" />
+    <el-select v-model="region" clearable filterable placeholder="地域" style="width: 190px"
+      :filter-method="filterRegions" @visible-change="regionQuery = ''">
+      <template #label="{ value, label }">
+        <span :title="String(value).split(':')[1]">{{ label }}</span>
+      </template>
+      <el-option v-for="item in regions" :key="item.value" :label="item.label" :value="item.value" :title="item.code" />
     </el-select>
-    <el-input v-model="keyword" clearable placeholder="名称或资源 ID" style="width: 220px" />
+    <el-input v-model="keyword" clearable placeholder="名称、资源 ID 或地域" style="width: 220px" />
     <el-button :loading="loading" @click="load">刷新</el-button>
   </div>
   <el-table v-loading="loading" :data="rows" row-key="id" max-height="480">
@@ -18,7 +22,11 @@
     <el-table-column label="厂商" width="110">
       <template #default="{ row }">{{ CLOUD_PROVIDER_LABEL[row.provider] || row.provider }}</template>
     </el-table-column>
-    <el-table-column prop="region" label="地域" min-width="130" show-overflow-tooltip />
+    <el-table-column label="地域" min-width="130">
+      <template #default="{ row }">
+        <span :title="row.region">{{ cloudRegionLabel(row.provider, row.region) }}</span>
+      </template>
+    </el-table-column>
     <el-table-column label="同步时间" width="170">
       <template #default="{ row }">{{ row.syncedAt ? dayjs(row.syncedAt).format('YYYY-MM-DD HH:mm:ss') : '—' }}</template>
     </el-table-column>
@@ -46,6 +54,9 @@
       <el-descriptions :column="1" label-width="104px" border>
         <el-descriptions-item label="名称">{{ selected.name || '—' }}</el-descriptions-item>
         <el-descriptions-item label="资源 ID">{{ selected.resourceId }}</el-descriptions-item>
+        <el-descriptions-item label="地域">
+          <span :title="selected.region">{{ cloudRegionLabel(selected.provider, selected.region) }}</span>
+        </el-descriptions-item>
         <el-descriptions-item v-for="field in fields" :key="field.label" :label="field.label">
           {{ field.value }}
         </el-descriptions-item>
@@ -58,7 +69,10 @@
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue'
   import dayjs from 'dayjs'
-  import { CLOUD_PROVIDER_LABEL, CLOUD_PROVIDER_OPTIONS, cloudSyncApi, type CloudResource } from '@/api/cloudSync'
+  import {
+    CLOUD_PROVIDER_LABEL, CLOUD_PROVIDER_OPTIONS, cloudRegionLabel, cloudTargetLabel,
+    cloudSyncApi, matchesRegion, type CloudResource
+  } from '@/api/cloudSync'
 
   const props = defineProps<{ projectId: string }>()
   const kinds = {
@@ -103,13 +117,37 @@
     const date = dayjs(value)
     return date.isValid() ? date.format('YYYY-MM-DD HH:mm:ss') : value
   }
-  const regions = computed(() => [...new Set(resources.value.flatMap(r => r.region ? [r.region] : []))].sort())
+  const regionQuery = ref('')
+  function filterRegions(query: string) {
+    regionQuery.value = query
+  }
+  function regionKey(resource: CloudResource) {
+    return (resource.provider ?? '') + ':' + resource.region
+  }
+  const regions = computed(() => {
+    const options = new Map<string, { value: string; code: string; label: string }>()
+    for (const row of resources.value) {
+      if (!row.region) continue
+      const value = regionKey(row)
+      if (options.has(value)) continue
+      const label = provider.value || !row.provider
+        ? cloudRegionLabel(row.provider, row.region) : cloudTargetLabel(value)
+      options.set(value, { value, code: row.region, label })
+    }
+    return [...options.values()].filter(item => matchesRegion(item.label, item.code, regionQuery.value))
+      .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+  })
   const size = 20
   const page = ref(1)
-  const filtered = computed(() => resources.value.filter(r =>
-    (!region.value || r.region === region.value) &&
-    [r.name, r.resourceId].some(v => (v ?? '').toLowerCase().includes(keyword.value.trim().toLowerCase()))
-  ))
+  const filtered = computed(() => {
+    const query = keyword.value.trim().toLowerCase()
+    return resources.value.filter(row => {
+      if (region.value && regionKey(row) !== region.value) return false
+      if (!query) return true
+      return [row.name, row.resourceId, row.region, cloudRegionLabel(row.provider, row.region)]
+        .some(value => value?.toLowerCase().includes(query))
+    })
+  })
   const rows = computed(() => filtered.value.slice((page.value - 1) * size, page.value * size))
   let request = 0
   async function load() {
@@ -132,6 +170,7 @@
   }
   watch([kind, provider], () => {
     region.value = ''
+    regionQuery.value = ''
     void load()
   }, { immediate: true })
   watch([region, keyword], () => { page.value = 1 })

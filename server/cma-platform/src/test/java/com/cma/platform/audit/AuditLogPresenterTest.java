@@ -106,7 +106,7 @@ class AuditLogPresenterTest {
 
         AuditLogRecord reconcile = records.get(1);
         assertEquals("节点 采集节点一", reconcile.actorLabel());
-        assertEquals("阿里云 cn-hangzhou", reconcile.targetLabel());
+        assertEquals("阿里云 · 杭州", reconcile.targetLabel());
         assertEquals("任务：首批采集；删除主机 2 台；保留主机 1 台；删除资源 3 项", reconcile.detailSummary());
 
         AuditLogRecord control = records.get(2);
@@ -129,11 +129,27 @@ class AuditLogPresenterTest {
                 entry(ALICE.toString(), AuditActions.CLOUD_SYNC, TASK.toString(),
                         "{\"provider\":\"aliyun\",\"regions\":\"cn-hangzhou\",\"perfDays\":14,\"nodeId\":\"" + NODE
                                 + "\"}")));
-        assertEquals("厂商：阿里云；地域：cn-hangzhou；性能周期：14 天；采集节点：采集节点一；原任务：首批采集",
+        assertEquals("地域：阿里云 · 杭州；性能周期：14 天；采集节点：采集节点一；原任务：首批采集",
                 records.get(0).detailSummary());
-        assertEquals("厂商：阿里云；地域：cn-hangzhou；性能周期：14 天；采集节点：采集节点一",
+        assertEquals("地域：阿里云 · 杭州；性能周期：14 天；采集节点：采集节点一",
                 records.get(1).detailSummary());
         assertFalse(records.get(0).detailSummary().contains(TASK.toString()));
+    }
+
+    @Test
+    void cloudRegionLabelsAreSharedByAuditAndCsv() throws Exception {
+        AuditLogPresenter presenter = new AuditLogPresenter(new CountingDirectory());
+        List<AuditLogRecord> records = presenter.present(TENANT, PROJECT, List.of(
+                entry(ALICE.toString(), AuditActions.CLOUD_SYNC, TASK.toString(),
+                        "{\"provider\":\"huawei\",\"regions\":\"huawei:ap-southeast-1,huawei:cn-north-4,other\"}"),
+                entry(NODE.toString(), AuditActions.CLOUD_SYNC_RECONCILE, "ctyun:200000002401", "{}")));
+        assertTrue(records.get(0).detailSummary().contains("华为云 · 香港、华为云 · 北京四、华为云 · other"));
+        assertEquals("天翼云 · 长沙42", records.get(1).targetLabel());
+        assertEquals("ctyun:200000002401", records.get(1).target());
+        String csv = AuditQueryService.toCsv(records);
+        assertTrue(csv.contains("天翼云 · 长沙42"));
+        assertTrue(csv.contains("华为云 · 北京四"));
+        assertFalse(csv.contains("200000002401"));
     }
 
     @Test

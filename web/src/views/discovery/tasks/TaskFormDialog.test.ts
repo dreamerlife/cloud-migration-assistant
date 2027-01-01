@@ -529,6 +529,22 @@ describe('新建采集任务弹窗', () => {
     )
   })
 
+  it('天翼云只能选择长沙42，按编号搜索仍显示中文', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElRadioGroup' })[0].vm.$emit('update:modelValue', 'cloud_api')
+    await flushPromises()
+    await selectByIndex(wrapper, 0, 'ctyun')
+    const regions = wrapper.findAllComponents({ name: 'ElSelect' })[1]
+    const filter = regions.props('filterMethod') as (query: string) => void
+    filter('2401')
+    await flushPromises()
+    expect(regions.props('allowCreate')).toBe(false)
+    const options = regions.findAllComponents({ name: 'ElOption' })
+    expect(options.map(option => option.props('label'))).toEqual(['长沙42'])
+    expect(options[0].props('value')).toBe('200000002401')
+  })
+
   it('云 API 同步选择云厂商、地域与只读 AK 凭据', async () => {
     credentialApi.list.mockResolvedValue([
       {

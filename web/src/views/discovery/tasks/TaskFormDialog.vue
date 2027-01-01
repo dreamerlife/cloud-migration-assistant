@@ -333,15 +333,22 @@
             class="w-full"
             multiple
             filterable
-            allow-create
+            :filter-method="filterRegions"
+            :allow-create="allowCustomRegion"
+            :reserve-keyword="false"
             default-first-option
+            @visible-change="regionQuery = ''"
             placeholder="选择地域"
           >
+            <template #label="{ value }">
+              <span :title="String(value)">{{ cloudRegionLabel(form.cloudProvider, String(value)) }}</span>
+            </template>
             <el-option
               v-for="region in regionOptions"
               :key="region.value"
               :label="region.label"
               :value="region.value"
+              :title="region.value"
             />
           </el-select>
         </el-form-item>
@@ -413,6 +420,8 @@
   import {
     CLOUD_PROVIDER_OPTIONS,
     CLOUD_REGION_OPTIONS,
+    cloudRegionLabel,
+    matchesRegion,
     cloudSyncApi,
     type CloudProvider
   } from '@/api/cloudSync'
@@ -505,7 +514,15 @@
   })
 
   const collectNodes = computed(() => props.nodes.filter((node) => node.mode === 'collect' && !node.revoked))
-  const regionOptions = computed(() => CLOUD_REGION_OPTIONS[form.cloudProvider] ?? [])
+  const regionQuery = ref('')
+  const regionOptions = computed(() => (CLOUD_REGION_OPTIONS[form.cloudProvider] ?? [])
+    .filter(({ label, value }) => matchesRegion(label, value, regionQuery.value)))
+  const allowCustomRegion = computed(() => form.cloudProvider !== 'ctyun' &&
+    !regionOptions.value.length && /^[a-zA-Z0-9_-]+$/.test(regionQuery.value))
+
+  function filterRegions(query: string) {
+    regionQuery.value = query
+  }
 
   const credentialContext = computed<CredentialMethod>(() => {
     if (form.method === 'cloud_api') return 'cloud_api'
@@ -583,6 +600,7 @@
     form.fallbackToAgentless = true
     form.cloudProvider = 'aliyun'
     form.cloudRegions = []
+    regionQuery.value = ''
     form.cloudPerfDays = 14
     fieldErrors.value = {}
     credentialVisible.value = false
@@ -670,6 +688,7 @@
   watch(
     () => form.cloudProvider,
     () => {
+      regionQuery.value = ''
       form.cloudRegions = []
     }
   )
@@ -786,6 +805,10 @@
     }
     if (!form.cloudProvider) errors.provider = '请选择云厂商'
     if (!form.cloudRegions.length) errors.regions = '请选择地域'
+    else if (form.cloudProvider === 'ctyun' && form.cloudRegions.some(code =>
+      !CLOUD_REGION_OPTIONS.ctyun.some(option => option.value === code))) {
+      errors.regions = '请选择长沙42资源池'
+    }
     if (!form.nodeId) errors.nodeId = '请选择采集节点'
     if (!form.credentialAlias) errors.credentialAlias = '请选择凭据'
     if (![7, 14, 30].includes(form.cloudPerfDays)) errors.perfDays = '请选择性能周期'

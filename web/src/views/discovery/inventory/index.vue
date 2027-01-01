@@ -201,8 +201,10 @@
             <el-table-column v-if="bucketVisibleKeys.includes('provider')" label="厂商" width="80">
               <template #default="{ row }">{{ providerLabel(row.provider) }}</template>
             </el-table-column>
-            <el-table-column v-if="bucketVisibleKeys.includes('region')" label="地域" min-width="140" show-overflow-tooltip>
-              <template #default="{ row }">{{ regionLabel(row) }}</template>
+            <el-table-column v-if="bucketVisibleKeys.includes('region')" label="地域" min-width="140">
+              <template #default="{ row }">
+                <span :title="row.regionCode">{{ row.regionName }}</span>
+              </template>
             </el-table-column>
             <el-table-column v-if="bucketVisibleKeys.includes('storageClass')" label="存储类型" width="120" show-overflow-tooltip>
               <template #default="{ row }">{{ row.storageClass || '—' }}</template>
@@ -272,6 +274,7 @@
   import {
     CLOUD_PROVIDER_LABEL,
     CLOUD_PROVIDER_OPTIONS,
+    cloudRegionLabel,
     cloudSyncApi,
     type CloudResource
   } from '@/api/cloudSync'
@@ -440,7 +443,8 @@
     provider: string
     name: string
     region: string
-    location: string
+    regionCode: string
+    regionName: string
     storageClass: string
     objectCount: number | null
     sizeBytes: number | null
@@ -479,12 +483,18 @@
       const rawCreatedAt = typeof payload.created_at === 'string' ? payload.created_at : ''
       // 旧版本节点可能写入零值时间（0001-01-01T00:00:00Z），视为缺失
       const createdAt = rawCreatedAt.startsWith('0001-01-01') ? '' : rawCreatedAt
+      const provider = resource.provider || payload.provider || ''
+      const region = String(payload.region || resource.region || '').trim()
+      // 桶的实际位置可与账号枚举桶时使用的同步地域不同。
+      const location = typeof payload.location === 'string' ? payload.location.trim() : ''
+      const regionCode = provider === 'ctyun' ? region : location || region
       return {
         id: resource.id ?? resource.resourceId ?? '',
-        provider: resource.provider || payload.provider || '',
+        provider,
         name: payload.name || resource.name || resource.resourceId || '',
-        region: payload.region || resource.region || '',
-        location: payload.location || '',
+        region,
+        regionCode,
+        regionName: cloudRegionLabel(provider, location || region),
         storageClass: payload.storage_class || classes.join(' / '),
         objectCount: rawCount,
         sizeBytes: rawSize,
@@ -512,7 +522,7 @@
     return bucketRows.value.filter((row) => {
       if (bucketFilters.provider && row.provider !== bucketFilters.provider) return false
       if (!keyword) return true
-      return `${row.name} ${row.region} ${row.location}`.toLowerCase().includes(keyword)
+      return `${row.name} ${row.region} ${row.regionCode} ${row.regionName}`.toLowerCase().includes(keyword)
     })
   })
 
@@ -622,12 +632,6 @@
 
   function providerLabel(provider: string): string {
     return (CLOUD_PROVIDER_LABEL[provider] ?? provider) || '—'
-  }
-
-  function regionLabel(row: BucketRow): string {
-    if (!row.region && !row.location) return '—'
-    if (!row.location || row.location === row.region) return row.region || '—'
-    return `${row.region}（${row.location}）`
   }
 
   function formatCount(value: number): string {

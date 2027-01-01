@@ -4,7 +4,11 @@
     <el-form label-width="96px">
       <el-form-item label="云厂商">{{ CLOUD_PROVIDER_LABEL[provider] ?? '—' }}</el-form-item>
       <el-form-item label="地域">
-        <div class="regions">{{ regions.join('、') }}</div>
+        <div class="regions">
+          <span v-for="(region, index) in regions" :key="region" :title="region">
+            {{ index ? '、' : '' }}{{ cloudRegionLabel(provider, region) }}
+          </span>
+        </div>
       </el-form-item>
       <el-form-item label="采集节点">
         {{ node?.name ?? '—' }}
@@ -33,7 +37,7 @@
 <script setup lang="ts">
   import { computed, onMounted, ref } from 'vue'
   import { ElMessage } from 'element-plus/es/components/message/index'
-  import { CLOUD_PROVIDER_LABEL, cloudSyncApi } from '@/api/cloudSync'
+  import { CLOUD_PROVIDER_LABEL, cloudRegionLabel, cloudSyncApi } from '@/api/cloudSync'
   import { canResyncCloud, type CollectTask } from '@/api/collectTasks'
   import { credentialApi, type CredentialInfo } from '@/api/credentials'
   import type { NodeInfo } from '@/api/nodes'

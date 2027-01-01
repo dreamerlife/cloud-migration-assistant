@@ -126,7 +126,7 @@ func TestCtyunSyncCollector_ZOSRegionNotOrderedAndRedaction(t *testing.T) {
 		Logf:            func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
 	})
 
-	req := executor.Request{Target: "ctyun:200000001790", CredentialAlias: "ct-ro", PerfDays: 14}
+	req := executor.Request{Target: "ctyun:200000002401", CredentialAlias: "ct-ro", PerfDays: 14}
 	sess, err := collector.Open(context.Background(), req)
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
